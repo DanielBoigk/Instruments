@@ -3,7 +3,7 @@ title: "Backlog — all tasks, dependencies, and the flow per item"
 ---
 # Backlog — all tasks, dependencies, and the flow per item
 
-One page per task in this folder, following the [[t-nnn|task template]], and one row per task below; the next free number is **T-034**.
+One page per task in this folder, following the [[t-nnn|task template]], and one row per task below; the next free number is **T-035**.
 
 **Session rule:** one task per session, the one [[status|Status]] names. If the next task has only a row and no page yet, the first step is to write its page (template: [[t-nnn|task template]]: *Read for that*, *What*, *Done when*) and stop for the maintainer's review if anything in it is a real decision.
 
@@ -43,3 +43,4 @@ The flow per task: **tests first** → implement until the gates are green (`car
 | T-031 | Electric piano: the piano's steps again — own spec, explanatory series, analysis and fitting, reference model, real-time engine, plugin. Starts only when the piano is completely finished | epiano | all piano tasks | open |
 | T-032 | Hammond organ: the piano's steps again (spec, series, fitting, reference model, engine, plugin). Starts only when the piano is completely finished | organ | all piano tasks | open |
 | T-033 | Pipe organ: the piano's steps again (spec, series, fitting, reference model, engine, plugin). Starts only when the piano is completely finished | organ | all piano tasks | open |
+| T-034 | Synthesizer ([[spec-002-synthesizer\|Spec 002]]): the second implementation variant of each instrument from oscillators, modulators and learned SSM blocks, editable. Last priority | synth | T-031, T-032, T-033 | open |

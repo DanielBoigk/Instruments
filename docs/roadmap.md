@@ -1,7 +1,7 @@
 ---
-title: "Roadmap — two projects: a physical piano, then a synthesizer"
+title: "Roadmap — physical instruments first (piano, then three more), the synthesizer last"
 ---
-# Roadmap — two projects: a physical piano, then a synthesizer
+# Roadmap — physical instruments first (piano, then three more), the synthesizer last
 
 ## Project 1 — the physical-model piano ([[spec-001-physical-piano|Spec 001]])
 
@@ -18,11 +18,11 @@ A piano made purely by physical modelling, explained step by step in the [[piano
 
 ## After the piano — more physical instruments
 
-Only once the piano is **completely finished**, the same steps (own spec, explanatory series, analysis and fitting, reference model, real-time engine, plugin) for, in this order: an **electric piano** (T-031), a **Hammond organ** (T-032), a **pipe organ** (T-033). Their order relative to Project 2 is not decided yet.
+Only once the piano is **completely finished**, the same steps (own spec, explanatory series, analysis and fitting, reference model, real-time engine, plugin) for, in this order: an **electric piano** (T-031), a **Hammond organ** (T-032), a **pipe organ** (T-033). All of them come before Project 2.
 
-## Project 2 — the synthesizer ([[spec-002-synthesizer|Spec 002]], later)
+## Project 2 — the synthesizer ([[spec-002-synthesizer|Spec 002]], last priority)
 
-Oscillators, modulating functions and systems, and SSMs as building blocks; then a piano built from them, compared with Project 1. Project 1's fitting pipeline, model-file format and golden-vector tests are reused, and its residuals (what the physical model misses) are natural training targets for SSM components.
+Starts after all physical instruments. The synthesizer is the **second implementation variant of each instrument**: piano, electric piano, Hammond organ and pipe organ rebuilt from oscillators, modulating functions and systems, and learned SSM blocks, so that the model is largely AI-trained but its parts stay **editable**; each is compared with its physical model. Project 1's fitting pipeline, model-file format and golden-vector tests are reused, and its residuals (what the physical model misses) are natural training targets for SSM components.
 
 ## Not planned
 
