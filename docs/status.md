@@ -19,5 +19,6 @@ Repository scaffolded: Nix flake (Rust from `rust-toolchain.toml`, Node 22 for t
 ## Hints for the next session
 
 - `nix develop` (or `direnv allow`) gives the whole toolchain; `nix develop .#pure` pins Julia too.
+- Graphicle (code graph for agents) is in the dev shell, built from source: the first `nix develop` compiles it for ~20 min (no binary cache). `graphicle setup` connects it per machine; see [[toolchain|Toolchain]].
 - `just docs-serve` previews the vault on http://localhost:8080.
 - `flake.lock` was created in a sandbox where GitHub's API was blocked; if Nix reports a hash mismatch for an input, run `nix flake update` once.

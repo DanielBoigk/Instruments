@@ -7,6 +7,12 @@
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # Code graph + memory for coding agents (MCP server and CLI). No flake upstream:
+    # built from source below. Move the tag to update.
+    graphicle = {
+      url = "github:Graphicle-AI/graphicle/v0.1.19";
+      flake = false;
+    };
   };
 
   outputs =
@@ -14,6 +20,7 @@
       self,
       nixpkgs,
       rust-overlay,
+      graphicle,
     }:
     let
       systems = [
@@ -39,6 +46,48 @@
     in
     {
       packages = forAllSystems (pkgs: {
+        graphicle = pkgs.rustPlatform.buildRustPackage {
+          pname = "graphicle";
+          version = "0.1.19";
+          src = graphicle;
+          # A workspace of path crates; the program and its Cargo.lock live here.
+          cargoRoot = "crates/graphicle";
+          buildAndTestSubdir = "crates/graphicle";
+          cargoLock.lockFile = "${graphicle}/crates/graphicle/Cargo.lock";
+          # tree-sitter-language-pack's build script downloads its grammar sources; the Nix
+          # sandbox has no network, so the bundle and its checksum sidecar are fetched here
+          # and handed over as a file:// URL. Bump both when Cargo.lock moves the crate.
+          TSLP_SOURCE_BUNDLE_URL =
+            let
+              version = "1.20.0";
+              sha256 = "381b9ed7a781f822e43d3b3c8c5d030e3335f19f9c8eb7015b6a6f35a930ea54";
+              name = "parser-sources-${version}.tar.zst";
+              bundle = pkgs.fetchurl {
+                url = "https://github.com/xberg-io/tree-sitter-language-pack/releases/download/v${version}/${name}";
+                inherit sha256;
+              };
+              dir = pkgs.runCommand "tslp-parser-sources-${version}" { } ''
+                mkdir $out
+                ln -s ${bundle} $out/${name}
+                echo "${sha256}  ${name}" > $out/${name}.sha256
+              '';
+            in
+            "file://${dir}/${name}";
+          nativeBuildInputs = [ pkgs.pkg-config ];
+          buildInputs = [
+            pkgs.zstd
+            pkgs.sqlite
+          ];
+          # Its integration tests drive the program against Git repos and servers.
+          doCheck = false;
+          meta = {
+            description = "Code graph and project memory for coding agents (MCP)";
+            homepage = "https://github.com/Graphicle-AI/graphicle";
+            license = pkgs.lib.licenses.asl20;
+            mainProgram = "graphicle";
+          };
+        };
+
         # Official Julia binaries, patched for Nix. Realised lazily by the default shell
         # only when the system has no (recent enough) julia of its own.
         julia = pkgs.julia-bin;
@@ -80,6 +129,7 @@
             git
             nodejs_22 # Quartz (site/build.sh)
             nixfmt
+            self.packages.${pkgs.stdenv.hostPlatform.system}.graphicle # code graph for agents
           ];
 
           mkDevShell =
@@ -92,6 +142,8 @@
               RUST_SRC_PATH = "${rust}/lib/rustlib/src/rust/library";
               # Julia's environment for training lives in training/ (Project.toml + Manifest.toml).
               JULIA_PROJECT = "@.";
+              # Graphicle's version is pinned by the flake; its update check only nags.
+              GRAPHICLE_NO_UPDATE_NOTIFIER = "1";
 
               shellHook = lib.optionalString (!withJulia) ''
                 # Use the system's julia when it is recent enough, otherwise fetch the flake's.
