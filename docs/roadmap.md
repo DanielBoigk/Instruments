@@ -16,6 +16,10 @@ A piano made purely by physical modelling, explained step by step in the [[piano
 | M5 Fit and validate | differentiable refinement, MAESTRO validation, listening tests | [[piano-12-fitting-to-recordings\|12]] |
 | M6 Standalone and remote | `crates/params` (earlier: before the editor grows), standalone app for PC and Raspberry Pi, Dioxus web remote over Wi-Fi, Bluetooth LE MIDI; quality levels for the Pi | [[standalone-and-remote-control\|Standalone and remote]] |
 
+## After the piano — more physical instruments
+
+Only once the piano is **completely finished**, the same steps (own spec, explanatory series, analysis and fitting, reference model, real-time engine, plugin) for, in this order: an **electric piano** (T-031), a **Hammond organ** (T-032), a **pipe organ** (T-033). Their order relative to Project 2 is not decided yet.
+
 ## Project 2 — the synthesizer ([[spec-002-synthesizer|Spec 002]], later)
 
 Oscillators, modulating functions and systems, and SSMs as building blocks; then a piano built from them, compared with Project 1. Project 1's fitting pipeline, model-file format and golden-vector tests are reused, and its residuals (what the physical model misses) are natural training targets for SSM components.

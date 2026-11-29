@@ -3,7 +3,7 @@ title: "Backlog — all tasks, dependencies, and the flow per item"
 ---
 # Backlog — all tasks, dependencies, and the flow per item
 
-One page per task in this folder, following the [[t-nnn|task template]], and one row per task below; the next free number is **T-030**.
+One page per task in this folder, following the [[t-nnn|task template]], and one row per task below; the next free number is **T-034**.
 
 **Session rule:** one task per session, the one [[status|Status]] names. If the next task has only a row and no page yet, the first step is to write its page (template: [[t-nnn|task template]]: *Read for that*, *What*, *Done when*) and stop for the maintainer's review if anything in it is a real decision.
 
@@ -11,8 +11,7 @@ The flow per task: **tests first** → implement until the gates are green (`car
 
 | Task | What | Area | Depends on | Status |
 | --- | --- | --- | --- | --- |
-| [[t-001-write-spec-001\|T-001]] | Turn the specification document into Spec 001 | spec | — | open |
-| T-002 | Decide ADR-0002 and 0003 | decisions | T-001 | done |
+| T-002 | Decide ADR-0002 and 0003 | decisions | — | done |
 | [[t-003-cargo-workspace-and-first-clap-plugin\|T-003]] | Cargo workspace, `crates/dsp`, a first CLAP plugin on clack with an egui GUI, `xtask bundle`, `clap-validator` in the flake | rust | — | done (manual DAW check pending) |
 | [[t-004-julia-project-and-model-file-export\|T-004]] | Julia project in `training/` with the generic model-file export (safetensors + manifest + golden vectors) | julia | — | done |
 | T-005 | Golden-vector test in Rust; optional `ccall` parity test from Julia | rust, julia | T-003, T-004 | open |
@@ -40,3 +39,7 @@ The flow per task: **tests first** → implement until the gates are green (`car
 | T-027 | Spike, then build: Dioxus web remote over WebSocket served by the standalone app; pairing code; fallback plain HTML/JS | rust, web | T-026 | open |
 | T-028 | Raspberry Pi 5: cross-build (Nix), USB audio interface, latency measurements, quality levels, Wi-Fi hotspot mode, Bluetooth LE MIDI | rust, ops | T-026, T-011 | open |
 | T-029 | Quality levels and cost settings in the engine (culling, separate low partials, $f_\text{max}$, sympathetic multirate, engine rate cap, adaptive quality, offline Ultra via CLAP `render`) ([[piano-14-computational-cost\|Piano 14]]) | rust, piano | T-008, T-025 | open |
+| T-030 | Piano settings export/import: write all user settings to a file and load them back (versioned, validated on load, file I/O off the audio thread), from the GUI | rust, piano | T-019, T-020 | open |
+| T-031 | Electric piano: the piano's steps again — own spec, explanatory series, analysis and fitting, reference model, real-time engine, plugin. Starts only when the piano is completely finished | epiano | all piano tasks | open |
+| T-032 | Hammond organ: the piano's steps again (spec, series, fitting, reference model, engine, plugin). Starts only when the piano is completely finished | organ | all piano tasks | open |
+| T-033 | Pipe organ: the piano's steps again (spec, series, fitting, reference model, engine, plugin). Starts only when the piano is completely finished | organ | all piano tasks | open |

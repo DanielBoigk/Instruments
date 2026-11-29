@@ -4,7 +4,7 @@ title: "Spec 001 — A piano made purely by physical modelling"
 # Spec 001 — A piano made purely by physical modelling
 
 > [!info] Status
-> Draft from the maintainer's direction (Nov 2026). The maintainer's specification document will be folded in when it arrives ([[t-001-write-spec-001|T-001]]).
+> Written from the maintainer's direction (Nov 2026). This page **is** the specification: no separate specification document will be folded in. Open points go to the [[problem-log|Problem log]].
 
 ## Goal
 
@@ -22,6 +22,7 @@ Every mechanism gets an explanatory page in the vault before or while it is buil
 4. **Real-time:** no allocation, locks or I/O on the audio thread; correct at any host sample rate and block size; CPU and latency budget below.
 5. **Quality levels** Ultra / High / Medium / Low and individual cost settings ([[piano-14-computational-cost|Piano 14]]); offline rendering may switch to Ultra; adaptive quality prevents dropouts.
 6. **Controls (first set):** tuning (A4, stretch), unison detune, hammer hardness, strike position, decay scale, soundboard/lid character, mic position (virtual mics), sympathetic resonance amount, noise levels.
+7. **Settings export/import:** all user settings can be saved to a file and loaded back, also into another project or host (T-030).
 
 ## GUI (draft)
 
@@ -44,4 +45,4 @@ egui ([[adr-0006-gui-with-egui|ADR-0006]]): the controls above grouped as *Tunin
 
 ## Out of scope for Spec 001
 
-Android and iOS apps (a phone is a browser remote, [[adr-0008-standalone-instrument-with-web-remote|ADR-0008]]); the standalone instrument and the web remote are a later milestone (M6). Neural or SSM components (they are [[spec-002-synthesizer|Spec 002]]); upright pianos; historical instruments; room reverb (the user's reverb plugin).
+Android and iOS apps (a phone is a browser remote, [[adr-0008-standalone-instrument-with-web-remote|ADR-0008]]); the standalone instrument and the web remote are a later milestone (M6). Neural or SSM components (they are [[spec-002-synthesizer|Spec 002]]); the electric piano, Hammond organ and pipe organ (later projects after the piano, [[roadmap|Roadmap]]); upright pianos; historical instruments; room reverb (the user's reverb plugin).
