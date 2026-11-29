@@ -20,6 +20,7 @@ title: "Toolchain — one Nix flake, Julia from the system or from Nix"
 - `nix develop .#pure` — Julia from the flake, always: for CI and exact reproduction.
 - `nix build .#julia` — just the pinned Julia. `nix build .#graphicle` / `nix run .#graphicle` — just Graphicle.
 - `direnv allow` (`.envrc` holds `use flake`) loads the default shell on `cd`.
+- `scripts/nix-develop-git.sh [args]` — the same as `nix develop [args]` where GitHub's API and archive downloads are blocked but `git clone` works (Claude Code cloud sessions): it overrides every `github:` input with `git+https` at its locked revision, without changing `flake.lock`.
 
 ## What is pinned where
 

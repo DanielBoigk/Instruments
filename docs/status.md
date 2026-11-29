@@ -8,17 +8,18 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Last done
 
-Implementation planning completed for the physical piano: [[piano-13-real-time-implementation|Piano 13]] rewritten (88 key states instead of a voice pool, strings kept separate, complex one-pole resonators for `f32` precision, SIMD options, parameter-change classes, zero-latency convolution, velocity and tuning, threads); new pages [[piano-model-file|Piano model file]], [[testing-and-evaluation|Testing and evaluation]], [[releases|Releases]]; risks P-004–P-006 in the [[problem-log|Problem log]]; tasks T-011–T-024. Data licensing fixed in [[adr-0007-licences-of-data-and-fitted-parameters|ADR-0007]]. No code yet.
+Implementation planning completed for the physical piano: [[piano-13-real-time-implementation|Piano 13]] rewritten (88 key states instead of a voice pool, strings kept separate, complex one-pole resonators for `f32` precision, SIMD options, parameter-change classes, zero-latency convolution, velocity and tuning, threads); new pages [[piano-model-file|Piano model file]], [[testing-and-evaluation|Testing and evaluation]], [[releases|Releases]]; risks P-004–P-006 in the [[problem-log|Problem log]]; tasks T-011–T-024. Data licensing fixed in [[adr-0007-licences-of-data-and-fitted-parameters|ADR-0007]]. Handover prepared for implementation: task pages for T-003, T-004, T-011, T-013, T-014; session rules, gates and git practice in AGENTS.md; `scripts/nix-develop-git.sh` for cloud sessions (tested). No code yet.
 
 ## Next task
 
-**T-003 + T-004** (Cargo workspace with one clack plugin; Julia project), then the three risk spikes **T-011** (CPU), **T-013** (fitting) and, after T-006, **T-012** (soundboard). Fold the maintainer's spec document into Spec 001 when it arrives (T-001).
+**[[t-003-cargo-workspace-and-first-clap-plugin|T-003]] — Cargo workspace, `crates/dsp`, a first CLAP plugin on clack with an egui GUI, bundling, `clap-validator`.** After it: [[t-004-julia-project-and-model-file-export|T-004]], then the spikes [[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]] and [[t-013-spike-differentiable-fit-of-one-note|T-013]], and [[t-014-dataset-download-scripts|T-014]].
 
-- **Read for that:** [[backlog|Backlog]], [[problem-log|Problem log]], [[piano-13-real-time-implementation|Piano 13]], [[piano-model-file|Piano model file]].
+- **Read for that:** the [[t-003-cargo-workspace-and-first-clap-plugin|T-003 page]] and the pages it lists. Not needed: the piano series.
+- The maintainer's spec document is still to come ([[t-001-write-spec-001|T-001]]); it does not block T-003.
 
 ## Hints for the next session
 
-- `nix develop` (or `direnv allow`) gives the whole toolchain; `nix develop .#pure` pins Julia too.
+- `nix develop` (or `direnv allow`) gives the whole toolchain; `nix develop .#pure` pins Julia too. **Cloud sessions:** GitHub's API is blocked there, so use `scripts/nix-develop-git.sh` (same arguments); it fetches the locked inputs over git. The first run takes a few minutes (Rust toolchain, Julia download).
 - Graphicle (code graph for agents) is optional: a system install is used; `INSTRUMENTS_NIX_GRAPHICLE=1` builds the flake's (~20 min first time). See [[toolchain|Toolchain]].
 - `just docs-serve` previews the vault on http://localhost:8080.
-- `flake.lock` was created in a sandbox where GitHub's API was blocked; if Nix reports a hash mismatch for an input, run `nix flake update` once.
+- clack, baseview and egui-baseview are on crates.io (clack-plugin/-extensions 0.2, baseview 0.4, egui-baseview 0.9 as of Nov 2026); check their current versions and examples before writing code.

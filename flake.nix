@@ -131,6 +131,12 @@
             nixfmt
           ];
 
+          # Store paths of the lazily realised packages' derivations. Building these directly
+          # avoids re-evaluating the flake inside the shell hook (which would need GitHub's API).
+          drvOf = pkg: builtins.unsafeDiscardStringContext pkg.drvPath;
+          juliaDrv = drvOf self.packages.${system}.julia;
+          graphicleDrv = drvOf self.packages.${system}.graphicle;
+
           mkDevShell =
             { withJulia }:
             pkgs.mkShell {
@@ -158,7 +164,7 @@
                     fi
                   fi
                   if [ "$_use_nix" = 1 ]; then
-                    _jl="$(nix build --no-link --print-out-paths '${self}#packages.${system}.julia')" \
+                    _jl="$(nix build --no-link --print-out-paths '${juliaDrv}^out')" \
                       && export PATH="$_jl/bin:$PATH" \
                       && echo "instruments: using flake julia ($_jl)"
                   fi
@@ -168,7 +174,7 @@
                   # Graphicle is optional: a system install is used as it is. The flake's build
                   # (from source, ~20 min the first time) only with INSTRUMENTS_NIX_GRAPHICLE=1.
                   if [ "''${INSTRUMENTS_NIX_GRAPHICLE:-0}" = 1 ]; then
-                    _gr="$(nix build --no-link --print-out-paths '${self}#packages.${system}.graphicle')" \
+                    _gr="$(nix build --no-link --print-out-paths '${graphicleDrv}^out')" \
                       && export PATH="$_gr/bin:$PATH" \
                       && export GRAPHICLE_NO_UPDATE_NOTIFIER=1 \
                       && echo "instruments: using flake graphicle ($_gr)"
