@@ -24,6 +24,9 @@
 .DS_Store
 Thumbs.db
 
+# Datasets (downloaded by training/, never committed: ADR-0007)
+/data/
+
 # Local secrets
 .env
 .claude/settings.local.json

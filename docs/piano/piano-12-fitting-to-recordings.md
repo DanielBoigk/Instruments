@@ -18,8 +18,8 @@ A physical model has hundreds of parameters per instrument (per key: tuning, $B$
 | **University of Iowa MIS** | isolated notes at *pp*, *mf*, *ff*, anechoic | Steinway B | free use stated, terms not formal | cross-check against a second instrument |
 | own recordings | single notes, key and pedal noises | any piano | ours | filling gaps, especially near-field and noise recordings |
 
-> [!warning] Licences
-> MAESTRO and MAPS are **non-commercial, share-alike**. Fitted parameters derived from them that ship in an MIT-licensed plugin are a grey area. Use them for **research and validation**; derive the parameters that ship from Salamander (CC BY, credit required) or our own recordings. Not legal advice.
+> [!warning] Licences — [[adr-0007-licences-of-data-and-fitted-parameters|ADR-0007]]
+> Recordings are never committed; `training/` downloads them. A fitted model file carries the licence of its most restrictive source: Salamander-only → CC BY 4.0 (the **default piano** in the plugin); anything from MAESTRO or MAPS → **CC BY-NC-SA 4.0**, published as a separate download, never compiled into the plugin. Iowa MIS: private cross-checks only.
 
 ## Step 1 — Analyse single notes
 

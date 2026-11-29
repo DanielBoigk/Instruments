@@ -3,7 +3,7 @@ title: "Decisions — all ADRs with their status"
 ---
 # Decisions — all ADRs with their status
 
-One row per ADR; the next free number is **0007**.
+One row per ADR; the next free number is **0008**.
 
 | Status | Meaning |
 | --- | --- |
@@ -19,3 +19,4 @@ One row per ADR; the next free number is **0007**.
 | [[adr-0004-nix-flake-for-the-toolchain\|0004]] | A Nix flake provides the toolchain; Julia from the system if recent enough | accepted |
 | [[adr-0005-quartz-vault-for-documentation\|0005]] | Documentation is an Obsidian vault in `docs/`, published with Quartz | accepted |
 | [[adr-0006-gui-with-egui\|0006]] | The plugin GUI is written with egui, embedded through baseview | accepted |
+| [[adr-0007-licences-of-data-and-fitted-parameters\|0007]] | Recordings are never redistributed; fitted parameters carry the licence of the data they come from | accepted |
