@@ -20,7 +20,8 @@ Every mechanism gets an explanatory page in the vault before or while it is buil
 2. **Physical mechanisms**, in the stages of [[piano-13-real-time-implementation|Piano 13]]: stiff lossy strings with fitted inharmonicity and decays; unisons with mode pairs; velocity-dependent hammer (precomputed, then coupled nonlinear); dampers; soundboard; sympathetic resonance; noises; phantom partials.
 3. **Fitted, not hand-tuned:** parameters come from the Julia fitting pipeline ([[piano-12-fitting-to-recordings|Piano 12]]) and cross to Rust as a model file with golden vectors ([[adr-0003-julia-trains-rust-infers-via-safetensors|ADR-0003]]). Licences of data and fitted parameters follow [[adr-0007-licences-of-data-and-fitted-parameters|ADR-0007]]: the default piano is fitted from CC BY data; NC-derived models are separate downloads.
 4. **Real-time:** no allocation, locks or I/O on the audio thread; correct at any host sample rate and block size; CPU and latency budget below.
-5. **Controls (first set):** tuning (A4, stretch), unison detune, hammer hardness, strike position, decay scale, soundboard/lid character, mic position (virtual mics), sympathetic resonance amount, noise levels.
+5. **Quality levels** Ultra / High / Medium / Low and individual cost settings ([[piano-14-computational-cost|Piano 14]]); offline rendering may switch to Ultra; adaptive quality prevents dropouts.
+6. **Controls (first set):** tuning (A4, stretch), unison detune, hammer hardness, strike position, decay scale, soundboard/lid character, mic position (virtual mics), sympathetic resonance amount, noise levels.
 
 ## GUI (draft)
 

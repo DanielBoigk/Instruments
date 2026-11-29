@@ -4,7 +4,7 @@ title: "Piano 13 — Real-time implementation: from equations to a CLAP plugin"
 # Piano 13 — Real-time implementation: from equations to a CLAP plugin
 
 > [!tip] Builds on
-> all pages before. Code lives in `crates/dsp` ([[adr-0002-dsp-core-independent-of-the-plugin-framework|ADR-0002]]), the plugin on clack ([[adr-0001-clap-first-with-clack|ADR-0001]]), the GUI on egui ([[adr-0006-gui-with-egui|ADR-0006]]). Parameters come from the [[piano-model-file|piano model file]]; how it is tested: [[testing-and-evaluation|Testing and evaluation]].
+> all pages before. Cost and quality levels: [[piano-14-computational-cost|Piano 14]]. Code lives in `crates/dsp` ([[adr-0002-dsp-core-independent-of-the-plugin-framework|ADR-0002]]), the plugin on clack ([[adr-0001-clap-first-with-clack|ADR-0001]]), the GUI on egui ([[adr-0006-gui-with-egui|ADR-0006]]). Parameters come from the [[piano-model-file|piano model file]]; how it is tested: [[testing-and-evaluation|Testing and evaluation]].
 
 ## Three numerical methods for the strings
 
@@ -58,7 +58,7 @@ and the mode's displacement is $\operatorname{Re} z_n$. That is 4 multiplies and
 
 - Partials per string: everything below ~10 kHz and above the noise floor — a few in the top octave, up to a few hundred in the lowest bass.
 - Typical load in pedalled music: tens of active keys, not 88; dead partials are culled as they fall 90+ dB below their peak.
-- Order of magnitude: 50 active keys × 2 strings × 100 partials × 2 polarisations ≈ 20,000 complex one-poles × 48,000 samples × 8 flops ≈ **8 GFLOP/s**. Within reach of one modern core only with SIMD (8–16 `f32` lanes) and careful memory layout; this is the project's main performance risk ([[problem-log|P-004]]), measured by a spike before the engine is written. The standalone instrument on a **Raspberry Pi 5** ([[standalone-and-remote-control|Standalone and remote]]) has much less: it needs **quality levels** (a cap on partials per string, fewer sympathetic strings) and multithreading across keys.
+- Order of magnitude without any savings: 50 active keys × 2 strings × 100 partials × 2 polarisations ≈ 20,000 complex one-poles × 48,000 samples × 8 flops ≈ **8 GFLOP/s** — an upper bound. With culling, merged high partials and a frequency cap the estimate for the *High* quality level is ~1 GFLOP/s average, ~2.4 GFLOP/s peak: see [[piano-14-computational-cost|Piano 14]] for the cost breakdown and the quality levels. Within reach of one modern core only with SIMD (8–16 `f32` lanes) and careful memory layout; this is the project's main performance risk ([[problem-log|P-004]]), measured by a spike before the engine is written. The standalone instrument on a **Raspberry Pi 5** ([[standalone-and-remote-control|Standalone and remote]]) has much less: it needs **quality levels** (a cap on partials per string, fewer sympathetic strings) and multithreading across keys.
 
 ## SIMD on stable Rust
 

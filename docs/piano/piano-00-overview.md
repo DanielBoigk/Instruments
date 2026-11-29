@@ -41,6 +41,7 @@ key ──▶ action ──▶ hammer ──▶ string(s) ──▶ bridge ─�
 | [[piano-11-radiation-and-room\|11 Radiation and room]] | directivity, microphones, reverb | what belongs to the instrument and what doesn't |
 | [[piano-12-fitting-to-recordings\|12 Fitting to recordings]] | datasets, analysis, differentiable fitting | turning recordings into parameters |
 | [[piano-13-real-time-implementation\|13 Real-time implementation]] | choice of numerical method, CPU budget | from equations to a CLAP plugin |
+| [[piano-14-computational-cost\|14 Computational cost]] | where the effort lies, savings, quality levels | high quality on a desktop, a usable piano on a Raspberry Pi |
 
 ## Units and symbols used throughout
 

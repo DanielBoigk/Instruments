@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Rough cost model of the modal piano (docs/piano/piano-14-computational-cost.md).
+
+Counts complex one-pole resonators for a worst-case scenario and converts them to GFLOP/s.
+Assumptions are deliberately simple and stated below; replace them with measurements from the
+CPU spike (T-011) and fitted parameters (T-006) when they exist.
+
+    python3 tools/piano_cost_model.py
+"""
+import math
+
+RATE = 48_000          # engine sample rate (Hz)
+FLOPS_PER_RES = 10     # complex one-pole: 4 mul + 4 add, plus output accumulation (2)
+KEYS = range(21, 109)  # A0..C8
+
+def f0(key):
+    return 440.0 * 2 ** ((key - 69) / 12)
+
+def inharmonicity(key):
+    """log-linear B curve through typical values: A0 3e-4, A2 1e-4, C4 4e-4, C8 1.5e-2."""
+    pts = [(21, 3e-4), (45, 1e-4), (60, 4e-4), (108, 1.5e-2)]
+    for (k0, b0), (k1, b1) in zip(pts, pts[1:]):
+        if k0 <= key <= k1:
+            t = (key - k0) / (k1 - k0)
+            return math.exp(math.log(b0) + t * (math.log(b1) - math.log(b0)))
+    return pts[-1][1]
+
+def strings(key):
+    return 1 if key < 31 else 2 if key < 49 else 3
+
+def partials_below(key, fmax):
+    b, f = inharmonicity(key), f0(key)
+    n = 0
+    while (n + 1) * f * math.sqrt(1 + b * (n + 1) ** 2) < fmax:
+        n += 1
+    return n
+
+def resonators_per_key(key, lvl):
+    """Resonators of one sounding key at its attack (all partials still above the cull level)."""
+    n = partials_below(key, lvl["fmax"])
+    s = strings(key)
+    full = min(n, lvl["separate_partials"])       # strings and polarisations kept separately
+    pol = lambda i: 2 if i < lvl["second_pol_partials"] else 1
+    sep = sum(s * pol(i) for i in range(full))
+    merged = n - full                             # above that: one resonator per partial
+    return sep + merged
+
+def sympathetic_resonators(key, lvl):
+    if lvl["symp_partials"] == 0:
+        return 0
+    n = min(partials_below(key, lvl["symp_fmax"]), lvl["symp_partials"])
+    return n * strings(key) / lvl["symp_rate_div"]   # cost-equivalent (decimated banks)
+
+LEVELS = {
+    "Ultra":  dict(fmax=16000, separate_partials=10**6, second_pol_partials=10**6,
+                   symp_fmax=4000, symp_partials=16, symp_rate_div=1, sustain_factor=0.5),
+    "High":   dict(fmax=10000, separate_partials=24, second_pol_partials=16,
+                   symp_fmax=2000, symp_partials=8, symp_rate_div=1, sustain_factor=0.4),
+    "Medium": dict(fmax=6000, separate_partials=12, second_pol_partials=8,
+                   symp_fmax=1000, symp_partials=4, symp_rate_div=4, sustain_factor=0.35),
+    "Low":    dict(fmax=4000, separate_partials=4, second_pol_partials=0,
+                   symp_fmax=1000, symp_partials=0, symp_rate_div=1, sustain_factor=0.3),
+}
+
+def scenario(lvl, sounding=40):
+    """Dense pedalled passage: `sounding` keys spread over C2..C6 at their attack, sustain pedal
+    down so every other key resonates sympathetically. `sustain_factor` = average fraction of a
+    note's partials still above the cull level over its life (high partials die first)."""
+    lo, hi = 36, 84
+    played = [round(lo + i * (hi - lo) / (sounding - 1)) for i in range(sounding)]
+    attack = sum(resonators_per_key(k, lvl) for k in played)
+    symp = sum(sympathetic_resonators(k, lvl) for k in KEYS if k not in played)
+    return attack, attack * lvl["sustain_factor"], symp
+
+if __name__ == "__main__":
+    print(f"{'key':>4} {'f0':>8} {'B':>8} {'strings':>7} {'partials<10k':>12}")
+    for k in (21, 33, 45, 60, 72, 84, 96, 108):
+        print(f"{k:>4} {f0(k):8.1f} {inharmonicity(k):8.1e} {strings(k):>7} {partials_below(k, 10000):>12}")
+    print()
+    print(f"{'level':<7} {'res@attack':>10} {'res avg':>8} {'symp':>6} {'GFLOP/s peak':>12} {'GFLOP/s avg':>11}")
+    for name, lvl in LEVELS.items():
+        a, avg, s = scenario(lvl)
+        g = lambda r: r * RATE * FLOPS_PER_RES / 1e9
+        print(f"{name:<7} {a:>10.0f} {avg:>8.0f} {s:>6.0f} {g(a + s):>12.2f} {g(avg + s):>11.2f}")

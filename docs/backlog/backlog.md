@@ -3,7 +3,7 @@ title: "Backlog — all tasks, dependencies, and the flow per item"
 ---
 # Backlog — all tasks, dependencies, and the flow per item
 
-One page per task in this folder, following the [[t-nnn|task template]], and one row per task below; the next free number is **T-029**.
+One page per task in this folder, following the [[t-nnn|task template]], and one row per task below; the next free number is **T-030**.
 
 **Session rule:** one task per session, the one [[status|Status]] names. If the next task has only a row and no page yet, the first step is to write its page (template: [[t-nnn|task template]]: *Read for that*, *What*, *Done when*) and stop for the maintainer's review if anything in it is a real decision.
 
@@ -39,3 +39,4 @@ The flow per task: **tests first** → implement until the gates are green (`car
 | T-026 | Standalone app (`crates/standalone`): `cpal` audio, `midir` MIDI, the engine, settings file; Linux first ([[standalone-and-remote-control\|Standalone and remote]]) | rust | T-025, T-008 | open |
 | T-027 | Spike, then build: Dioxus web remote over WebSocket served by the standalone app; pairing code; fallback plain HTML/JS | rust, web | T-026 | open |
 | T-028 | Raspberry Pi 5: cross-build (Nix), USB audio interface, latency measurements, quality levels, Wi-Fi hotspot mode, Bluetooth LE MIDI | rust, ops | T-026, T-011 | open |
+| T-029 | Quality levels and cost settings in the engine (culling, separate low partials, $f_\text{max}$, sympathetic multirate, engine rate cap, adaptive quality, offline Ultra via CLAP `render`) ([[piano-14-computational-cost\|Piano 14]]) | rust, piano | T-008, T-025 | open |

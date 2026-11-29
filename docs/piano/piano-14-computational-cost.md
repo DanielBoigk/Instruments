@@ -1,0 +1,91 @@
+---
+title: "Piano 14 — Computational cost: where the effort lies, where it can be saved, and quality levels"
+---
+# Piano 14 — Computational cost: where the effort lies, where it can be saved, and quality levels
+
+> [!important] What this page is for
+> A **living cost model** of the physical piano: which parts cost CPU, which savings cost little quality, and the **quality levels** (Ultra, High, Medium, Low) built from them. The numbers come from `tools/piano_cost_model.py` (assumptions stated there) and are **estimates until the CPU spike [[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]] measures them**; whoever measures replaces the estimates here and keeps the script in step.
+
+Builds on [[piano-13-real-time-implementation|Piano 13]] (modal strings, complex one-poles, 88 key states). Relevant for the Raspberry Pi target ([[standalone-and-remote-control|Standalone and remote]]).
+
+## Where the effort lies
+
+The unit of cost is the **resonator-sample**: one complex one-pole (one partial of one string in one polarisation) advanced by one sample, ≈ 10 flops including the output sum. At 48 kHz, **1,000 resonators ≈ 0.5 GFLOP/s**.
+
+| Part | Cost driver | Share (typical, pedalled music) | Note |
+| --- | --- | --- | --- |
+| **String partials** | sounding keys × strings × polarisations × partials below $f_\text{max}$ | **dominant: 70–95 %** | low keys have many partials (A0 ≈ 140 below 10 kHz), high keys few (C7 ≈ 4); see the table below |
+| **Sympathetic resonance** | undamped keys × strings × partials they keep, while the pedal is down | 5–25 % with pedal, 0 without | can run at reduced rate: low partials only |
+| **Soundboard convolution** | IR length × output channels | small: ~0.05–0.2 GFLOP/s | non-uniform partitioned FFT; mono + decorrelation halves it |
+| **Coupled hammer** | only during contact (1–4 ms per strike): sum over the key's partials at $x_0$ + 1–3 Newton steps | negligible on average; short spikes in fast repeated chords | precomputed pulses cost ~0 |
+| **Phantom partials** | bass keys only: slope sum over partials, squaring, ~10 longitudinal resonators | +20–30 % on the bass keys that use it | off above a key and below a velocity |
+| **Dampers, pedals, gain** | per key per block | negligible | block-rate, not sample-rate |
+| **Noises** | short excitations through the soundboard | negligible | |
+| **Coefficient recompute** | tuning, quality or model changes | off the audio thread | [[piano-13-real-time-implementation\|Piano 13]], "Changing parameters while playing" |
+
+Partials below 10 kHz per string (inharmonicity included, typical $B$ curve):
+
+| Key | A0 | A1 | A2 | C4 | C5 | C6 | C7 | C8 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| $f_0$ (Hz) | 27.5 | 55 | 110 | 262 | 523 | 1047 | 2093 | 4186 |
+| strings | 1 | 2 | 2 | 3 | 3 | 3 | 3 | 3 |
+| partials < 10 kHz | 139 | 105 | 73 | 32 | 16 | 8 | 4 | 2 |
+
+So the **bass is where the effort is**: one A1 key at full detail (2 strings × 2 polarisations × 105 partials ≈ 420 resonators) costs as much as a dozen treble keys. A pedalled bass line is the worst realistic case.
+
+## The savings, ranked by quality lost per CPU saved
+
+1. **Cull inaudible partials (almost free in quality).** A partial whose envelope falls a set level below the key's peak (e.g. −90 dB) stops being computed. High partials decay in fractions of a second, so a note that rings for 10 s spends most of its life with a handful of low partials. Over a note's life this removes **50–70 %** of the work; the threshold is a quality knob (−100 … −60 dB).
+2. **Keep strings and polarisations separate only for the low partials.** Beating and the two-stage decay ([[piano-07-unisons-and-coupled-strings|Piano 07]]) are audible mainly in the lowest ~10–20 partials. Above that, one resonator per partial with the fitted *average* decay is nearly indistinguishable. Saves up to **4–6×** on triple-strung keys.
+3. **Cap the partial frequency ($f_\text{max}$).** 16 → 10 → 6 → 4 kHz. Bass partials above 5–6 kHz are weak but form the "zing" of a hard attack; the cap can depend on velocity (soft notes have little high content anyway — [[piano-05-the-hammer|Piano 05]]).
+4. **Reduce sympathetic resonance.** Only the lowest few partials of each undamped string matter, and those are low in frequency, so the bank can run at **¼ or ⅛ of the sample rate** (multirate) with a cheap interpolator into the output. Off entirely on Low.
+5. **Multirate for the bass partials in general** (an engineering step, stage 3). Partials below 3 kHz don't need 48 kHz: computing them at 12 kHz in a band-limited branch and upsampling once per key costs roughly **¼**. Large gain exactly where the cost is (the bass), at the price of resampling filters and more code.
+6. **Cap the engine rate.** At a 96 kHz host, run the engine at 48 kHz and upsample the output once: **½** at high host rates, inaudible for a piano.
+7. **Shorter or mono soundboard response.** 1.0 s stereo → 0.3 s stereo → 0.2 s mono with a decorrelating stereo stage. Small CPU, but large latency and memory implications for zero-latency convolution.
+8. **Precomputed hammer pulses** instead of the coupled hammer: saves the contact-time spikes, loses the treble re-contact effects and some velocity nuance.
+9. **Phantom partials only in the low bass** and above a velocity.
+10. **Adaptive quality (safety net).** The engine measures its time per block; under pressure (e.g. dense chords at attack) it raises the cull threshold temporarily, with hysteresis so it doesn't pump. Prevents dropouts on weak machines; not a substitute for choosing the right level.
+
+**Not worth saving** (cheap, and their loss is obvious): inharmonicity and stretched tuning (free in a modal model), detune of the low partials, the velocity-dependent hammer spectrum, dampers and release, the soundboard itself.
+
+## Quality levels
+
+| Setting | Ultra | High | Medium | Low |
+| --- | --- | --- | --- | --- |
+| Partial cap $f_\text{max}$ | 16 kHz | 10 kHz | 6 kHz | 4 kHz |
+| Cull threshold | −100 dB | −90 dB | −75 dB | −60 dB |
+| Strings separate for the first … partials | all | 24 | 12 | 4 |
+| Second polarisation for the first … partials | all | 16 | 8 | none |
+| Sympathetic resonance | 16 partials < 4 kHz per string, full rate | 8 partials < 2 kHz, full rate | 4 partials < 1 kHz, ¼ rate | off |
+| Soundboard | stereo, 1.0 s | stereo, 0.5 s | stereo, 0.3 s | mono 0.2 s + decorrelation |
+| Hammer | coupled | coupled | precomputed | precomputed |
+| Phantom partials | keys ≤ C4 | keys ≤ C3 | keys ≤ A1 | off |
+| Engine rate cap | none | 96 kHz | 48 kHz | 48 kHz |
+| Adaptive quality | off | on | on | on |
+
+**Estimated load** in a dense pedalled passage (40 keys over C2–C6 struck, sustain pedal down, all other keys resonating; `tools/piano_cost_model.py`):
+
+| Level | Resonators at attack | Average over the notes' life | Sympathetic | GFLOP/s peak | GFLOP/s average |
+| --- | --- | --- | --- | --- | --- |
+| Ultra | ~11,100 | ~5,600 | ~700 | ~5.7 | ~3.0 |
+| High | ~4,600 | ~1,800 | ~340 | ~2.4 | ~1.0 |
+| Medium | ~2,600 | ~900 | ~40 (¼ rate) | ~1.3 | ~0.5 |
+| Low | ~1,000 | ~300 | 0 | ~0.5 | ~0.15 |
+
+"Peak" assumes all 40 keys at their attack at once (a worst case, e.g. two-handed pedalled chords); "average" uses the fraction of partials still above the cull level over a note's life. Not included: soundboard (+0.05–0.2), phantom partials (+20–30 % on bass keys), hammer spikes; and none of the multirate gains (savings 5–6), which would lower Ultra and High most.
+
+**Expected targets** (to be confirmed by T-011): a current desktop core with SIMD should run **High** comfortably and **Ultra** with multithreading; a **Raspberry Pi 5** core should run **Medium**, and **High** across its four cores. The earlier "~8 GFLOP/s" in [[piano-13-real-time-implementation|Piano 13]] is the upper bound without savings 1–3.
+
+## As parameters
+
+The level is a preset over individual settings, all in `crates/params` (T-025) and all in the **recompute** class (they change which resonators exist; applied off the audio thread):
+
+`quality` (Ultra/High/Medium/Low/Custom) · `partial_fmax_hz` · `cull_db` · `separate_string_partials` · `second_polarisation_partials` · `sympathetic_partials`, `sympathetic_fmax_hz`, `sympathetic_rate_div` · `soundboard_length_s`, `soundboard_stereo` · `hammer_mode` · `phantom_max_key` · `engine_rate_cap_hz` · `adaptive_quality`.
+
+Offline rendering (a DAW's bounce) can switch to Ultra automatically: CLAP tells the plugin when it renders offline (`render` extension).
+
+## How to keep this page true
+
+- After [[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]]: replace the estimates with measured real-time factors (desktop and Pi 5), and calibrate `FLOPS_PER_RES` in the script.
+- After the first analysis of recordings (T-006, [[piano-12-fitting-to-recordings|Piano 12]]): replace the assumed $B$ curve and decay fractions with fitted ones.
+- After listening tests ([[testing-and-evaluation|Testing and evaluation]]): check that High is indistinguishable from Ultra and Medium only slightly worse in ABX; adjust the table if not.
