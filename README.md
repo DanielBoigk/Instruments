@@ -15,6 +15,8 @@ nix develop .#pure   # the same, but always the flake's pinned Julia
 
 With direnv: `direnv allow` once.
 
+[Graphicle](https://github.com/Graphicle-AI/graphicle) (code graph for coding agents) is optional: an installed `graphicle` is used as it is; `INSTRUMENTS_NIX_GRAPHICLE=1 nix develop` builds the flake's pinned one instead (from source, ~20 min the first time).
+
 ```bash
 just docs-serve      # preview the vault on http://localhost:8080
 ```
@@ -27,3 +29,7 @@ just docs-serve      # preview the vault on http://localhost:8080
 | `docs/` | Obsidian vault: spec, architecture, decisions, backlog |
 | `site/` | Builds the vault with Quartz |
 | `crates/`, `training/`, `models/` | Planned: see [Overview](docs/architecture/overview.md) |
+
+## License
+
+[MIT](LICENSE).

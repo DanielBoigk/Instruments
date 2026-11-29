@@ -129,43 +129,54 @@
             git
             nodejs_22 # Quartz (site/build.sh)
             nixfmt
-            self.packages.${pkgs.stdenv.hostPlatform.system}.graphicle # code graph for agents
           ];
 
           mkDevShell =
             { withJulia }:
             pkgs.mkShell {
               packages = common ++ lib.optionals withJulia [ pkgs.julia-bin ];
-              buildInputs = lib.optionals stdenv.isLinux linuxLibs;
+              buildInputs = lib.optionals stdenv.hostPlatform.isLinux linuxLibs;
 
-              LD_LIBRARY_PATH = lib.optionalString stdenv.isLinux (lib.makeLibraryPath linuxLibs);
+              LD_LIBRARY_PATH = lib.optionalString stdenv.hostPlatform.isLinux (lib.makeLibraryPath linuxLibs);
               RUST_SRC_PATH = "${rust}/lib/rustlib/src/rust/library";
               # Julia's environment for training lives in training/ (Project.toml + Manifest.toml).
               JULIA_PROJECT = "@.";
-              # Graphicle's version is pinned by the flake; its update check only nags.
-              GRAPHICLE_NO_UPDATE_NOTIFIER = "1";
 
-              shellHook = lib.optionalString (!withJulia) ''
-                # Use the system's julia when it is recent enough, otherwise fetch the flake's.
-                # Set INSTRUMENTS_NIX_JULIA=1 to always use the flake's (pinned) Julia.
-                _sys_julia="$(command -v julia || true)"
-                _use_nix=1
-                if [ -n "$_sys_julia" ] && [ "''${INSTRUMENTS_NIX_JULIA:-0}" != 1 ]; then
-                  _v="$("$_sys_julia" --startup-file=no -e 'print(VERSION.major, ".", VERSION.minor)' 2>/dev/null || true)"
-                  if [ -n "$_v" ] && [ "$(printf '%s\n%s\n' "${minJulia}" "$_v" | sort -V | head -n1)" = "${minJulia}" ]; then
-                    _use_nix=0
-                    echo "instruments: using system julia $_v ($_sys_julia)"
-                  else
-                    echo "instruments: system julia ''${_v:-?} is older than ${minJulia}; using the flake's"
+              shellHook =
+                lib.optionalString (!withJulia) ''
+                  # Use the system's julia when it is recent enough, otherwise fetch the flake's.
+                  # Set INSTRUMENTS_NIX_JULIA=1 to always use the flake's (pinned) Julia.
+                  _sys_julia="$(command -v julia || true)"
+                  _use_nix=1
+                  if [ -n "$_sys_julia" ] && [ "''${INSTRUMENTS_NIX_JULIA:-0}" != 1 ]; then
+                    _v="$("$_sys_julia" --startup-file=no -e 'print(VERSION.major, ".", VERSION.minor)' 2>/dev/null || true)"
+                    if [ -n "$_v" ] && [ "$(printf '%s\n%s\n' "${minJulia}" "$_v" | sort -V | head -n1)" = "${minJulia}" ]; then
+                      _use_nix=0
+                      echo "instruments: using system julia $_v ($_sys_julia)"
+                    else
+                      echo "instruments: system julia ''${_v:-?} is older than ${minJulia}; using the flake's"
+                    fi
                   fi
-                fi
-                if [ "$_use_nix" = 1 ]; then
-                  _jl="$(nix build --no-link --print-out-paths '${self}#packages.${system}.julia')" \
-                    && export PATH="$_jl/bin:$PATH" \
-                    && echo "instruments: using flake julia ($_jl)"
-                fi
-                unset _sys_julia _use_nix _v _jl
-              '';
+                  if [ "$_use_nix" = 1 ]; then
+                    _jl="$(nix build --no-link --print-out-paths '${self}#packages.${system}.julia')" \
+                      && export PATH="$_jl/bin:$PATH" \
+                      && echo "instruments: using flake julia ($_jl)"
+                  fi
+                  unset _sys_julia _use_nix _v _jl
+                ''
+                + ''
+                  # Graphicle is optional: a system install is used as it is. The flake's build
+                  # (from source, ~20 min the first time) only with INSTRUMENTS_NIX_GRAPHICLE=1.
+                  if [ "''${INSTRUMENTS_NIX_GRAPHICLE:-0}" = 1 ]; then
+                    _gr="$(nix build --no-link --print-out-paths '${self}#packages.${system}.graphicle')" \
+                      && export PATH="$_gr/bin:$PATH" \
+                      && export GRAPHICLE_NO_UPDATE_NOTIFIER=1 \
+                      && echo "instruments: using flake graphicle ($_gr)"
+                    unset _gr
+                  elif ! command -v graphicle >/dev/null; then
+                    echo "instruments: graphicle not found (optional; INSTRUMENTS_NIX_GRAPHICLE=1 builds the flake's)"
+                  fi
+                '';
             };
         in
         {

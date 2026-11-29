@@ -9,7 +9,7 @@ title: "Toolchain — one Nix flake, Julia from the system or from Nix"
 | --- | --- | --- |
 | Rust (rustc, cargo, clippy, rustfmt, rust-analyzer, rust-src) | `rust-toolchain.toml` via rust-overlay | One pin for Nix and rustup users alike |
 | cargo-nextest, cargo-deny, just | nixpkgs | Tests, licence checks, task runner |
-| graphicle | built from source, tag pinned in `flake.nix` | Code graph and memory for coding agents (CLI + MCP server) |
+| graphicle (optional) | **system** if installed; the flake's build only with `INSTRUMENTS_NIX_GRAPHICLE=1` | Code graph and memory for coding agents (CLI + MCP server) |
 | Node 22 | nixpkgs | Quartz (`site/build.sh`) |
 | Julia | **system** if ≥ 1.10, else nixpkgs `julia-bin` | Training |
 | ALSA, JACK, X11/xcb, xkbcommon, Wayland, GL, Vulkan (Linux) | nixpkgs, also on `LD_LIBRARY_PATH` | Standalone audio and plugin GUIs |
@@ -34,7 +34,7 @@ title: "Toolchain — one Nix flake, Julia from the system or from Nix"
 
 ## Graphicle
 
-[Graphicle](https://github.com/Graphicle-AI/graphicle) indexes the repository into a code graph (tree-sitter, no model) and serves it with the vault's notes to coding agents over MCP. The flake only puts `graphicle` on the `PATH`; connecting it is a per-machine step:
+[Graphicle](https://github.com/Graphicle-AI/graphicle) indexes the repository into a code graph (tree-sitter, no model) and serves it with the vault's notes to coding agents over MCP. It is optional. A `graphicle` already on the `PATH` is used as it is. `INSTRUMENTS_NIX_GRAPHICLE=1 nix develop` puts the flake's pinned build on the `PATH` instead (compiled from source, ~20 min the first time, then cached; its update check is turned off). Without either, the shell says so and carries on. Connecting it is a per-machine step:
 
 - `graphicle setup` builds the graph, registers the MCP server with the agents it finds (Claude Code, Codex, Cursor, …) and installs Git hooks that keep the graph current. It lists and backs up every file it changes; `graphicle disconnect` undoes it.
 - `graphicle ask "…"` queries from the terminal.
