@@ -14,7 +14,7 @@ The flow per task: **tests first** → implement until the gates are green (`car
 | [[t-001-write-spec-001\|T-001]] | Turn the specification document into Spec 001 | spec | — | open |
 | T-002 | Decide ADR-0002 and 0003 | decisions | T-001 | done |
 | [[t-003-cargo-workspace-and-first-clap-plugin\|T-003]] | Cargo workspace, `crates/dsp`, a first CLAP plugin on clack with an egui GUI, `xtask bundle`, `clap-validator` in the flake | rust | — | done (manual DAW check pending) |
-| [[t-004-julia-project-and-model-file-export\|T-004]] | Julia project in `training/` with the generic model-file export (safetensors + manifest + golden vectors) | julia | — | open |
+| [[t-004-julia-project-and-model-file-export\|T-004]] | Julia project in `training/` with the generic model-file export (safetensors + manifest + golden vectors) | julia | — | done |
 | T-005 | Golden-vector test in Rust; optional `ccall` parity test from Julia | rust, julia | T-003, T-004 | open |
 | T-006 | Piano M1: (data from T-014) Salamander (and MAPS ISOL for research); per-note analysis in Julia: $f_0$, $B$, two-slope decays, velocity spectra ([[piano-12-fitting-to-recordings\|Piano 12]], steps 1–2) | julia, piano | T-004 | open |
 | T-007 | Piano M2: modal reference piano in Julia (offline render), golden vectors | julia, piano | T-006 | open |

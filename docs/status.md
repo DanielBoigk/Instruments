@@ -8,18 +8,18 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Last done
 
-**[[t-003-cargo-workspace-and-first-clap-plugin|T-003]] done**: Cargo workspace with `crates/dsp` (the `Processor` trait; placeholder sine voices, one state per key), `crates/piano` (CLAP plugin on clack: notes, stereo out, *Gain* parameter with automation and gestures, versioned state, embedded egui editor) and `crates/xtask` (`cargo xtask bundle piano`). All gates green; clap-validator 0.4.1 (now in the flake) passes 35/35 applicable tests; an X11 GUI smoke test passes on Xvfb (`.#gui-test` shell). Only the manual check in a real DAW is open — the maintainer's step, see the T-003 page. Since then (planning only): [[adr-0008-standalone-instrument-with-web-remote|ADR-0008]] (proposed) — no Android/iOS app; a standalone instrument for PC/Raspberry Pi controlled from a phone through a Dioxus web UI; egui stays for the in-DAW editor; shared `crates/params`; tasks T-025–T-028, Pi 5 added to T-011. [[piano-14-computational-cost|Piano 14]]: living cost model with quality levels Ultra/High/Medium/Low (`tools/piano_cost_model.py`; High ≈ 1 GFLOP/s average, estimates until T-011 measures), task T-029.
+**[[t-004-julia-project-and-model-file-export|T-004]] done**: `training/` is the Julia package `InstrumentsTraining` (Julia ≥ 1.10, `Manifest.toml` committed). `write_model(dir; tensors, manifest, golden)` writes `model.safetensors` (via SafeTensors.jl), `manifest.toml` (with a generated `[tensors]` table), optional `golden.safetensors`, `LICENSE` and `ATTRIBUTION.md`, and refuses a manifest without `license`/`sources`; `read_model` reads it back. 85 tests pass. **Layout rule fixed** in [[model-pipeline|Model pipeline]]: row-major bytes with the *Julia* shape (the task text said "shape reversed", which together with `permutedims` garbles non-square tensors).
 
 ## Next task
 
-**[[t-004-julia-project-and-model-file-export|T-004]] — Julia project in `training/` with the generic model-file export.** After it: the spikes [[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]] (CPU) and [[t-013-spike-differentiable-fit-of-one-note|T-013]] (fitting), then [[t-014-dataset-download-scripts|T-014]] (data).
+**[[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]] — spike: CPU benchmark of the modal strings.** After it: [[t-013-spike-differentiable-fit-of-one-note|T-013]] (fitting), then [[t-014-dataset-download-scripts|T-014]] (data); T-005 (golden vectors in Rust) can now start too.
 
-- **Read for that:** the [[t-004-julia-project-and-model-file-export|T-004 page]] and the pages it lists. Not needed: the piano series, the Rust code.
+- **Read for that:** the [[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011 page]], [[piano-13-real-time-implementation|Piano 13]], [[problem-log|P-004]]. Not needed: the Julia code.
 
 ## Hints for the next session
 
 - **Cloud sessions:** use `scripts/nix-develop-git.sh` instead of `nix develop` (same arguments; GitHub's API is blocked there). It prints "Updated input" notices for the overridden inputs — harmless. First entry builds clap-validator from source (a few minutes, then cached).
-- `nix develop .#pure` pins Julia too; T-004's tests should pass in both `default` and `pure`.
+- Julia: `training/Manifest.toml` was resolved with Julia 1.13.4 (manifest format 2.1); on 1.10/1.11 Pkg may warn about the format or re-resolve — not yet tried. The registry and packages are fetched on first `Pkg.test()` (pkg.julialang.org works in cloud sessions).
 - Graphicle (code graph for agents) is optional: a system install is used; `INSTRUMENTS_NIX_GRAPHICLE=1` builds the flake's. See [[toolchain|Toolchain]].
 - Plugin gates when touching Rust plugin code: bundle + `clap-validator`; GUI code: `scripts/nix-develop-git.sh .#gui-test -c scripts/gui-smoke-test.sh` (see [[testing-and-evaluation|Testing and evaluation]]).
 - `just docs-serve` previews the vault on http://localhost:8080.

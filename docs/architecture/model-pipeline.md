@@ -16,13 +16,15 @@ The model is **defined twice** — once in Julia for training, once in Rust for 
 ```
 models/<instrument>/<version>/
   manifest.toml         # architecture name + version, hyperparameters, sample-rate handling,
-                        # tensor list with shapes, training commit, dataset hash
+                        # tensor list with shapes ([tensors], generated), training commit,
+                        # dataset hash, license + sources (ADR-0007)
   model.safetensors     # all weights, f32, little-endian, named "layers.0.A_log" etc.
   golden.safetensors    # inputs and expected outputs (and optionally states) for tests
+  LICENSE, ATTRIBUTION.md  # from the manifest's license and sources
 ```
 
-- **safetensors**: a JSON header plus raw tensor bytes. Rust has the `safetensors` crate; in Julia, SafeTensors.jl reads and writes it (or ~30 lines by hand). No pickle, no code execution, memory-mappable.
-- **Column-major vs row-major:** Julia arrays are column-major, safetensors assumes row-major (C order). On export, write `permutedims(W, reverse(1:ndims(W)))` and the *Julia* shape reversed — or keep the Julia layout and document it in the manifest. Pick one in the exporter and test it with a non-square matrix; this is the classic bug.
+- **safetensors**: a JSON header plus raw tensor bytes. No pickle, no code execution, memory-mappable. Rust reads it with the `safetensors` crate. **Writer:** `write_model(dir; tensors, manifest, golden)` in `training/` (package `InstrumentsTraining`), built on **SafeTensors.jl** (`SafeTensors.serialize`); `read_model(dir)` reads a directory back. It also writes `LICENSE` and `ATTRIBUTION.md` and refuses a manifest without `license` and `sources` ([[adr-0007-licences-of-data-and-fitted-parameters|ADR-0007]]).
+- **Column-major vs row-major — the rule:** a Julia array of size `(m, n, …)` is stored with safetensors shape **`[m, n, …]`** (the Julia shape, *not* reversed) and its elements in **row-major** order, i.e. the bytes of `permutedims(A, ndims(A):-1:1)`. So indices survive: Julia `A[i, j]` is `A[i-1][j-1]` in Rust or NumPy, and a Julia `W` with `y = W * x` is a `[out, in]` row-major matrix in Rust. (Reversing the shape *and* permuting the bytes would garble every non-square tensor; reversing the shape *without* permuting is the zero-copy alternative, rejected because Rust would see every matrix transposed.) Tested by hand against the raw bytes of a 2×3 and a 3×2 matrix in `training/test/runtests.jl`.
 - **Names and shapes** are the contract. The Rust loader checks every tensor's presence, shape and dtype against what the architecture version expects and refuses anything else.
 - **Versioning:** the manifest names `architecture = "s5-v1"`. A change of the Rust inference code that changes outputs bumps the version.
 
