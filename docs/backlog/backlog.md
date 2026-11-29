@@ -3,7 +3,7 @@ title: "Backlog — all tasks, dependencies, and the flow per item"
 ---
 # Backlog — all tasks, dependencies, and the flow per item
 
-One page per task in this folder, following the [[t-nnn|task template]], and one row per task below; the next free number is **T-011**.
+One page per task in this folder, following the [[t-nnn|task template]], and one row per task below; the next free number is **T-025**.
 
 The flow per task: **tests first** → implement until the gates are green (`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo nextest run`; Julia: `julia --project=training -e 'using Pkg; Pkg.test()'`) → **update vault and backlog**, then [[status|Status]].
 
@@ -14,8 +14,22 @@ The flow per task: **tests first** → implement until the gates are green (`car
 | T-003 | Cargo workspace: `dsp`, `model-format`, one CLAP plugin on clack with an egui GUI (egui-baseview), `xtask bundle`; CI with the gates and `clap-validator` | rust | T-002 | open |
 | T-004 | Julia project in `training/`: model-file export (safetensors + manifest + golden vectors); Lux SSM later (Spec 002) | julia | — | open |
 | T-005 | Golden-vector test in Rust; optional `ccall` parity test from Julia | rust, julia | T-003, T-004 | open |
-| T-006 | Piano M1: download Salamander (and MAPS ISOL for research); per-note analysis in Julia: $f_0$, $B$, two-slope decays, velocity spectra ([[piano-12-fitting-to-recordings\|Piano 12]], steps 1–2) | julia, piano | T-004 | open |
+| T-006 | Piano M1: (data from T-014) Salamander (and MAPS ISOL for research); per-note analysis in Julia: $f_0$, $B$, two-slope decays, velocity spectra ([[piano-12-fitting-to-recordings\|Piano 12]], steps 1–2) | julia, piano | T-004 | open |
 | T-007 | Piano M2: modal reference piano in Julia (offline render), golden vectors | julia, piano | T-006 | open |
-| T-008 | Piano M3: Rust modal strings, precomputed hammer, dampers, soundboard convolution in `crates/dsp`; golden-vector tests | rust, piano | T-003, T-007 | open |
+| T-008 | Piano M3: Rust engine stage 1 in `crates/dsp` (88 key states, complex one-pole strings, precomputed hammer, dampers, soundboard convolution, stretched tuning); golden-vector tests ([[piano-13-real-time-implementation\|Piano 13]]) | rust, piano | T-003, T-007, T-011, T-015, T-017 | open |
 | T-009 | Piano M3: the piano CLAP plugin with an egui GUI | rust, piano | T-008 | open |
 | T-010 | Piano M4/M5: coupled hammer, pedals, sympathetic resonance, noises, phantom partials; differentiable refinement and MAESTRO validation | julia, rust, piano | T-009 | open |
+| T-011 | Spike (P-004): CPU benchmark of complex one-pole banks on 88 key states — `f32` vs `f64` in the bass, auto-vectorised vs `wide` vs `pulp`; precision test at 27.5 Hz | rust, piano | T-003 | open |
+| T-012 | Spike (P-005): soundboard radiation responses from Salamander's two mics (residual method) vs a designed modal response | julia, piano | T-006 | open |
+| T-013 | Spike (P-006): Julia stack (DSP.jl, FFTW.jl, Optimisers.jl, Enzyme.jl) and an end-to-end differentiable fit of one note; recurrence vs closed form | julia, piano | T-004 | open |
+| T-014 | Data: download scripts with checksums (Salamander, MAPS ISOL, a MAESTRO subset) into gitignored `data/` ([[adr-0007-licences-of-data-and-fitted-parameters\|ADR-0007]]) | julia | T-004 | open |
+| T-015 | Piano model file v1: Julia writer and Rust reader with full validation ([[piano-model-file\|Piano model file]]) | julia, rust | T-003, T-004 | open |
+| T-016 | Parameter changes: control classes, background recompute and lock-free swap without freeing on the audio thread ([[piano-13-real-time-implementation\|Piano 13]]) | rust | T-008 | open |
+| T-017 | Zero-latency non-uniform partitioned convolution (fallback: reported latency) | rust | T-003 | open |
+| T-018 | Velocity mapping (curve, MAESTRO calibration) and tuning (stretch from $B$, temperaments, optional MTS-ESP) | rust, julia | T-008 | open |
+| T-019 | Plugin state and presets: versioned CLAP state, preset format | rust | T-009 | open |
+| T-020 | GUI content in egui: controls of Spec 001, keyboard, meters | rust | T-009 | open |
+| T-021 | CI: gates, golden vectors, `clap-validator`, `cargo deny`, benchmarks (reported), Julia tests; `nix develop .#pure` with Cachix ([[testing-and-evaluation\|Testing and evaluation]]) | ci | T-003, T-004 | open |
+| T-022 | Evaluation protocol: held-out set, objective metrics, ABX and MUSHRA-style listening tests ([[testing-and-evaluation\|Testing and evaluation]]) | piano | T-007 | open |
+| T-023 | Packaging and releases: bundles for three platforms, GitHub Releases, Nix package, macOS ad-hoc signing ([[releases\|Releases]]) | ci | T-009 | open |
+| T-024 | Multithreading through CLAP's thread-pool extension — only if T-011 shows one core is not enough | rust | T-011, T-008 | open |

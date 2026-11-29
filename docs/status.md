@@ -8,13 +8,13 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Last done
 
-ADR-0002 and ADR-0003 accepted (all ADRs are now accepted). First project set: a **piano made purely by physical modelling** — [[spec-001-physical-piano|Spec 001]] (draft), [[roadmap|Roadmap]], and the explanatory series [[piano-00-overview|Piano 00–13]] (ideal string → waveguide → losses → stiffness → hammer → soundboard → unisons → nonlinear string → dampers/pedals/sympathetic → noises → room → fitting to recordings → real-time implementation). Datasets chosen: Salamander (CC BY, for shipped parameters), MAPS and MAESTRO (NC, research and validation). Second project, later: [[spec-002-synthesizer|Spec 002]]. No code yet.
+Implementation planning completed for the physical piano: [[piano-13-real-time-implementation|Piano 13]] rewritten (88 key states instead of a voice pool, strings kept separate, complex one-pole resonators for `f32` precision, SIMD options, parameter-change classes, zero-latency convolution, velocity and tuning, threads); new pages [[piano-model-file|Piano model file]], [[testing-and-evaluation|Testing and evaluation]], [[releases|Releases]]; risks P-004–P-006 in the [[problem-log|Problem log]]; tasks T-011–T-024. Data licensing fixed in [[adr-0007-licences-of-data-and-fitted-parameters|ADR-0007]]. No code yet.
 
 ## Next task
 
-**T-003 + T-004** (Cargo workspace with one clack plugin; Julia project with model-file export), then **T-006** (piano analysis in Julia). Fold the maintainer's spec document into Spec 001 when it arrives (T-001).
+**T-003 + T-004** (Cargo workspace with one clack plugin; Julia project), then the three risk spikes **T-011** (CPU), **T-013** (fitting) and, after T-006, **T-012** (soundboard). Fold the maintainer's spec document into Spec 001 when it arrives (T-001).
 
-- **Read for that:** [[backlog|Backlog]], [[piano-12-fitting-to-recordings|Piano 12]], [[piano-13-real-time-implementation|Piano 13]], [[model-pipeline|Model pipeline]].
+- **Read for that:** [[backlog|Backlog]], [[problem-log|Problem log]], [[piano-13-real-time-implementation|Piano 13]], [[piano-model-file|Piano model file]].
 
 ## Hints for the next session
 

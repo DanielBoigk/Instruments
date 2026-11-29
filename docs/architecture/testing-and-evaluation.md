@@ -1,0 +1,47 @@
+---
+title: "Testing and evaluation — what CI checks and how we judge the sound"
+---
+# Testing and evaluation — what CI checks and how we judge the sound
+
+## CI (every push and pull request)
+
+Runs in `nix develop .#pure` ([[toolchain|Toolchain]]) with a binary cache (Cachix) so the toolchain isn't rebuilt each time.
+
+| Gate | What |
+| --- | --- |
+| Rust | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo nextest run` |
+| Julia | `Pkg.test()` in `training/` |
+| Golden vectors | Rust output against every model's `golden.safetensors` ([[piano-model-file\|Piano model file]]) |
+| Plugin | `clap-validator` on every built plugin |
+| Licences | `cargo deny check` |
+
+## Unit and property tests in Rust
+
+- **Resonator precision:** a 27.5 Hz partial with a 20 s T60, at 44.1/48/96 kHz: frequency within 0.1 cent, decay within 1 % after 20 s ([[piano-13-real-time-implementation|Piano 13]]).
+- **Block-size independence:** identical output for block sizes 1, 64, 513 and varying sizes.
+- **Sample-rate consistency:** partial frequencies and decays agree at 44.1, 48, 96 kHz.
+- **No allocation in `process`:** `assert_no_alloc` in debug test builds.
+- **Restrike:** a repeated note continues from the vibrating state (not reset).
+- **Model validation:** malformed model files are refused.
+
+## Benchmarks
+
+`criterion` benchmarks of the engine: one key, the full keyboard, a dense pedalled MIDI excerpt — in real-time factor per core. Run in CI and **reported, not gated** (shared runners are noisy); compared on a fixed machine before merging performance work.
+
+## Objective evaluation of the sound
+
+On **held-out** recordings (keys and velocities not used for fitting):
+
+- multi-resolution STFT log-magnitude distance on the first 1–2 s;
+- partial frequency error (cents) and decay-rate error per partial;
+- spectral centroid against velocity, compared with the recordings;
+- for performances (MAESTRO, research only per [[adr-0007-licences-of-data-and-fitted-parameters|ADR-0007]]): spectrogram distance of MIDI renders against the audio.
+
+## Listening tests
+
+Numbers don't decide whether it sounds like a piano. Two small, documented protocols:
+
+1. **ABX discrimination:** recording vs model for isolated notes (loudness-matched, same length). If listeners can't tell above chance, that note range is done.
+2. **MUSHRA-style rating** (0–100) of short excerpts: hidden reference recording, model versions, and a low anchor (e.g. a plain harmonic additive synth) — to compare model stages and track progress.
+
+Results (listeners, setup, scores) go into a page per test run, linked from here.

@@ -22,13 +22,17 @@ Every mechanism gets an explanatory page in the vault before or while it is buil
 4. **Real-time:** no allocation, locks or I/O on the audio thread; correct at any host sample rate and block size; CPU and latency budget below.
 5. **Controls (first set):** tuning (A4, stretch), unison detune, hammer hardness, strike position, decay scale, soundboard/lid character, mic position (virtual mics), sympathetic resonance amount, noise levels.
 
+## GUI (draft)
+
+egui ([[adr-0006-gui-with-egui|ADR-0006]]): the controls above grouped as *Tuning*, *Hammer*, *Strings*, *Soundboard & mics*, *Resonance & noises*; a keyboard showing active keys and damper state (useful to see sympathetic resonance); output meters; the loaded model with its licence and attribution. Details: T-020.
+
 ## Budget (to be confirmed)
 
 | | Target |
 | --- | --- |
 | Latency | 0 samples added (soundboard convolution with non-uniform partitions) or reported to the host |
 | CPU | typical pedalled piano music on one core of a current desktop CPU, with headroom |
-| Polyphony | no audible voice stealing in pedalled passages |
+| Polyphony | all 88 keys can sound at once (one state per key, no voice stealing); dense pedalled passages within the CPU budget |
 
 ## Acceptance
 

@@ -38,4 +38,4 @@ The string sections beyond the speaking length (between bridge and hitch pins, a
 | **Resonator bank** (practical) | for each undamped string keep only its lowest few partials as resonators, all fed by the summed bridge signal and all summed into the output | modest: a few hundred resonators, only while the pedal is down |
 | **Approximate reverb-like** | a feedback network tuned to the string frequencies | cheapest, least exact |
 
-**Plan:** the resonator bank driven from the bridge signal; dampers switch each string's resonators between "free" and "damped".
+**Plan:** the engine already keeps one state per key ([[piano-13-real-time-implementation|Piano 13]]); with the pedal down, the bridge signal drives the low partials of all undamped keys directly, so a sympathetically excited key that is then struck continues from that state. Dampers switch each key's partials between free and damped decay.
