@@ -154,4 +154,6 @@ function read_model(dir::AbstractString)
     return (; tensors, manifest, golden)
 end
 
+include("NoteFit.jl")
+
 end # module

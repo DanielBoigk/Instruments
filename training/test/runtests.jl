@@ -97,4 +97,6 @@ end
             @test isempty(readdir(dir))
         end
     end
+
+    include("notefit.jl")
 end
