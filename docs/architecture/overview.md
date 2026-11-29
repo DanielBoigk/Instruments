@@ -27,8 +27,7 @@ Julia  training/  ──export──▶  models/<instrument>/<version>/
 | `crates/dsp/` | Framework-free DSP and model inference: no allocation in `process`, `no_std`-friendly | Rust |
 | `crates/model-format/` | Reads and validates the model file (safetensors + manifest) | Rust |
 | `crates/<instrument>/` | One CLAP plugin per instrument on clack: params, state, ports, GUI embedding | Rust |
-| `crates/gui/` | Shared GUI widgets behind an `Editor` trait (Rune or egui, [[adr-0006-gui-with-rune-egui-as-fallback\|ADR-0006]]) | Rust |
-| `spikes/` | Throwaway experiments (e.g. [[t-006-spike-rune-in-a-clap-gui\|T-006]]) | Rust |
+| `crates/gui/` | Shared egui widgets (knobs, meters, keyboard) behind an `Editor` trait ([[adr-0006-gui-with-egui\|ADR-0006]]) | Rust |
 | `crates/xtask/` | Bundling the `.clap` (and later clap-wrapper's VST3/AU) | Rust |
 | `training/` | Julia project (`Project.toml` + `Manifest.toml`): data loading, model, training, export | Julia |
 | `models/<instrument>/<version>/` | Exported model files and golden vectors (Git LFS if large) | data |

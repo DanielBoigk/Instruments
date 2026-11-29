@@ -32,7 +32,7 @@ title: "Plugin formats — CLAP first, VST3 alongside, AU through a wrapper"
 1. **CLAP first, written directly against CLAP with clack** ([[adr-0001-clap-first-with-clack|ADR-0001]], accepted). No framework between the plugin and the host; the plugin crate implements params, state, ports, GUI and timer itself.
 2. **VST3 and AU later through clap-wrapper**, once Live, Cubase or Logic users matter.
 3. The DSP core stays free of CLAP types ([[adr-0002-dsp-core-independent-of-the-plugin-framework|ADR-0002]]).
-4. The GUI is Rust: Rune if the spike shows it embeds in a host, else egui ([[adr-0006-gui-with-rune-egui-as-fallback|ADR-0006]]).
+4. The GUI is egui, embedded in the host's window through egui-baseview ([[adr-0006-gui-with-egui|ADR-0006]]).
 
 Why not C for the core: no latency gain (latency is the host buffer plus the algorithm; Rust and C compile through LLVM to the same code), and Rust checks at compile time what crashes C plugins — CLAP's thread rules, host-pointer lifetimes, audio↔GUI data races, parsing of state and model files.
 

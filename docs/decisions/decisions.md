@@ -18,4 +18,4 @@ One row per ADR; the next free number is **0007**.
 | [[adr-0003-julia-trains-rust-infers-via-safetensors\|0003]] | Julia trains, Rust infers; they share only safetensors + manifest + golden vectors | proposed |
 | [[adr-0004-nix-flake-for-the-toolchain\|0004]] | A Nix flake provides the toolchain; Julia from the system if recent enough | accepted |
 | [[adr-0005-quartz-vault-for-documentation\|0005]] | Documentation is an Obsidian vault in `docs/`, published with Quartz | accepted |
-| [[adr-0006-gui-with-rune-egui-as-fallback\|0006]] | The plugin GUI is written with Rune if a spike shows it embeds in a host; otherwise egui | proposed |
+| [[adr-0006-gui-with-egui\|0006]] | The plugin GUI is written with egui, embedded through baseview | accepted |
