@@ -1,0 +1,12 @@
+[package]
+name = "instruments-dsp"
+description = "Framework-free DSP core of the Instruments plugins (ADR-0002)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+assert_no_alloc = { workspace = true }

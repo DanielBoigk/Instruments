@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+
+
+[workspace.dependencies]
+instruments-dsp = { path = "crates/dsp" }
+clack-plugin = "0.2"
+clack-extensions = { version = "0.2", features = ["audio-ports", "note-ports", "params", "state", "gui", "clack-plugin", "raw-window-handle_06"] }
+# default_fonts: egui 0.37 ships no fonts by default; without it all text renders as boxes.
+egui = { version = "0.37", features = ["default_fonts"] }
+egui-baseview = "0.9"
+baseview = "0.4"
+assert_no_alloc = "1"
+clack-host = { version = "0.2", features = ["clack-plugin"] }
+x11rb = "0.13"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

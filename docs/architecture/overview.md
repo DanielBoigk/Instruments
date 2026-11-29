@@ -20,16 +20,17 @@ Julia  training/  ──export──▶  models/<instrument>/<version>/
                                    host / DAW
 ```
 
-## Planned repository layout
+## Repository layout
 
 | Path | What | Language |
 | --- | --- | --- |
-| `crates/dsp/` | Framework-free DSP and model inference: no allocation in `process`, `no_std`-friendly | Rust |
-| `crates/model-format/` | Reads and validates the model file (safetensors + manifest) | Rust |
-| `crates/<instrument>/` | One CLAP plugin per instrument on clack: params, state, ports, GUI embedding | Rust |
-| `crates/gui/` | Shared egui widgets (knobs, meters, keyboard) behind an `Editor` trait ([[adr-0006-gui-with-egui\|ADR-0006]]) | Rust |
-| `crates/xtask/` | Bundling the `.clap` (and later clap-wrapper's VST3/AU) | Rust |
-| `training/` | Julia project (`Project.toml` + `Manifest.toml`): data loading, model, training, export | Julia |
+| `crates/dsp/` (`instruments-dsp`) | Framework-free DSP and model inference: the `Processor` trait, no allocation in `event`/`render`. Today: the placeholder `SineVoices` | Rust |
+| `crates/model-format/` (planned, T-015) | Reads and validates the model file (safetensors + manifest) | Rust |
+| `crates/piano/` (`instruments-piano`) | The piano's CLAP plugin on clack: ports, params, state, egui GUI in the host window; tests with an in-process host | Rust |
+| `crates/gui/` (planned) | Shared egui widgets (knobs, meters, keyboard) behind an `Editor` trait ([[adr-0006-gui-with-egui\|ADR-0006]]) | Rust |
+| `crates/xtask/` | `cargo xtask bundle piano [--release]` → `target/bundled/Instruments Piano.clap` (later clap-wrapper's VST3/AU) | Rust |
+| `scripts/` | `nix-develop-git.sh` (dev shell in cloud sessions), `gui-smoke-test.sh` (X11 editor test on Xvfb) | shell |
+| `training/` (T-004) | Julia project (`Project.toml` + `Manifest.toml`): data loading, model, training, export | Julia |
 | `models/<instrument>/<version>/` | Exported model files and golden vectors (Git LFS if large): neural models and fitted physical parameters alike | data |
 | `docs/` | This vault | Markdown |
 | `site/` | Builds the vault with Quartz | shell / TS |

@@ -9,6 +9,7 @@ title: "Toolchain — one Nix flake, Julia from the system or from Nix"
 | --- | --- | --- |
 | Rust (rustc, cargo, clippy, rustfmt, rust-analyzer, rust-src) | `rust-toolchain.toml` via rust-overlay | One pin for Nix and rustup users alike |
 | cargo-nextest, cargo-deny, just | nixpkgs | Tests, licence checks, task runner |
+| clap-validator 0.4.1 | built from source, tag pinned in `flake.nix` (not in nixpkgs) | CLAP conformance tests on the built bundle |
 | graphicle (optional) | **system** if installed; the flake's build only with `INSTRUMENTS_NIX_GRAPHICLE=1` | Code graph and memory for coding agents (CLI + MCP server) |
 | Node 22 | nixpkgs | Quartz (`site/build.sh`) |
 | Julia | **system** if ≥ 1.10, else nixpkgs `julia-bin` | Training |
@@ -18,6 +19,7 @@ title: "Toolchain — one Nix flake, Julia from the system or from Nix"
 
 - `nix develop` — the default. Its shell hook looks for a `julia` on the `PATH`. If it is at least 1.10, it is used (juliaup, distro packages and manual installs keep working). Otherwise the flake's Julia is built/fetched on first use and put on the `PATH`. `INSTRUMENTS_NIX_JULIA=1 nix develop` forces the flake's.
 - `nix develop .#pure` — Julia from the flake, always: for CI and exact reproduction.
+- `nix develop .#gui-test` (Linux) — adds Xvfb and Mesa's software OpenGL from Nix (with the glvnd, EGL and driver paths set so it works outside NixOS) for `scripts/gui-smoke-test.sh`.
 - `nix build .#julia` — just the pinned Julia. `nix build .#graphicle` / `nix run .#graphicle` — just Graphicle.
 - `direnv allow` (`.envrc` holds `use flake`) loads the default shell on `cd`.
 - `scripts/nix-develop-git.sh [args]` — the same as `nix develop [args]` where GitHub's API and archive downloads are blocked but `git clone` works (Claude Code cloud sessions): it overrides every `github:` input with `git+https` at its locked revision, without changing `flake.lock`.
@@ -27,6 +29,7 @@ title: "Toolchain — one Nix flake, Julia from the system or from Nix"
 | What | Pin |
 | --- | --- |
 | nixpkgs, rust-overlay | `flake.lock` (`nix flake update` to move) |
+| clap-validator | release tag in the `clap-validator` input of `flake.nix`; its git dependencies (clack) via `allowBuiltinFetchGit` at the revisions in its `Cargo.lock` |
 | Graphicle | release tag in the `graphicle` input of `flake.nix` (change the tag, then `nix flake update graphicle`) |
 | Rust | `rust-toolchain.toml` |
 | Julia packages | `training/Manifest.toml` |

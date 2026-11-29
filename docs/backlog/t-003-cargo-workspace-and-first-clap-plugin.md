@@ -3,7 +3,7 @@ title: "T-003 — Cargo workspace with the DSP crate and a first CLAP plugin on 
 ---
 # T-003 — Cargo workspace with the DSP crate and a first CLAP plugin on clack with an egui GUI
 
-**Status:** open · **Area:** rust · **Depends on:** —
+**Status:** done (manual DAW check pending) · **Area:** rust · **Depends on:** —
 
 **Read for that:** [[overview|Overview]] (layout), [[adr-0001-clap-first-with-clack|ADR-0001]], [[adr-0002-dsp-core-independent-of-the-plugin-framework|ADR-0002]], [[adr-0006-gui-with-egui|ADR-0006]], [[plugin-formats|Plugin formats]] (real-time rules), [[testing-and-evaluation|Testing and evaluation]] (gates). The crates' own docs and examples at the versions you pin (AGENTS.md: no framework API from memory): `clack-plugin`, `clack-extensions` (both 0.2 on crates.io in Nov 2026; clack's repository has plugin examples, including a GUI one), `baseview`, `egui-baseview`.
 
@@ -24,3 +24,19 @@ title: "T-003 — Cargo workspace with the DSP crate and a first CLAP plugin on 
 - Manual check by the maintainer (a cloud session has no DAW): load the bundle in a CLAP host on Linux (Bitwig or Reaper), play notes, move the slider, automate *Gain*, reopen the GUI. Note the result on this page.
 
 Out of scope: CI (T-021), the model file (T-015), the piano engine (T-008).
+
+## Result (Nov 2026)
+
+- **Workspace**: `crates/dsp` (`instruments-dsp`), `crates/piano` (`instruments-piano`, `cdylib`), `crates/xtask`; `.cargo/config.toml` aliases `cargo xtask`. Pinned majors: clack-plugin/-extensions 0.2, egui-baseview 0.9 (baseview 0.4, egui 0.37), clack-host 0.2 (tests).
+- **DSP API** as implemented (ADR-0002 updated): `Processor { prepare, reset, event, render, is_active }`; the plugin renders up to each event's sample offset (clack's event batcher). The placeholder `SineVoices` keeps one state per key, as Piano 13 plans.
+- **Plugin**: note port (CLAP + MIDI dialects; MIDI note on/off and all-notes-off), stereo output, *Gain* (dB, −60…+6, smoothed 20 ms, automatable, gestures from the GUI reported to the host), versioned state (`[1][f32 dB]`, host told to rescan values after load), embedded egui editor (fixed size 420×160 logical, scaled by `gui.set_scale`). Processing sleeps when silent unless the editor is open (so GUI edits reach the host).
+- **Gates**: fmt, clippy (`-D warnings`), 9 tests (4 DSP incl. block-size independence and no allocation; 2 parameter/state units; 3 in-process host tests).
+- **clap-validator 0.4.1** on the release bundle: 44 tests, 35 passed, 0 failed, 9 skipped (all for optional extensions we don't implement: preset discovery, 64-bit audio, configurable/activatable ports).
+- **GUI smoke test** on Xvfb + Mesa llvmpipe (`scripts/gui-smoke-test.sh` in `.#gui-test`): editor embeds as a child of the parent X11 window, renders (title, note, slider), and is removed by `destroy`.
+- **Findings**: egui 0.37 has no fonts unless the `default_fonts` feature is on (text rendered as boxes) — enabled in the workspace. Outside NixOS, Nix's Mesa needs `LIBGL_DRIVERS_PATH` and `__EGL_VENDOR_LIBRARY_FILENAMES` set (baseview tries EGL first) — done in the `gui-test` shell. Editor errors are printed to stderr for the host's log.
+- **Not done here**: the manual check in a DAW (no DAW in a cloud session).
+
+## Manual check (maintainer)
+
+Load `target/bundled/Instruments Piano.clap` in Bitwig or Reaper on Linux; play notes; move the slider; automate *Gain*; close and reopen the editor; save and reload the project. Result: *(to be filled in)*
+

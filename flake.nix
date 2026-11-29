@@ -13,6 +13,11 @@
       url = "github:Graphicle-AI/graphicle/v0.1.19";
       flake = false;
     };
+    # CLAP plugin validator (not in nixpkgs): built from source below. Move the tag to update.
+    clap-validator = {
+      url = "github:free-audio/clap-validator/0.4.1";
+      flake = false;
+    };
   };
 
   outputs =
@@ -21,6 +26,7 @@
       nixpkgs,
       rust-overlay,
       graphicle,
+      clap-validator,
     }:
     let
       systems = [
@@ -46,6 +52,26 @@
     in
     {
       packages = forAllSystems (pkgs: {
+        clap-validator = pkgs.rustPlatform.buildRustPackage {
+          pname = "clap-validator";
+          version = "0.4.1";
+          src = clap-validator;
+          # Its clack dependencies come from git; fetched at evaluation time at the revision
+          # pinned in its Cargo.lock (works where GitHub's API is blocked).
+          cargoLock = {
+            lockFile = "${clap-validator}/Cargo.lock";
+            allowBuiltinFetchGit = true;
+          };
+          # Its tests load test plugins built separately.
+          doCheck = false;
+          meta = {
+            description = "Validator and automated test suite for CLAP plugins";
+            homepage = "https://github.com/free-audio/clap-validator";
+            license = pkgs.lib.licenses.mit;
+            mainProgram = "clap-validator";
+          };
+        };
+
         graphicle = pkgs.rustPlatform.buildRustPackage {
           pname = "graphicle";
           version = "0.1.19";
@@ -129,6 +155,7 @@
             git
             nodejs_22 # Quartz (site/build.sh)
             nixfmt
+            self.packages.${system}.clap-validator # cargo xtask bundle + clap-validator validate
           ];
 
           # Store paths of the lazily realised packages' derivations. Building these directly
@@ -190,6 +217,20 @@
           default = mkDevShell { withJulia = false; };
           # Fully pinned, including Julia: for CI and bit-for-bit reproduction.
           pure = mkDevShell { withJulia = true; };
+        }
+        // lib.optionalAttrs stdenv.hostPlatform.isLinux {
+          # For the X11 GUI smoke test (scripts/gui-smoke-test.sh): a virtual X server and
+          # Mesa's software OpenGL from Nix, so it doesn't depend on the system's drivers.
+          gui-test = pkgs.mkShell {
+            packages = common ++ [ pkgs.xvfb-run ];
+            buildInputs = linuxLibs;
+            LD_LIBRARY_PATH = lib.makeLibraryPath (linuxLibs ++ [ pkgs.mesa ]);
+            __GLX_VENDOR_LIBRARY_NAME = "mesa";
+            # Where the X server and the client find Mesa's drivers outside NixOS.
+            LIBGL_DRIVERS_PATH = "${pkgs.mesa}/lib/dri";
+            __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
+            LIBGL_ALWAYS_SOFTWARE = "1";
+          };
         }
       );
 

@@ -21,6 +21,16 @@ With direnv: `direnv allow` once.
 just docs-serve      # preview the vault on http://localhost:8080
 ```
 
+## Building the plugin
+
+```bash
+cargo nextest run                         # tests (in the dev shell)
+cargo xtask bundle piano --release        # → target/bundled/Instruments Piano.clap
+clap-validator validate "target/bundled/Instruments Piano.clap"
+```
+
+Install by copying the bundle to `~/.clap` (Linux), `~/Library/Audio/Plug-Ins/CLAP` (macOS) or `%COMMONPROGRAMFILES%\CLAP` (Windows). The piano is work in progress: it plays a placeholder sine sound until the physical model lands.
+
 ## Layout
 
 | Path | What |
@@ -28,7 +38,8 @@ just docs-serve      # preview the vault on http://localhost:8080
 | `flake.nix`, `rust-toolchain.toml` | The toolchain ([docs](docs/architecture/toolchain.md)) |
 | `docs/` | Obsidian vault: spec, architecture, decisions, backlog |
 | `site/` | Builds the vault with Quartz |
-| `crates/`, `training/`, `models/` | Planned: see [Overview](docs/architecture/overview.md) |
+| `crates/dsp`, `crates/piano`, `crates/xtask` | DSP core, the piano CLAP plugin, bundling |
+| `training/`, `models/` | Planned: see [Overview](docs/architecture/overview.md) |
 
 ## License
 

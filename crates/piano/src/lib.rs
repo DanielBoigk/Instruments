@@ -1,0 +1,227 @@
+//! **Instruments Piano** — the CLAP plugin that will become the physical-model piano (Spec 001).
+//!
+//! Until the piano engine exists (T-008) it plays the placeholder sine voices of
+//! `instruments_dsp`. What is real already: CLAP written directly with clack (ADR-0001), the
+//! framework-free DSP core (ADR-0002), the egui GUI embedded in the host's window (ADR-0006),
+//! sample-accurate note handling, a smoothed gain parameter with automation and state.
+
+mod audio;
+mod gui;
+mod params;
+
+use std::cell::{Cell, RefCell};
+use std::sync::Arc;
+
+use clack_extensions::audio_ports::*;
+use clack_extensions::gui::PluginGui;
+use clack_extensions::note_ports::*;
+use clack_extensions::params::*;
+use clack_extensions::state::{PluginState, PluginStateImpl};
+use clack_plugin::events::spaces::CoreEventSpace;
+use clack_plugin::prelude::*;
+use clack_plugin::stream::{InputStream, OutputStream};
+use std::ffi::CStr;
+use std::fmt::Write as _;
+use std::io::{Read, Write as _};
+
+pub use audio::PianoAudioProcessor;
+use gui::PianoGui;
+use params::{GAIN_DEFAULT_DB, GAIN_MAX_DB, GAIN_MIN_DB, PARAM_GAIN, SharedParams};
+
+/// The CLAP plugin id. Never change it: hosts store projects by it.
+pub const PLUGIN_ID: &str = "io.github.danielboigk.instruments.piano";
+/// The name shown in hosts.
+pub const PLUGIN_NAME: &str = "Instruments Piano";
+
+/// The plugin type clack instantiates.
+pub struct PianoPlugin;
+
+impl Plugin for PianoPlugin {
+    type AudioProcessor<'a> = PianoAudioProcessor<'a>;
+    type Shared<'a> = PianoShared;
+    type MainThread<'a> = PianoMainThread<'a>;
+
+    fn declare_extensions(builder: &mut PluginExtensions<Self>, _shared: Option<&PianoShared>) {
+        builder
+            .register::<PluginAudioPorts>()
+            .register::<PluginNotePorts>()
+            .register::<PluginParams>()
+            .register::<PluginState>()
+            .register::<PluginGui>();
+    }
+}
+
+impl DefaultPluginFactory for PianoPlugin {
+    fn get_descriptor() -> PluginDescriptor {
+        use clack_plugin::plugin::features::*;
+        PluginDescriptor::new(PLUGIN_ID, PLUGIN_NAME)
+            .with_vendor("Instruments")
+            .with_url("https://github.com/DanielBoigk/Instruments")
+            .with_version(env!("CARGO_PKG_VERSION"))
+            .with_description("Physical-model piano (work in progress: placeholder sound)")
+            .with_features([INSTRUMENT, SYNTHESIZER, STEREO])
+    }
+
+    fn new_shared(_host: HostSharedHandle<'_>) -> Result<Self::Shared<'_>, PluginError> {
+        Ok(PianoShared {
+            params: Arc::new(SharedParams::default()),
+        })
+    }
+
+    fn new_main_thread<'a>(
+        host: HostMainThreadHandle<'a>,
+        shared: &'a Self::Shared<'a>,
+    ) -> Result<Self::MainThread<'a>, PluginError> {
+        Ok(PianoMainThread {
+            host,
+            shared,
+            gui: RefCell::new(None),
+            gui_scale: Cell::new(1.0),
+        })
+    }
+}
+
+/// Data shared by all threads of one plugin instance.
+pub struct PianoShared {
+    params: Arc<SharedParams>,
+}
+
+impl PluginShared<'_> for PianoShared {}
+
+/// The main-thread side of one plugin instance.
+pub struct PianoMainThread<'a> {
+    host: HostMainThreadHandle<'a>,
+    shared: &'a PianoShared,
+    gui: RefCell<Option<PianoGui>>,
+    /// Scale factor the host gave through `gui.set_scale` (1.0 until then).
+    gui_scale: Cell<f64>,
+}
+
+impl<'a> PluginMainThread<'a, PianoShared> for PianoMainThread<'a> {
+    /// Called after the audio thread asked for it (`request_callback`): parameter values changed
+    /// from the host side, so the GUI has to redraw.
+    fn on_main_thread(&self) {
+        if let Some(gui) = self.gui.borrow().as_ref() {
+            gui.request_repaint();
+        }
+    }
+}
+
+impl PluginAudioPortsImpl for PianoMainThread<'_> {
+    fn count(&self, is_input: bool) -> u32 {
+        if is_input { 0 } else { 1 }
+    }
+
+    fn get(&self, index: u32, is_input: bool, writer: &mut AudioPortInfoWriter) {
+        if !is_input && index == 0 {
+            writer.set(&AudioPortInfo {
+                id: ClapId::new(0),
+                name: b"main",
+                channel_count: 2,
+                flags: AudioPortFlags::IS_MAIN,
+                port_type: Some(AudioPortType::STEREO),
+                in_place_pair: None,
+            });
+        }
+    }
+}
+
+impl PluginNotePortsImpl for PianoMainThread<'_> {
+    fn count(&self, is_input: bool) -> u32 {
+        if is_input { 1 } else { 0 }
+    }
+
+    fn get(&self, index: u32, is_input: bool, writer: &mut NotePortInfoWriter) {
+        if is_input && index == 0 {
+            writer.set(&NotePortInfo {
+                id: ClapId::new(0),
+                name: b"notes",
+                preferred_dialect: Some(NoteDialect::Clap),
+                supported_dialects: NoteDialects::CLAP | NoteDialects::MIDI,
+            });
+        }
+    }
+}
+
+impl PluginMainThreadParams for PianoMainThread<'_> {
+    fn count(&self) -> u32 {
+        1
+    }
+
+    fn get_info(&self, param_index: u32, info: &mut ParamInfoWriter) {
+        if param_index == 0 {
+            info.set(&ParamInfo {
+                id: PARAM_GAIN,
+                flags: ParamInfoFlags::IS_AUTOMATABLE,
+                cookie: Default::default(),
+                name: b"Gain",
+                module: b"",
+                min_value: GAIN_MIN_DB as f64,
+                max_value: GAIN_MAX_DB as f64,
+                default_value: GAIN_DEFAULT_DB as f64,
+            });
+        }
+    }
+
+    fn get_value(&self, param_id: ClapId) -> Option<f64> {
+        (param_id == PARAM_GAIN).then(|| self.shared.params.gain_db() as f64)
+    }
+
+    fn value_to_text(
+        &self,
+        param_id: ClapId,
+        value: f64,
+        writer: &mut ParamDisplayWriter,
+    ) -> std::fmt::Result {
+        if param_id == PARAM_GAIN {
+            write!(writer, "{value:.1} dB")
+        } else {
+            Err(std::fmt::Error)
+        }
+    }
+
+    fn text_to_value(&self, param_id: ClapId, text: &CStr) -> Option<f64> {
+        if param_id != PARAM_GAIN {
+            return None;
+        }
+        let text = text.to_str().ok()?.trim();
+        let text = text.strip_suffix("dB").unwrap_or(text).trim();
+        text.parse().ok()
+    }
+
+    /// Parameter changes while the audio processor is not active.
+    fn flush(&self, input: &InputEvents, _output: &mut OutputEvents) {
+        for event in input {
+            if let Some(CoreEventSpace::ParamValue(e)) = event.as_core_event()
+                && e.param_id() == PARAM_GAIN
+            {
+                self.shared.params.set_gain_db_from_host(e.value() as f32);
+            }
+        }
+    }
+}
+
+impl PluginStateImpl for PianoMainThread<'_> {
+    fn save(&self, output: &mut OutputStream) -> Result<(), PluginError> {
+        output.write_all(&params::state::encode(self.shared.params.gain_db()))?;
+        Ok(())
+    }
+
+    fn load(&self, input: &mut InputStream) -> Result<(), PluginError> {
+        let mut bytes = Vec::new();
+        input.read_to_end(&mut bytes)?;
+        let gain_db = params::state::decode(&bytes).ok_or(PluginError::Message(
+            "Unknown or corrupt Instruments Piano state",
+        ))?;
+        self.shared.params.set_gain_db_from_host(gain_db);
+        if let Some(host_params) = self.host.get_extension::<HostParams>() {
+            host_params.rescan(&self.host, ParamRescanFlags::VALUES);
+        }
+        if let Some(gui) = self.gui.borrow().as_ref() {
+            gui.request_repaint();
+        }
+        Ok(())
+    }
+}
+
+clack_export_entry!(SinglePluginEntry<PianoPlugin>);

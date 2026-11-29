@@ -1,0 +1,25 @@
+[package]
+name = "instruments-piano"
+description = "Instruments Piano: CLAP plugin (placeholder sound until the piano engine lands)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+instruments-dsp = { workspace = true }
+clack-plugin = { workspace = true }
+clack-extensions = { workspace = true }
+egui-baseview = { workspace = true }
+egui = { workspace = true }
+baseview = { workspace = true }
+
+[dev-dependencies]
+clack-host = { workspace = true }
+clack-extensions = { workspace = true, features = ["clack-host"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb = { workspace = true }
