@@ -40,8 +40,9 @@ Recordings are noisy and Salamander has only every third key. Physical parameter
 
 The analysis gives good starting values, but they are fitted one effect at a time. A final joint fit runs the **model itself** and compares its output with the recording:
 
-- **Model**: the modal piano of [[piano-13-real-time-implementation|page 13]], written in Julia so it is differentiable (Enzyme or Zygote through the per-sample recurrence, or in closed form for the linear modal part, which is a sum of damped sinusoids).
-- **Loss**: a multi-resolution STFT loss on log magnitudes (robust to phase), plus a term on partial frequencies; computed on the first second or two after the onset, where the room matters least.
+- **Model**: the modal piano of [[piano-13-real-time-implementation|page 13]], written in Julia so it is differentiable. **Decided by [[t-013-spike-differentiable-fit-of-one-note|T-013]]:** the per-sample **recurrence in delta form** (the arithmetic the Rust engine uses, and the only form that extends to the coupled hammer), differentiated with **Enzyme**. The closed form (a sum of damped sinusoids) gives the same gradients to 1e-11 at the same cost and stays as the test oracle. Code: `InstrumentsTraining.NoteFit`.
+- **Loss**: a multi-resolution STFT loss on log magnitudes (robust to phase; Enzyme cannot differentiate FFTW, so its adjoint is hand-written and seeds the Enzyme pass), plus a term on partial frequencies, computed on the first second or two after the onset, where the room matters least. **The frequency term is required:** on its own the STFT loss converged from none of 12 starts 10–100 cents off.
+- **Start**: $f_0$ and $B$ from the step-1 peak tracking, decays and amplitudes from steps 1–2. Parametrise $f_0$ in semitones (so Adam's step size means cents) and decay laws as logs.
 - **Parameters**: the curves of step 2, not free per-note values, so the fit can't overfit single notes.
 - **Export**: the fitted curves and tables go into `models/piano/<version>/` as safetensors + manifest, with golden vectors, exactly as for a neural model ([[adr-0003-julia-trains-rust-infers-via-safetensors|ADR-0003]], [[model-pipeline|Model pipeline]]).
 

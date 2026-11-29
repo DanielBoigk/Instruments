@@ -8,18 +8,19 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Last done
 
-**[[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]] done (Pi 5 run pending)**: `spikes/modal-bench` (workspace member, not shipped) measures precision and throughput of complex one-pole banks; results and decision on the T-011 page. In short: `f32` complex one-poles in the **delta form** ($p-1$ stored; the plain form loses up to 5 % amplitude after 20 s at A0), **pulp** runtime dispatch with K = 4 vectors in flight: ~0.07 ns per resonator-sample on AVX-512, Ultra's dense passage 6–8 % of one core. No `f64` and no threads needed on the desktop. FTZ/DAZ is mandatory (subnormals: 130–220× slower). [[piano-13-real-time-implementation|Piano 13]], [[piano-14-computational-cost|Piano 14]], P-004 and `tools/piano_cost_model.py` carry the measured numbers.
+**[[t-013-spike-differentiable-fit-of-one-note|T-013]] done (Salamander C4 pending T-014)**: `InstrumentsTraining.NoteFit` is a differentiable modal note: stiff-string partials, two-slope decay laws, rendered in closed form or with the delta-form recurrence. It uses Enzyme, FFTW (STFT loss with a hand-written adjoint) and Optimisers (Adam); DSP.jl was not needed. On a synthetic C4 it recovers every parameter ($f_0$ < 0.01 cent, decays < 3 %, amplitudes < 0.2 dB), but only with the partial-frequency term (STFT alone: 0 of 12 starts) and best with $f_0$, $B$ from the peak analysis. Recurrence and closed form give the same gradients to 1e-11 at the same cost (~0.27 s per step for 1.5 s); the **recurrence** is chosen. [[piano-12-fitting-to-recordings|Piano 12]] step 3 and P-006 (rescoped to real recordings) are updated.
 
 ## Next task
 
-**[[t-013-spike-differentiable-fit-of-one-note|T-013]] — spike: differentiable fit of one note.** After it: [[t-014-dataset-download-scripts|T-014]] (data); T-005 (golden vectors in Rust) can start too. **For the maintainer:** run `nix develop -c cargo run --release -p modal-bench --bin scenario` on a Raspberry Pi 5 and enter the tables on the T-011 page (item 4).
+**[[t-014-dataset-download-scripts|T-014]] — dataset download scripts with checksums.** Then T-006 (per-note analysis, and the T-013 fit on Salamander C4). T-005 (golden vectors in Rust) can also start. **For the maintainer:** the Pi 5 run of T-011 is still open (`nix develop -c cargo run --release -p modal-bench --bin scenario`; tables on the T-011 page, item 4).
 
-- **Read for that:** the [[t-013-spike-differentiable-fit-of-one-note|T-013 page]], [[piano-12-fitting-to-recordings|Piano 12]] (steps 1 and 3), [[piano-13-real-time-implementation|Piano 13]] (the resonator the model must match: delta form), [[problem-log|P-006]]. Not needed: the Rust spike code.
+- **Read for that:** the [[t-014-dataset-download-scripts|T-014 page]], [[adr-0007-licences-of-data-and-fitted-parameters|ADR-0007]], [[piano-12-fitting-to-recordings|Piano 12]] (datasets table). Not needed: `NoteFit` code.
 
 ## Hints for the next session
 
 - **Cloud sessions:** use `scripts/nix-develop-git.sh` instead of `nix develop` (same arguments; GitHub's API is blocked there). It prints "Updated input" notices for the overridden inputs — harmless. First entry builds clap-validator from source (a few minutes, then cached).
 - Julia: `training/Manifest.toml` was resolved with Julia 1.13.4 (manifest format 2.1); on 1.10/1.11 Pkg may warn about the format or re-resolve — not yet tried. The registry and packages are fetched on first `Pkg.test()` (pkg.julialang.org works in cloud sessions).
+- `Pkg.test()` now loads Enzyme (first run precompiles for a few minutes; tests ~30 s). T-013's driver: `julia --project=training -t 4 training/scripts/t013_fit_one_note.jl` (~6 min).
 - The cloud VM (4 vCPU Xeon, AVX-512) is noisy: benchmark numbers vary ±20 % between runs; compare kernels within one run.
 - Graphicle (code graph for agents) is optional: a system install is used; `INSTRUMENTS_NIX_GRAPHICLE=1` builds the flake's. See [[toolchain|Toolchain]].
 - Plugin gates when touching Rust plugin code: bundle + `clap-validator`; GUI code: `scripts/nix-develop-git.sh .#gui-test -c scripts/gui-smoke-test.sh` (see [[testing-and-evaluation|Testing and evaluation]]).
