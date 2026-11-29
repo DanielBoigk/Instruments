@@ -43,4 +43,4 @@ egui ([[adr-0006-gui-with-egui|ADR-0006]]): the controls above grouped as *Tunin
 
 ## Out of scope for Spec 001
 
-Neural or SSM components (they are [[spec-002-synthesizer|Spec 002]]); upright pianos; historical instruments; room reverb (the user's reverb plugin).
+Android and iOS apps (a phone is a browser remote, [[adr-0008-standalone-instrument-with-web-remote|ADR-0008]]); the standalone instrument and the web remote are a later milestone (M6). Neural or SSM components (they are [[spec-002-synthesizer|Spec 002]]); upright pianos; historical instruments; room reverb (the user's reverb plugin).

@@ -14,7 +14,12 @@ A piano made purely by physical modelling, explained step by step in the [[piano
 | M3 Real-time stage 1 | Rust modal strings, precomputed hammer, dampers, soundboard convolution; CLAP plugin with egui GUI | [[piano-13-real-time-implementation\|13]] |
 | M4 Real-time stage 2 | coupled hammer, pedals and sympathetic resonance, noises, phantom partials | [[piano-05-the-hammer\|05]], [[piano-08-nonlinear-string\|08]]–[[piano-10-mechanical-noises\|10]] |
 | M5 Fit and validate | differentiable refinement, MAESTRO validation, listening tests | [[piano-12-fitting-to-recordings\|12]] |
+| M6 Standalone and remote | `crates/params` (earlier: before the editor grows), standalone app for PC and Raspberry Pi, Dioxus web remote over Wi-Fi, Bluetooth LE MIDI; quality levels for the Pi | [[standalone-and-remote-control\|Standalone and remote]] |
 
 ## Project 2 — the synthesizer ([[spec-002-synthesizer|Spec 002]], later)
 
 Oscillators, modulating functions and systems, and SSMs as building blocks; then a piano built from them, compared with Project 1. Project 1's fitting pipeline, model-file format and golden-vector tests are reused, and its residuals (what the physical model misses) are natural training targets for SSM components.
+
+## Not planned
+
+An Android or iOS app ([[adr-0008-standalone-instrument-with-web-remote|ADR-0008]]): phones are browser remotes of a standalone instrument on a PC or Raspberry Pi.

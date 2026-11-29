@@ -1,0 +1,54 @@
+---
+title: "Standalone and remote control — the instrument without a DAW, adjusted from a phone"
+---
+# Standalone and remote control — the instrument without a DAW, adjusted from a phone
+
+> [!info] Status
+> Planned, [[adr-0008-standalone-instrument-with-web-remote|ADR-0008]] (proposed). Comes after the piano sounds right (roadmap M3); the shared parameter crate comes earlier, before the editor grows.
+
+## The picture
+
+```text
+ MIDI keyboard ──USB──┐                         ┌── phone / tablet / laptop (browser)
+                      ▼                         │      Dioxus web UI (WebAssembly)
+             ┌─────────────────────┐  Wi-Fi     │
+             │ standalone          │◀──WebSocket┘
+             │  midir  → engine ─→ cpal ──▶ audio interface ──▶ speakers
+             │  web server (UI files + /ws)
+             │  crates/params (same as plugin)
+             └─────────────────────┘
+               PC  or  Raspberry Pi 5            phone (optional): Bluetooth LE MIDI → notes, CCs
+```
+
+## Crates
+
+| Crate | What |
+| --- | --- |
+| `crates/params` | The parameter description shared by every front end: id (stable forever), name, range, unit, default, group, smoothing/recompute class, text formatting. Also the state format. No UI, no CLAP. |
+| `crates/dsp` | Unchanged: the engine, driven by events ([[adr-0002-dsp-core-independent-of-the-plugin-framework\|ADR-0002]]). |
+| `crates/piano` | The CLAP plugin; its params extension and egui editor read `crates/params`. |
+| `crates/standalone` | Binary: audio via `cpal`, MIDI via `midir`, the engine on the audio callback, a small web server (e.g. axum) serving the UI and a WebSocket. Headless; settings in a file. |
+| `web/` (or `crates/remote-ui`) | Dioxus web app, built to WebAssembly and embedded in the standalone binary. |
+
+## Control protocol (sketch)
+
+JSON over one WebSocket: the server sends the parameter list (from `crates/params`) and current values on connect, then every change from any source (UI, MIDI CC, other clients); clients send `set` messages (and gesture begin/end). The audio thread never touches the socket: changes go through the same lock-free paths as the plugin's GUI ([[piano-13-real-time-implementation|Piano 13]]).
+
+**Security:** listen on the local network only; a short pairing code shown on first start (or in the log) before a client may change anything; no internet exposure.
+
+## Raspberry Pi
+
+- **Hardware:** Raspberry Pi 5 (4 × Cortex-A76) with a USB audio interface or an audio HAT; the built-in audio output is not good enough.
+- **Latency:** with a USB interface and small buffers (64–128 frames at 48 kHz) a few milliseconds of output latency are realistic; a real-time kernel (PREEMPT_RT, mainline since Linux 6.12) and CPU governor `performance` help.
+- **CPU:** the physical piano is estimated at ~8 GFLOP/s in dense pedalled music on a desktop core ([[piano-13-real-time-implementation|Piano 13]]); the Pi needs **quality levels** (partials per string capped, sympathetic resonance reduced) and multithreading across keys. Measured in [[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]] ([[problem-log|P-004]]).
+- **Network:** joins a Wi-Fi network, or runs its own hotspot when there is none.
+- **Build:** cross-compile for `aarch64-unknown-linux-gnu` (Nix cross or `cross`), or build on the Pi; a Nix package output for the standalone binary.
+
+## Bluetooth
+
+Only **Bluetooth LE MIDI**: phones and BlueZ speak it, so a phone MIDI app (or a BLE MIDI keyboard) can play notes and send controllers, which map to parameters through MIDI learn. Settings and anything beyond controllers go through the web UI.
+
+## Not planned
+
+- An Android or iOS app (ADR-0008): a phone is a browser remote.
+- Exposing the instrument to the internet.

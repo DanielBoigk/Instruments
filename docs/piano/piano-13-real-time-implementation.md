@@ -58,7 +58,7 @@ and the mode's displacement is $\operatorname{Re} z_n$. That is 4 multiplies and
 
 - Partials per string: everything below ~10 kHz and above the noise floor — a few in the top octave, up to a few hundred in the lowest bass.
 - Typical load in pedalled music: tens of active keys, not 88; dead partials are culled as they fall 90+ dB below their peak.
-- Order of magnitude: 50 active keys × 2 strings × 100 partials × 2 polarisations ≈ 20,000 complex one-poles × 48,000 samples × 8 flops ≈ **8 GFLOP/s**. Within reach of one modern core only with SIMD (8–16 `f32` lanes) and careful memory layout; this is the project's main performance risk ([[problem-log|P-004]]), measured by a spike before the engine is written.
+- Order of magnitude: 50 active keys × 2 strings × 100 partials × 2 polarisations ≈ 20,000 complex one-poles × 48,000 samples × 8 flops ≈ **8 GFLOP/s**. Within reach of one modern core only with SIMD (8–16 `f32` lanes) and careful memory layout; this is the project's main performance risk ([[problem-log|P-004]]), measured by a spike before the engine is written. The standalone instrument on a **Raspberry Pi 5** ([[standalone-and-remote-control|Standalone and remote]]) has much less: it needs **quality levels** (a cap on partials per string, fewer sympathetic strings) and multithreading across keys.
 
 ## SIMD on stable Rust
 

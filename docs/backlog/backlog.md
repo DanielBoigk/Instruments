@@ -3,7 +3,7 @@ title: "Backlog — all tasks, dependencies, and the flow per item"
 ---
 # Backlog — all tasks, dependencies, and the flow per item
 
-One page per task in this folder, following the [[t-nnn|task template]], and one row per task below; the next free number is **T-025**.
+One page per task in this folder, following the [[t-nnn|task template]], and one row per task below; the next free number is **T-029**.
 
 **Session rule:** one task per session, the one [[status|Status]] names. If the next task has only a row and no page yet, the first step is to write its page (template: [[t-nnn|task template]]: *Read for that*, *What*, *Done when*) and stop for the maintainer's review if anything in it is a real decision.
 
@@ -21,7 +21,7 @@ The flow per task: **tests first** → implement until the gates are green (`car
 | T-008 | Piano M3: Rust engine stage 1 in `crates/dsp` (88 key states, complex one-pole strings, precomputed hammer, dampers, soundboard convolution, stretched tuning); golden-vector tests ([[piano-13-real-time-implementation\|Piano 13]]) | rust, piano | T-003, T-007, T-011, T-015, T-017 | open |
 | T-009 | Piano M3: the piano CLAP plugin with an egui GUI | rust, piano | T-008 | open |
 | T-010 | Piano M4/M5: coupled hammer, pedals, sympathetic resonance, noises, phantom partials; differentiable refinement and MAESTRO validation | julia, rust, piano | T-009 | open |
-| [[t-011-spike-cpu-benchmark-of-the-modal-strings\|T-011]] | Spike (P-004): CPU benchmark of complex one-pole banks on 88 key states — `f32` vs `f64` in the bass, auto-vectorised vs `wide` vs `pulp`; precision test at 27.5 Hz | rust, piano | T-003 | open |
+| [[t-011-spike-cpu-benchmark-of-the-modal-strings\|T-011]] | Spike (P-004): CPU benchmark of complex one-pole banks on 88 key states — `f32` vs `f64` in the bass, auto-vectorised vs `wide` vs `pulp`; precision test at 27.5 Hz; desktop **and Raspberry Pi 5** | rust, piano | T-003 | open |
 | T-012 | Spike (P-005): soundboard radiation responses from Salamander's two mics (residual method) vs a designed modal response | julia, piano | T-006 | open |
 | [[t-013-spike-differentiable-fit-of-one-note\|T-013]] | Spike (P-006): Julia stack (DSP.jl, FFTW.jl, Optimisers.jl, Enzyme.jl) and an end-to-end differentiable fit of one note; recurrence vs closed form | julia, piano | T-004 | open |
 | [[t-014-dataset-download-scripts\|T-014]] | Data: download scripts with checksums (Salamander, MAPS ISOL, a MAESTRO subset) into gitignored `data/` ([[adr-0007-licences-of-data-and-fitted-parameters\|ADR-0007]]) | julia | T-004 | open |
@@ -30,8 +30,12 @@ The flow per task: **tests first** → implement until the gates are green (`car
 | T-017 | Zero-latency non-uniform partitioned convolution (fallback: reported latency) | rust | T-003 | open |
 | T-018 | Velocity mapping (curve, MAESTRO calibration) and tuning (stretch from $B$, temperaments, optional MTS-ESP) | rust, julia | T-008 | open |
 | T-019 | Plugin state and presets: versioned CLAP state, preset format | rust | T-009 | open |
-| T-020 | GUI content in egui: controls of Spec 001, keyboard, meters | rust | T-009 | open |
+| T-020 | GUI content in egui: controls of Spec 001, keyboard, meters | rust | T-009, T-025 | open |
 | T-021 | CI: gates, golden vectors, `clap-validator`, `cargo deny`, benchmarks (reported), Julia tests; `nix develop .#pure` with Cachix ([[testing-and-evaluation\|Testing and evaluation]]) | ci | T-003, T-004 | open |
 | T-022 | Evaluation protocol: held-out set, objective metrics, ABX and MUSHRA-style listening tests ([[testing-and-evaluation\|Testing and evaluation]]) | piano | T-007 | open |
 | T-023 | Packaging and releases: bundles for three platforms, GitHub Releases, Nix package, macOS ad-hoc signing ([[releases\|Releases]]) | ci | T-009 | open |
 | T-024 | Multithreading through CLAP's thread-pool extension — only if T-011 shows one core is not enough | rust | T-011, T-008 | open |
+| T-025 | `crates/params`: one parameter description (ids, ranges, units, groups, recompute class, formatting, state format) used by the plugin, the editor and later the standalone app ([[adr-0008-standalone-instrument-with-web-remote\|ADR-0008]]) | rust | T-003 | open |
+| T-026 | Standalone app (`crates/standalone`): `cpal` audio, `midir` MIDI, the engine, settings file; Linux first ([[standalone-and-remote-control\|Standalone and remote]]) | rust | T-025, T-008 | open |
+| T-027 | Spike, then build: Dioxus web remote over WebSocket served by the standalone app; pairing code; fallback plain HTML/JS | rust, web | T-026 | open |
+| T-028 | Raspberry Pi 5: cross-build (Nix), USB audio interface, latency measurements, quality levels, Wi-Fi hotspot mode, Bluetooth LE MIDI | rust, ops | T-026, T-011 | open |

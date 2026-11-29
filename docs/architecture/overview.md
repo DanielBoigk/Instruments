@@ -28,6 +28,8 @@ Julia  training/  ──export──▶  models/<instrument>/<version>/
 | `crates/model-format/` (planned, T-015) | Reads and validates the model file (safetensors + manifest) | Rust |
 | `crates/piano/` (`instruments-piano`) | The piano's CLAP plugin on clack: ports, params, state, egui GUI in the host window; tests with an in-process host | Rust |
 | `crates/gui/` (planned) | Shared egui widgets (knobs, meters, keyboard) behind an `Editor` trait ([[adr-0006-gui-with-egui\|ADR-0006]]) | Rust |
+| `crates/params` (planned, T-025) | The parameter description shared by the plugin, the editor, the standalone app and the web remote | Rust |
+| `crates/standalone`, `web/` (planned, M6) | Standalone instrument for PC/Raspberry Pi with a Dioxus web remote ([[standalone-and-remote-control\|Standalone and remote]]) | Rust |
 | `crates/xtask/` | `cargo xtask bundle piano [--release]` → `target/bundled/Instruments Piano.clap` (later clap-wrapper's VST3/AU) | Rust |
 | `scripts/` | `nix-develop-git.sh` (dev shell in cloud sessions), `gui-smoke-test.sh` (X11 editor test on Xvfb) | shell |
 | `training/` (T-004) | Julia project (`Project.toml` + `Manifest.toml`): data loading, model, training, export | Julia |
