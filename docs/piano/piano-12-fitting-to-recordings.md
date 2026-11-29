@@ -19,7 +19,7 @@ A physical model has hundreds of parameters per instrument (per key: tuning, $B$
 | own recordings | single notes, key and pedal noises | any piano | ours | filling gaps, especially near-field and noise recordings |
 
 > [!warning] Licences — [[adr-0007-licences-of-data-and-fitted-parameters|ADR-0007]]
-> Recordings are never committed; `training/` downloads them. A fitted model file carries the licence of its most restrictive source: Salamander-only → CC BY 4.0 (the **default piano** in the plugin); anything from MAESTRO or MAPS → **CC BY-NC-SA 4.0**, published as a separate download, never compiled into the plugin. Iowa MIS: private cross-checks only.
+> Recordings are never committed; `training/scripts/download.jl` downloads and verifies them into `data/` (sources, sizes, checksums and the MAESTRO subset: `training/data-sources.toml`, [[t-014-dataset-download-scripts|T-014]]). A fitted model file carries the licence of its most restrictive source: Salamander-only → CC BY 4.0 (the **default piano** in the plugin); anything from MAESTRO or MAPS → **CC BY-NC-SA 4.0**, published as a separate download, never compiled into the plugin. Iowa MIS: private cross-checks only.
 
 ## Step 1 — Analyse single notes
 

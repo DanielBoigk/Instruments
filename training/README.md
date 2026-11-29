@@ -30,6 +30,25 @@ Enzyme; Adam from Optimisers.jl. The spike's driver prints the result tables of
 julia --project=training -t 4 training/scripts/t013_fit_one_note.jl
 ```
 
+## Datasets (T-014)
+
+Recordings are never committed (ADR-0007). `data-sources.toml` names each dataset's
+official source, licence, attribution, size and the SHA-256 of every file;
+`scripts/download.jl` fetches into the gitignored `data/<id>/` and verifies:
+
+```sh
+julia --project=training training/scripts/download.jl list
+julia --project=training training/scripts/download.jl salamander   # 1.26 GB, then extracted
+julia --project=training training/scripts/download.jl maestro      # MIDI + a 10-piece audio subset
+julia --project=training training/scripts/download.jl verify maps  # manual: placed by hand
+julia --project=training training/scripts/download.jl record maps  # print checksums to commit
+```
+
+Downloads resume after an interruption; a file that fails its checksum is kept as
+`<file>.bad` and the run fails. MAESTRO's audio subset is read out of the 108 GB release
+zip with HTTP range requests. MAPS needs a registration form in a browser, so its files
+are placed under `data/maps/` by hand and only verified.
+
 ## Tests
 
 From the repository root, inside the dev shell (`nix develop`, or

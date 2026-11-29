@@ -99,4 +99,5 @@ end
     end
 
     include("notefit.jl")
+    include("datasets.jl")
 end

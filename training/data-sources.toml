@@ -1,0 +1,140 @@
+# Datasets the piano is fitted to (docs/piano/piano-12-fitting-to-recordings.md).
+# Recordings are never committed (ADR-0007): `training/scripts/download.jl <id>` fetches
+# each from its official source into the gitignored data/<id>/ and checks every file
+# against the size and SHA-256 recorded here. Read by InstrumentsTraining.Datasets.
+#
+# Keys per dataset: name, version, author, license (SPDX-style id), license_url,
+# attribution (text for NOTICE / model ATTRIBUTION.md), homepage, method, total_size
+# (bytes downloaded), notes; then [[<id>.files]] (url, path, size, sha256, optional
+# extract = "tar.xz" + extract_to) and, for method "zip-subset", [[<id>.members]].
+
+[salamander]
+name = "Salamander Grand Piano"
+version = "V3+20161209, 48 kHz / 24 bit WAV"
+author = "Alexander Holm"
+license = "CC-BY-3.0"
+license_url = "https://creativecommons.org/licenses/by/3.0/"
+attribution = "Salamander Grand Piano V3 by Alexander Holm (CC BY 3.0)"
+homepage = "https://sfzinstruments.github.io/pianos/salamander"
+method = "download"
+total_size = 1257837016
+notes = """
+The original 48 kHz / 24 bit WAV release, as linked from the sfzinstruments page (the \
+\"Instrument, wav (24bit)\" row) and from freepats.zenvoid.org. \"+20161209\" only fixes a \
+missing '=' in SalamanderGrandPianoV3Retuned.sfz (see its README); the samples are the V3 \
+ones. Not the FLAC remap (sfzinstruments/SalamanderGrandPiano) nor the 44.1 kHz / 16 bit \
+variant. Extracted: 1.96 GB in 644 files, samples in \
+samples/SalamanderGrandPianoV3_48khz24bit/48khz24bit/."""
+
+[[salamander.files]]
+url = "https://freepats.zenvoid.org/Piano/SalamanderGrandPiano/SalamanderGrandPianoV3+20161209_48khz24bit.tar.xz"
+path = "SalamanderGrandPianoV3+20161209_48khz24bit.tar.xz"
+size = 1257837016
+sha256 = "ae30854d2cb686f81dbfae3c0475173838b0053454feb28df0ec425fdc64ad1e"
+extract = "tar.xz"
+extract_to = "samples"
+
+[maps]
+name = "MAPS"
+version = "ISOL subsets of ENSTDkCl and ENSTDkAm (Yamaha Disklavier Mark III, close and ambient)"
+author = "Valentin Emiya (Telecom ParisTech, 2008)"
+license = "CC-BY-NC-SA-2.0-FR"
+license_url = "https://creativecommons.org/licenses/by-nc-sa/2.0/fr/deed.en_US"
+attribution = "MAPS database by Valentin Emiya, Telecom ParisTech (CC BY-NC-SA 2.0 FR); Emiya, Badeau, David, IEEE TASLP 18(6), 2010"
+homepage = "https://adasp.telecom-paris.fr/resources/2010-07-08-maps-database/"
+method = "manual"
+notes = """
+The download link on the homepage leads to a subscription form \
+(service.tsi.telecom-paristech.fr, ident=maps) that sends the access details by e-mail, \
+so the script cannot download it. Fill the form in a browser, download the two Disklavier \
+sets (ENSTDkCl, ENSTDkAm; about 31 GB for all nine sets of MAPS), and place the archives \
+or their ISOL folders under data/maps/. Then `download.jl record maps` prints the \
+[[maps.files]] tables to paste below and commit; from then on `download.jl maps` \
+verifies. Research only (non-commercial): see ADR-0007."""
+# [[maps.files]] — not recorded yet (no machine with access so far).
+
+[maestro]
+name = "MAESTRO"
+version = "v3.0.0"
+author = "Curtis Hawthorne et al. (Google Magenta)"
+license = "CC-BY-NC-SA-4.0"
+license_url = "https://creativecommons.org/licenses/by-nc-sa/4.0/"
+attribution = "MAESTRO v3.0.0 by Google Magenta (CC BY-NC-SA 4.0); Hawthorne et al., \"Enabling Factorized Piano Music Modeling and Generation with the MAESTRO Dataset\", ICLR 2019"
+homepage = "https://magenta.tensorflow.org/datasets/maestro"
+method = "zip-subset"
+zip_url = "https://storage.googleapis.com/magentadata/datasets/maestro/v3.0.0/maestro-v3.0.0.zip"
+zip_size = 108445099632
+zip_prefix = "maestro-v3.0.0/"
+total_size = 318383126
+notes = """
+The full release is one 108 GB zip. We take the complete MIDI package (all 1276 \
+performances, for velocity and pedal statistics) and the metadata, plus the audio of a \
+documented subset read from the big zip with HTTP range requests: from the test split, \
+the shortest recording of each of the ten years (2004–2018), i.e. ten pieces, about \
+24 minutes, one per recording year and so per recording setup. The 2015 file name says \
+\"AUDIO-from_mp3\", which suggests a lossy source: check its spectrum before using it \
+for spectral fits. Audio is 16 bit stereo WAV, 44.1 kHz up to 2015 and 48 kHz in 2017 and \
+2018. The MD5s of the MIDI package and the CSV match those Google Storage reports. Research \
+only (non-commercial): see ADR-0007."""
+
+[[maestro.files]]
+path = "maestro-v3.0.0-midi.zip"
+sha256 = "70470ee253295c8d2c71e6d9d4a815189e35c89624b76d22fce5a019d5dde12c"
+size = 58416533
+url = "https://storage.googleapis.com/magentadata/datasets/maestro/v3.0.0/maestro-v3.0.0-midi.zip"
+
+[[maestro.files]]
+path = "maestro-v3.0.0.csv"
+sha256 = "cb88a64a12971a995dd41852aa3a33879501cf70d01b9a6feb637f4ad8d8ddff"
+size = 298977
+url = "https://storage.googleapis.com/magentadata/datasets/maestro/v3.0.0/maestro-v3.0.0.csv"
+
+[[maestro.members]]
+path = "2004/MIDI-Unprocessed_SMF_17_R1_2004_03-06_ORIG_MID--AUDIO_20_R2_2004_12_Track12_wav--1.wav"
+sha256 = "74ace316305858038956eeefa30070d78d68643d89162c33261cef9a53ea4f6d"
+size = 23891996
+
+[[maestro.members]]
+path = "2006/MIDI-Unprocessed_12_R1_2006_01-08_ORIG_MID--AUDIO_12_R1_2006_07_Track07_wav.wav"
+sha256 = "6477679ce7bdca8c8df3f43dd4cd469d05ed85b4205a8d8a0d8dfd70f0d94bd4"
+size = 36356264
+
+[[maestro.members]]
+path = "2008/MIDI-Unprocessed_09_R3_2008_01-07_ORIG_MID--AUDIO_09_R3_2008_wav--2.wav"
+sha256 = "8037f5a09bf1b1108893d664d25e82b9900aff805f3dfee3b075afaaf35474b0"
+size = 11845452
+
+[[maestro.members]]
+path = "2009/MIDI-Unprocessed_02_R1_2009_03-06_ORIG_MID--AUDIO_02_R1_2009_02_R1_2009_04_WAV.wav"
+sha256 = "441e295a7e3413e20220d0a2684fe5d56e52552973b0bda552c592226ff83236"
+size = 24912592
+
+[[maestro.members]]
+path = "2011/MIDI-Unprocessed_24_R1_2011_MID--AUDIO_R1-D9_11_Track11_wav.wav"
+sha256 = "79fc91699f340100f194ba3a60ab2c924ee0221e14d412e44105f85c248bcaac"
+size = 22192688
+
+[[maestro.members]]
+path = "2013/ORIG-MIDI_02_7_6_13_Group__MID--AUDIO_08_R1_2013_wav--5.wav"
+sha256 = "51c61050b6114b2e7acd464f7860eff39fee4539991eac43bb51355e1c0aa7a9"
+size = 28719104
+
+[[maestro.members]]
+path = "2014/MIDI-UNPROCESSED_01-03_R1_2014_MID--AUDIO_01_R1_2014_wav--1.wav"
+sha256 = "7a761c941f668e85338db896a11ef189b50d9e0a205a4c20461750d392bdaef4"
+size = 24286728
+
+[[maestro.members]]
+path = "2015/MIDI-Unprocessed_R1_D1-9-12_mid--AUDIO-from_mp3_11_R1_2015_wav--5.wav"
+sha256 = "c2ca6e70a70a5944483eb0792b3c5ddb93c191a10fed19a9fe06a554e8604a9b"
+size = 19563724
+
+[[maestro.members]]
+path = "2017/MIDI-Unprocessed_053_PIANO053_MID--AUDIO-split_07-06-17_Piano-e_3-04_wav--1.wav"
+sha256 = "a71b11a45fd8c926e93c47ee85e1c625ca96ed3bee785f4ce2c50d7642d74e1e"
+size = 40643000
+
+[[maestro.members]]
+path = "2018/MIDI-Unprocessed_Recital17-19_MID--AUDIO_18_R1_2018_wav--3.wav"
+sha256 = "77d6a7e740474fa1d05fe78c1892ba21fe5578f6e9ffc6600eae9dbfdc04bd2b"
+size = 27256068
