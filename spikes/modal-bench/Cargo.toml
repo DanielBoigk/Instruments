@@ -1,0 +1,20 @@
+[package]
+name = "modal-bench"
+description = "Spike T-011: precision and throughput of complex one-pole banks (not shipped)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+wide = "1.7"
+# x86-v4: AVX-512 in the runtime dispatch (off by default in pulp)
+pulp = { version = "0.22", features = ["x86-v4"] }
+
+[dev-dependencies]
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "banks"
+harness = false

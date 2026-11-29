@@ -50,7 +50,15 @@ and the mode's displacement is $\operatorname{Re} z_n$. That is 4 multiplies and
 
 **Why not the textbook two-pole** $y[k] = 2r\cos\theta\,y[k-1] - r^2 y[k-2] + x[k]$? Its frequency hides in $\cos\theta$, which for low notes is extremely close to 1. For A0 (27.5 Hz) at 48 kHz, $\theta \approx 0.0036$, and $2r\cos\theta \approx 1.99998$; in `f32` the nearest representable values near 2 are about $1.2\cdot10^{-7}$ apart, which moves $\theta$ by about $3\cdot10^{-5}$ — **roughly 0.25 Hz, i.e. ~16 cents** at 27.5 Hz. The complex one-pole stores $r\sin\theta \approx 0.0036$ with full relative precision, so the frequency stays exact; the decay ($|p_n| \approx 0.99999$ for a 20 s T60) is accurate to well under 1 % in `f32`.
 
-**Rule:** complex one-pole in `f32`; a unit test checks a 27.5 Hz partial with a 20 s T60 for frequency (≤ 0.1 cent) and decay (≤ 1 %) after 20 s at 44.1, 48 and 96 kHz. If `f32` fails it somewhere (round-off growing in very long notes), the lowest octave switches to `f64` — the [[problem-log|P-004]] benchmark measures the cost.
+**The decay needs one more step** (measured in [[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]]): $|p_n| \approx 1 - 7\cdot10^{-6}$ for that partial, and `f32` resolves numbers near 1 only to $6\cdot10^{-8}$, so storing $p_n$ moves the decay rate by up to 0.8 % (at 96 kHz) — 5 % of amplitude after 20 s. The **delta form** stores $c_n = p_n - 1$ instead (small, so with full relative precision) and updates
+
+$$
+z_n[k] = z_n[k-1] + c_n\, z_n[k-1] + g_n\,F[k],
+$$
+
+which is as accurate as `f64` (errors below 0.01 %) and costs the same with FMA ($r + c_r r - c_i\,i$ is two FMAs). $c_n$ is computed without cancellation as $e^{x}-1$ with `exp_m1`.
+
+**Rule:** complex one-pole in `f32`, **delta form**; a unit test checks a 27.5 Hz partial with a 20 s T60 for frequency (≤ 0.1 cent) and decay (≤ 1 %) after 20 s at 44.1, 48 and 96 kHz (`spikes/modal-bench`, to move into `resonator.rs`). No `f64` octave is needed; it would cost 2× there.
 
 **Sample-rate independence:** $p_n$ and $g_n$ are computed from the physical $f_n$, $\sigma_n$ at `activate` for the host's sample rate — the same principle as the continuous-time SSMs in the [[model-pipeline|Model pipeline]].
 
@@ -58,11 +66,12 @@ and the mode's displacement is $\operatorname{Re} z_n$. That is 4 multiplies and
 
 - Partials per string: everything below ~10 kHz and above the noise floor — a few in the top octave, up to a few hundred in the lowest bass.
 - Typical load in pedalled music: tens of active keys, not 88; dead partials are culled as they fall 90+ dB below their peak.
-- Order of magnitude without any savings: 50 active keys × 2 strings × 100 partials × 2 polarisations ≈ 20,000 complex one-poles × 48,000 samples × 8 flops ≈ **8 GFLOP/s** — an upper bound. With culling, merged high partials and a frequency cap the estimate for the *High* quality level is ~1 GFLOP/s average, ~2.4 GFLOP/s peak: see [[piano-14-computational-cost|Piano 14]] for the cost breakdown and the quality levels. Within reach of one modern core only with SIMD (8–16 `f32` lanes) and careful memory layout; this is the project's main performance risk ([[problem-log|P-004]]), measured by a spike before the engine is written. The standalone instrument on a **Raspberry Pi 5** ([[standalone-and-remote-control|Standalone and remote]]) has much less: it needs **quality levels** (a cap on partials per string, fewer sympathetic strings) and multithreading across keys.
+- Order of magnitude without any savings: 50 active keys × 2 strings × 100 partials × 2 polarisations ≈ 20,000 complex one-poles × 48,000 samples × 8 flops ≈ **8 GFLOP/s** — an upper bound. With culling, merged high partials and a frequency cap the estimate for the *High* quality level is ~1 GFLOP/s average, ~2.4 GFLOP/s peak: see [[piano-14-computational-cost|Piano 14]] for the cost breakdown and the quality levels.
+- **Measured** ([[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]]): the SIMD kernel below advances one resonator by one sample in **~0.07 ns** on an AVX-512 core (~0.1 ns with AVX2), about 300,000 resonators in real time per core. The 50-key case (8,840 resonators with realistic partial counts) takes **3–6 % of one core**, Ultra's worst case ~6–8 %. The CPU risk ([[problem-log|P-004]]) is retired for the desktop; the **Raspberry Pi 5** ([[standalone-and-remote-control|Standalone and remote]]) is projected at ~5× that time (all levels on one core), to be measured there.
 
 ## SIMD on stable Rust
 
-`std::simd` is still nightly-only, and the toolchain is pinned to stable ([[toolchain|Toolchain]]). Options, decided by the benchmark spike:
+`std::simd` is still nightly-only, and the toolchain is pinned to stable ([[toolchain|Toolchain]]). **Decided by [[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]]: `pulp`**, with its `x86-v4` feature (AVX-512 where present, AVX2+FMA otherwise, NEON on aarch64), and an explicit kernel that keeps **4 vectors of partials in flight** for the whole block (64 partials on AVX-512). It was 2.5–3× faster than plain loops or `wide` at the baseline target a plugin ships with, which cannot use AVX at all without runtime dispatch. The options that were compared:
 
 | Option | For | Against |
 | --- | --- | --- |
@@ -71,6 +80,8 @@ and the mode's displacement is $\operatorname{Re} z_n$. That is 4 multiplies and
 | `pulp` | runtime dispatch to AVX2/AVX-512/NEON from one source | more abstraction |
 
 Layout regardless of option: **structure of arrays**, partials of a string contiguous, real/imag/coefficients in separate aligned arrays, active partials compacted so loops run over dense ranges.
+
+Kernel shape (from the spike): the loop over samples runs *inside* the loop over partial groups, so a group's states stay in registers for the block, and the output is accumulated per sample as vectors (one horizontal sum per sample per block). Every sample depends on the previous one, so one vector alone is latency-bound; several independent vectors fill the FMA pipelines. Two traps: helper code inside pulp's `with_simd` must be generic `#[inline(always)]` functions, not closures, or it is not inlined into the `#[target_feature]` context and every SIMD op becomes a call (25× slower); and the audio thread must set **flush-to-zero / denormals-are-zero** — subnormal states made the kernel 130–220× slower.
 
 ## Changing parameters while playing
 
@@ -95,7 +106,7 @@ The radiation responses ([[piano-06-bridge-and-soundboard|page 06]], two virtual
 
 ## Threads
 
-The engine is single-threaded at first. If the benchmark shows that dense pedalled passages don't fit one core, keys can be processed in parallel through **CLAP's thread-pool extension** (the host runs our jobs on its audio worker threads); key states are independent within a block except for the bridge sum, which is reduced afterwards.
+The engine is single-threaded: [[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]] measured Ultra's dense pedalled passage at 6–8 % of one desktop core. If the Pi 5 run shows that it doesn't fit one core there, keys can be processed in parallel through **CLAP's thread-pool extension** (the host runs our jobs on its audio worker threads); key states are independent within a block except for the bridge sum, which is reduced afterwards.
 
 ## Structure in `crates/dsp`
 

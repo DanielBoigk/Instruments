@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Rough cost model of the modal piano (docs/piano/piano-14-computational-cost.md).
 
-Counts complex one-pole resonators for a worst-case scenario and converts them to GFLOP/s.
-Assumptions are deliberately simple and stated below; replace them with measurements from the
-CPU spike (T-011) and fitted parameters (T-006) when they exist.
+Counts complex one-pole resonators for a worst-case scenario and converts them to GFLOP/s and
+to the share of one CPU core, using the time per resonator-sample measured by the CPU spike
+T-011 (`spikes/modal-bench`, `cargo run --release -p modal-bench --bin scenario`). The partial
+counts and decays are still assumptions; replace them with fitted parameters (T-006).
 
     python3 tools/piano_cost_model.py
 """
@@ -11,6 +12,15 @@ import math
 
 RATE = 48_000          # engine sample rate (Hz)
 FLOPS_PER_RES = 10     # complex one-pole: 4 mul + 4 add, plus output accumulation (2)
+# Measured ns per resonator-sample in the per-key engine of T-011 (pulp kernel, 4 vectors in
+# flight, f32 delta form, block 64, 48 kHz), at the peak of the dense passage (large loads);
+# small loads cost up to ~2x more per resonator (padding, per-key overhead), but are small.
+NS_PER_RES_SAMPLE = {
+    "server AVX-512 (Xeon Emerald Rapids, 2.1 GHz, cloud VM)": 0.11,
+    "same CPU, AVX2 path (as a desktop without AVX-512)": 0.14,
+    # Projection, not measured: NEON has 4 f32 lanes (AVX-512: 16); about 5x the AVX-512 time.
+    "Raspberry Pi 5 (Cortex-A76, NEON) - projected": 0.5,
+}
 KEYS = range(21, 109)  # A0..C8
 
 def f0(key):
@@ -82,3 +92,12 @@ if __name__ == "__main__":
         a, avg, s = scenario(lvl)
         g = lambda r: r * RATE * FLOPS_PER_RES / 1e9
         print(f"{name:<7} {a:>10.0f} {avg:>8.0f} {s:>6.0f} {g(a + s):>12.2f} {g(avg + s):>11.2f}")
+    print()
+    print("share of one core, peak / average (strings and sympathetic resonance only):")
+    for cpu, ns in NS_PER_RES_SAMPLE.items():
+        cells = []
+        for name, lvl in LEVELS.items():
+            a, avg, s = scenario(lvl)
+            load = lambda r: r * RATE * ns * 1e-9
+            cells.append(f"{name} {100 * load(a + s):.0f}% / {100 * load(avg + s):.0f}%")
+        print(f"  {cpu}: " + ", ".join(cells))

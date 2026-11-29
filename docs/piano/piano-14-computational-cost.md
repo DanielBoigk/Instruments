@@ -4,13 +4,13 @@ title: "Piano 14 — Computational cost: where the effort lies, where it can be 
 # Piano 14 — Computational cost: where the effort lies, where it can be saved, and quality levels
 
 > [!important] What this page is for
-> A **living cost model** of the physical piano: which parts cost CPU, which savings cost little quality, and the **quality levels** (Ultra, High, Medium, Low) built from them. The numbers come from `tools/piano_cost_model.py` (assumptions stated there) and are **estimates until the CPU spike [[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]] measures them**; whoever measures replaces the estimates here and keeps the script in step.
+> A **living cost model** of the physical piano: which parts cost CPU, which savings cost little quality, and the **quality levels** (Ultra, High, Medium, Low) built from them. The resonator counts come from `tools/piano_cost_model.py` (assumptions stated there); the time per resonator was **measured by the CPU spike [[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]]** on a desktop-class x86 core (the Raspberry Pi 5 is still a projection). Whoever measures again replaces the numbers here and keeps the script in step.
 
 Builds on [[piano-13-real-time-implementation|Piano 13]] (modal strings, complex one-poles, 88 key states). Relevant for the Raspberry Pi target ([[standalone-and-remote-control|Standalone and remote]]).
 
 ## Where the effort lies
 
-The unit of cost is the **resonator-sample**: one complex one-pole (one partial of one string in one polarisation) advanced by one sample, ≈ 10 flops including the output sum. At 48 kHz, **1,000 resonators ≈ 0.5 GFLOP/s**.
+The unit of cost is the **resonator-sample**: one complex one-pole (one partial of one string in one polarisation) advanced by one sample, ≈ 10 flops including the output sum. At 48 kHz, **1,000 resonators ≈ 0.5 GFLOP/s**. Measured in the per-key engine of T-011 (pulp kernel, `f32` delta form): **~0.1 ns per resonator-sample on an AVX-512 core, ~0.14 ns with AVX2** at large loads, up to ~2× that at small loads (padding of short banks, per-key overhead) — so 1,000 resonators take ~0.5 % of one core.
 
 | Part | Cost driver | Share (typical, pedalled music) | Note |
 | --- | --- | --- | --- |
@@ -63,7 +63,7 @@ So the **bass is where the effort is**: one A1 key at full detail (2 strings × 
 | Engine rate cap | none | 96 kHz | 48 kHz | 48 kHz |
 | Adaptive quality | off | on | on | on |
 
-**Estimated load** in a dense pedalled passage (40 keys over C2–C6 struck, sustain pedal down, all other keys resonating; `tools/piano_cost_model.py`):
+**Load** in a dense pedalled passage (40 keys over C2–C6 struck, sustain pedal down, all other keys resonating; counts from `tools/piano_cost_model.py`, GFLOP/s at 10 flops per resonator-sample):
 
 | Level | Resonators at attack | Average over the notes' life | Sympathetic | GFLOP/s peak | GFLOP/s average |
 | --- | --- | --- | --- | --- | --- |
@@ -72,9 +72,18 @@ So the **bass is where the effort is**: one A1 key at full detail (2 strings × 
 | Medium | ~2,600 | ~900 | ~40 (¼ rate) | ~1.3 | ~0.5 |
 | Low | ~1,000 | ~300 | 0 | ~0.5 | ~0.15 |
 
+**Measured** share of one core for the same passage (T-011; strings and sympathetic banks only, pulp kernel, `f32` delta form, 48 kHz, block 64; a cloud VM, ±20 % between runs):
+
+| Level | AVX-512, peak / average | AVX2, peak / average | Raspberry Pi 5 (projected), peak / average |
+| --- | --- | --- | --- |
+| Ultra | 6 % / 4 % | 8 % / 4 % | ~28 % / ~15 % |
+| High | 2–3 % / 2 % | 4–6 % / 3 % | ~12 % / ~5 % |
+| Medium | 2 % / 2 % | 2 % / 1 % | ~6 % / ~2 % |
+| Low | 1 % / 1 % | 1 % / 1 % | ~2 % / ~1 % |
+
 "Peak" assumes all 40 keys at their attack at once (a worst case, e.g. two-handed pedalled chords); "average" uses the fraction of partials still above the cull level over a note's life. Not included: soundboard (+0.05–0.2), phantom partials (+20–30 % on bass keys), hammer spikes; and none of the multirate gains (savings 5–6), which would lower Ultra and High most.
 
-**Expected targets** (to be confirmed by T-011): a current desktop core with SIMD should run **High** comfortably and **Ultra** with multithreading; a **Raspberry Pi 5** core should run **Medium**, and **High** across its four cores. The earlier "~8 GFLOP/s" in [[piano-13-real-time-implementation|Piano 13]] is the upper bound without savings 1–3.
+**Targets after T-011:** a desktop core runs **Ultra** with room to spare — the strings are no longer what limits the instrument there, so the levels matter for the Pi and for what is still unmeasured (soundboard convolution, coupled hammer, phantom partials). The **Raspberry Pi 5** projection (NEON has 4 `f32` lanes against AVX-512's 16: about 5× the time) puts every level on one core; the run on a Pi decides ([[problem-log|P-004]]). The earlier "~8 GFLOP/s" in [[piano-13-real-time-implementation|Piano 13]] is the upper bound without savings 1–3; the measured core does roughly 100 GFLOP/s on this kernel.
 
 ## As parameters
 
@@ -86,6 +95,6 @@ Offline rendering (a DAW's bounce) can switch to Ultra automatically: CLAP tells
 
 ## How to keep this page true
 
-- After [[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]]: replace the estimates with measured real-time factors (desktop and Pi 5), and calibrate `FLOPS_PER_RES` in the script.
+- After the Pi 5 run of [[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]]: replace the projected column and `NS_PER_RES_SAMPLE` for the Pi in the script (desktop: done).
 - After the first analysis of recordings (T-006, [[piano-12-fitting-to-recordings|Piano 12]]): replace the assumed $B$ curve and decay fractions with fitted ones.
 - After listening tests ([[testing-and-evaluation|Testing and evaluation]]): check that High is indistinguishable from Ultra and Medium only slightly worse in ABX; adjust the table if not.
