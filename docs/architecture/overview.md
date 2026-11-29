@@ -30,7 +30,7 @@ Julia  training/  ──export──▶  models/<instrument>/<version>/
 | `crates/gui/` | Shared egui widgets (knobs, meters, keyboard) behind an `Editor` trait ([[adr-0006-gui-with-egui\|ADR-0006]]) | Rust |
 | `crates/xtask/` | Bundling the `.clap` (and later clap-wrapper's VST3/AU) | Rust |
 | `training/` | Julia project (`Project.toml` + `Manifest.toml`): data loading, model, training, export | Julia |
-| `models/<instrument>/<version>/` | Exported model files and golden vectors (Git LFS if large) | data |
+| `models/<instrument>/<version>/` | Exported model files and golden vectors (Git LFS if large): neural models and fitted physical parameters alike | data |
 | `docs/` | This vault | Markdown |
 | `site/` | Builds the vault with Quartz | shell / TS |
 

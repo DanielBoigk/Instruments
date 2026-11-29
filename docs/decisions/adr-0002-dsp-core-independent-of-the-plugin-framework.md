@@ -3,7 +3,7 @@ title: "ADR-0002 — The DSP core is a crate independent of the plugin framework
 ---
 # ADR-0002 — The DSP core is a crate independent of the plugin framework
 
-**Status:** proposed
+**Status:** accepted
 
 **Context:** Rust plugin frameworks are young and change ([[plugin-formats|Plugin formats]]). The model inference must also be callable from Julia tests and from offline tools.
 

@@ -7,16 +7,18 @@ description: Software instruments as Rust audio plugins, with learned models (st
 **Instruments** builds playable software instruments as **audio plugins in Rust** (CLAP, written directly with clack; VST3 and AU later through clap-wrapper). Some instruments contain a **learned model** — a state-space model (SSM) or similar — that is **trained in Julia** on recorded samples and **run in Rust** inside the real-time audio thread. Julia and Rust share nothing at runtime but a **model file** (weights + manifest) and a set of **golden test vectors**. This vault is the project's design memory: one page per topic.
 
 > [!info] Status
-> Scaffolding only: toolchain (Nix flake), vault and site. The specification is still to come. What comes next: **[[status|Status]]**.
+> First project: a **piano made purely by physical modelling** ([[spec-001-physical-piano|Spec 001]]), explained step by step in the **[[piano-00-overview|piano series]]**. Second, later: a synthesizer from oscillators, modulators and SSMs ([[roadmap|Roadmap]]). No code yet; next steps: **[[status|Status]]**.
 
 ## Start here
 
 1. [[status|Status]] — the handover: what was last done, what comes next
-2. [[overview|Overview]] — the system and the repository layout in one page
-3. [[plugin-formats|Plugin formats]] — CLAP, VST3, AU, LV2, the Rust frameworks, and why not C
-4. [[model-pipeline|Model pipeline]] — training in Julia, inference in Rust, and how the two agree
-5. [[toolchain|Toolchain]] — the Nix flake, Julia from the system or from Nix
-6. [[decisions|Decisions]] — all ADRs with their status
+2. [[roadmap|Roadmap]] — the two projects and their milestones
+3. [[piano-00-overview|Piano series]] — how a piano makes sound and how we model it, from the ideal string to the full instrument
+4. [[overview|Overview]] — the system and the repository layout in one page
+5. [[plugin-formats|Plugin formats]] — CLAP, VST3, AU, LV2, the Rust frameworks, and why not C
+6. [[model-pipeline|Model pipeline]] — training in Julia, inference in Rust, and how the two agree
+7. [[toolchain|Toolchain]] — the Nix flake, Julia from the system or from Nix
+8. [[decisions|Decisions]] — all ADRs with their status
 
 ## Areas
 
@@ -24,8 +26,9 @@ description: Software instruments as Rust audio plugins, with learned models (st
 | --- | --- |
 | Architecture | [[overview\|Overview]] · [[plugin-formats\|Plugin formats]] · [[model-pipeline\|Model pipeline]] · [[toolchain\|Toolchain]] |
 | Decisions | [[decisions\|Decisions]] — all ADRs with their status |
-| Specification | [[spec-001-instruments\|Spec 001]] (pending) |
-| Planning | [[status\|Status]] · [[backlog\|Backlog]] |
+| Piano (physical model) | [[piano-00-overview\|00 Overview]] · [[piano-01-the-ideal-string\|01 Ideal string]] · [[piano-02-digital-waveguide\|02 Waveguide]] · [[piano-03-losses\|03 Losses]] · [[piano-04-stiffness-and-inharmonicity\|04 Stiffness]] · [[piano-05-the-hammer\|05 Hammer]] · [[piano-06-bridge-and-soundboard\|06 Soundboard]] · [[piano-07-unisons-and-coupled-strings\|07 Unisons]] · [[piano-08-nonlinear-string\|08 Nonlinear string]] · [[piano-09-dampers-pedals-sympathetic\|09 Dampers & pedals]] · [[piano-10-mechanical-noises\|10 Noises]] · [[piano-11-radiation-and-room\|11 Room]] · [[piano-12-fitting-to-recordings\|12 Fitting]] · [[piano-13-real-time-implementation\|13 Real time]] |
+| Specification | [[spec-001-physical-piano\|Spec 001 — physical piano]] · [[spec-002-synthesizer\|Spec 002 — synthesizer (later)]] |
+| Planning | [[status\|Status]] · [[roadmap\|Roadmap]] · [[backlog\|Backlog]] |
 | Problems | [[problem-log\|Problem log]] |
 | Conventions | [[conventions\|Conventions]] · [[adr-nnnn\|ADR template]] · [[p-nnn\|P template]] · [[t-nnn\|Task template]] |
 | Glossary | [[glossary\|Glossary]] |

@@ -1,0 +1,20 @@
+---
+title: "Roadmap — two projects: a physical piano, then a synthesizer"
+---
+# Roadmap — two projects: a physical piano, then a synthesizer
+
+## Project 1 — the physical-model piano ([[spec-001-physical-piano|Spec 001]])
+
+A piano made purely by physical modelling, explained step by step in the [[piano-00-overview|piano series]] and fitted to recordings in Julia.
+
+| Milestone | Content | Pages |
+| --- | --- | --- |
+| M1 Analysis | datasets, per-note analysis in Julia, parameter curves across the keyboard | [[piano-12-fitting-to-recordings\|12]] |
+| M2 Reference model | modal piano in Julia (offline), golden vectors | [[piano-01-the-ideal-string\|01]]–[[piano-07-unisons-and-coupled-strings\|07]], [[piano-13-real-time-implementation\|13]] |
+| M3 Real-time stage 1 | Rust modal strings, precomputed hammer, dampers, soundboard convolution; CLAP plugin with egui GUI | [[piano-13-real-time-implementation\|13]] |
+| M4 Real-time stage 2 | coupled hammer, pedals and sympathetic resonance, noises, phantom partials | [[piano-05-the-hammer\|05]], [[piano-08-nonlinear-string\|08]]–[[piano-10-mechanical-noises\|10]] |
+| M5 Fit and validate | differentiable refinement, MAESTRO validation, listening tests | [[piano-12-fitting-to-recordings\|12]] |
+
+## Project 2 — the synthesizer ([[spec-002-synthesizer|Spec 002]], later)
+
+Oscillators, modulating functions and systems, and SSMs as building blocks; then a piano built from them, compared with Project 1. Project 1's fitting pipeline, model-file format and golden-vector tests are reused, and its residuals (what the physical model misses) are natural training targets for SSM components.

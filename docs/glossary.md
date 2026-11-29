@@ -16,3 +16,14 @@ title: "Glossary — terms from block size to SSM"
 | **Discretisation** | Turning continuous `(A, B)` into a per-sample update for a step `Δ = 1 / sample rate` (zero-order hold, bilinear). |
 | **Model file** | The trained weights in safetensors plus a manifest (architecture, hyperparameters, version). The only thing Julia hands to Rust. |
 | **Golden vectors** | Input/output pairs computed in Julia and stored with the model file; Rust tests reproduce them within a tolerance. |
+| **Partial** | One sinusoidal component of a tone. On a piano, partial $n$ sits slightly above $n f_0$ (inharmonicity). |
+| **Inharmonicity coefficient $B$** | How much a stiff string stretches its partials: $f_n = n f_0\sqrt{1+Bn^2}$. See [[piano-04-stiffness-and-inharmonicity\|Piano 04]]. |
+| **Unison** | The 1–3 strings of one piano note, struck by one hammer. |
+| **Two-stage decay** | Fast initial decay (prompt sound) followed by slow decay (aftersound), from coupled strings and polarisations. See [[piano-07-unisons-and-coupled-strings\|Piano 07]]. |
+| **Mode pair** | Two damped sinusoids with slightly different frequency and decay standing for one partial; reproduces beating and two-stage decay. |
+| **Admittance (mobility)** | Velocity per force at a point of a structure, $Y(\omega)$; at the bridge it decides how fast strings lose energy. |
+| **Commuted synthesis** | Swapping linear stages (hammer, soundboard, string) so the costly ones are precomputed into the excitation. |
+| **Phantom partials** | Spectral lines at sums and differences of partial frequencies, from the string's longitudinal nonlinearity. See [[piano-08-nonlinear-string\|Piano 08]]. |
+| **Sympathetic resonance** | Undamped strings set vibrating through the bridge by other notes' partials. |
+| **Modal synthesis** | Computing a vibrating object as a sum of independent damped oscillators, one per mode. |
+| **Digital waveguide** | Computing travelling waves with delay lines; exact for the ideal string. |

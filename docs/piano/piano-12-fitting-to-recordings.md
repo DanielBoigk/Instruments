@@ -1,0 +1,73 @@
+---
+title: "Piano 12 — Fitting to recordings: from MIDI and audio to model parameters"
+---
+# Piano 12 — Fitting to recordings: from MIDI and audio to model parameters
+
+> [!tip] Builds on
+> all pages before. Runs in Julia; the result crosses to Rust as a model file ([[adr-0003-julia-trains-rust-infers-via-safetensors|ADR-0003]]). Next: [[piano-13-real-time-implementation|13 Real-time implementation]].
+
+A physical model has hundreds of parameters per instrument (per key: tuning, $B$, decay rates, mode pairs, hammer, strike position; plus soundboard responses). Textbook values give a generic piano. Fitting them to recordings of a real one gives *that* piano — and shows which mechanisms actually matter.
+
+## Datasets
+
+| Dataset | Content | Instrument | Licence | Use for |
+| --- | --- | --- | --- | --- |
+| **Salamander Grand Piano** (v3) | isolated notes, every third key (minor thirds), 16 velocity layers, release samples, pedal noises; 48 kHz / 24 bit, two AKG C414 | Yamaha C5 | **CC BY 3.0** | primary fitting source: per-note analysis, velocity dependence, releases |
+| **MAPS** (ISOL subset) | isolated notes, all keys, several velocities, with and without sustain pedal; also chords and pieces | Yamaha Disklavier (two recording setups) + software pianos | CC BY-NC-SA 2.0 FR | per-note analysis across *all* keys, pedal on/off comparison; research only |
+| **MAESTRO** v3 | ~200 h of competition performances, MIDI (incl. pedals) aligned to audio within ~3 ms | Yamaha Disklaviers, concert recording | CC BY-NC-SA 4.0 | validating the whole instrument on real music: polyphony, pedalling, sympathetic resonance; research only |
+| **University of Iowa MIS** | isolated notes at *pp*, *mf*, *ff*, anechoic | Steinway B | free use stated, terms not formal | cross-check against a second instrument |
+| own recordings | single notes, key and pedal noises | any piano | ours | filling gaps, especially near-field and noise recordings |
+
+> [!warning] Licences
+> MAESTRO and MAPS are **non-commercial, share-alike**. Fitted parameters derived from them that ship in an MIT-licensed plugin are a grey area. Use them for **research and validation**; derive the parameters that ship from Salamander (CC BY, credit required) or our own recordings. Not legal advice.
+
+## Step 1 — Analyse single notes
+
+For each isolated note and velocity (Julia, `training/`):
+
+1. **Onset and partial tracking.** Find the onset; take a long, high-resolution STFT; pick spectral peaks near the expected $f_n$ and track them over time.
+2. **Inharmonicity.** Fit $f_n = n f_0\sqrt{1+Bn^2}$ to the tracked peak frequencies → $f_0$ and $B$ per note ([[piano-04-stiffness-and-inharmonicity|04]]). The residuals show where the simple formula fails.
+3. **Decay.** For each partial fit the dB envelope with a **two-slope** model (two decay rates, the knee, the beat rate where visible) → mode-pair parameters ([[piano-07-unisons-and-coupled-strings|07]]).
+4. **Velocity dependence.** Compare the spectra of the same note at different velocities: the change in spectral slope fits the hammer felt ($K$, $p$; [[piano-05-the-hammer|05]]); comb notches in the initial amplitudes give the strike position.
+5. **Residual.** Subtract the resynthesised partials from the recording. What remains — hammer knock, key thump, soundboard ring, room — is the material for the soundboard response and the noises ([[piano-06-bridge-and-soundboard|06]], [[piano-10-mechanical-noises|10]]).
+6. **Release.** From release samples: damped decay rates per partial ([[piano-09-dampers-pedals-sympathetic|09]]).
+
+## Step 2 — Smooth across the keyboard
+
+Recordings are noisy and Salamander has only every third key. Physical parameters vary smoothly with key number (string lengths, diameters and hammer weights are designed that way), apart from jumps at **string-type breaks** (single → double → triple strings, wound → plain, the bass bridge). So fit **smooth curves over key number**, piecewise across the breaks: $\log B(k)$, $x_0/L(k)$, the decay laws, the hammer parameters. This removes noise, fills missing keys, and gives physically consistent values to tweak later ("more inharmonic bass" means changing one curve).
+
+## Step 3 — Refine with a differentiable model
+
+The analysis gives good starting values, but they are fitted one effect at a time. A final joint fit runs the **model itself** and compares its output with the recording:
+
+- **Model**: the modal piano of [[piano-13-real-time-implementation|page 13]], written in Julia so it is differentiable (Enzyme or Zygote through the per-sample recurrence, or in closed form for the linear modal part, which is a sum of damped sinusoids).
+- **Loss**: a multi-resolution STFT loss on log magnitudes (robust to phase), plus a term on partial frequencies; computed on the first second or two after the onset, where the room matters least.
+- **Parameters**: the curves of step 2, not free per-note values, so the fit can't overfit single notes.
+- **Export**: the fitted curves and tables go into `models/piano/<version>/` as safetensors + manifest, with golden vectors, exactly as for a neural model ([[adr-0003-julia-trains-rust-infers-via-safetensors|ADR-0003]], [[model-pipeline|Model pipeline]]).
+
+## Step 4 — Validate on performances
+
+Render MAESTRO MIDI (notes **and pedals**) through the fitted model and compare with the audio: spectrogram distances, but above all listening. This tests what isolated notes can't: overlapping notes, repeated notes, pedalling, sympathetic resonance.
+
+## What in a recording makes the difference — and should it be modelled?
+
+| In the recording | Mechanism | Model it? |
+| --- | --- | --- |
+| partials slightly sharp, octaves stretched | stiffness, tuning | **yes** (04) |
+| brighter attack at higher velocity | nonlinear felt | **yes** (05) |
+| fast-then-slow decay, slow beating | unisons, polarisations | **yes** (07) |
+| uneven decay across partials | soundboard resonances at the bridge | **yes**, via fitted decays now, soundboard coupling later (06) |
+| extra lines in *ff* bass | phantom partials | **yes**, second stage (08) |
+| halo with pedal | sympathetic resonance | **yes** (09) |
+| clicks and thumps | action and hammer noise | **yes**, as excitations (10) |
+| colour that depends on the mic | radiation, mic placement | **as virtual mics**, not as physics (11) |
+| long tails, smeared attacks | room reverb | **no** — remove from the fit (early window, or estimate the room from released notes); the user adds reverb (11) |
+| hiss, hum, audience | recording | **no** |
+| Disklavier solenoid noise, MIDI timing jitter | recording setup | **no**; tolerate in the fit |
+| the specific piano's tuning drift | condition of that instrument | **as a parameter** (unison detune, stretch), not hard-wired |
+
+## Questions the fit will answer
+
+- How far does a modal model with mode pairs get on isolated notes, measured by the STFT loss and by listening?
+- How much does the coupled hammer improve the velocity dependence over precomputed pulses?
+- Where does a learned component (an SSM for the soundboard/noise residual, see [[roadmap|Roadmap]]) beat the physical one?

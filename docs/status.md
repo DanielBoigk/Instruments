@@ -8,14 +8,13 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Last done
 
-ADR-0001 accepted: **CLAP first, directly with clack** (no nice-plug; C core rejected — no latency gain). ADR-0006 accepted: GUI with **egui** through egui-baseview (Rune rejected: it cannot draw into a host-owned window on Linux or Windows). Before that: scaffolding (flake, vault, site, MIT licence), Graphicle optional in the dev shell. No code yet.
+ADR-0002 and ADR-0003 accepted (all ADRs are now accepted). First project set: a **piano made purely by physical modelling** — [[spec-001-physical-piano|Spec 001]] (draft), [[roadmap|Roadmap]], and the explanatory series [[piano-00-overview|Piano 00–13]] (ideal string → waveguide → losses → stiffness → hammer → soundboard → unisons → nonlinear string → dampers/pedals/sympathetic → noises → room → fitting to recordings → real-time implementation). Datasets chosen: Salamander (CC BY, for shipped parameters), MAPS and MAESTRO (NC, research and validation). Second project, later: [[spec-002-synthesizer|Spec 002]]. No code yet.
 
 ## Next task
 
-**Write Spec 001** from the maintainer's specification document ([[t-001-write-spec-001|T-001]]), then decide the proposed ADRs.
+**T-003 + T-004** (Cargo workspace with one clack plugin; Julia project with model-file export), then **T-006** (piano analysis in Julia). Fold the maintainer's spec document into Spec 001 when it arrives (T-001).
 
-- **Read for that:** [[spec-001-instruments|Spec 001]], [[decisions|Decisions]], [[plugin-formats|Plugin formats]], [[model-pipeline|Model pipeline]].
-- **Then:** T-003 (workspace with one clack plugin and its egui GUI).
+- **Read for that:** [[backlog|Backlog]], [[piano-12-fitting-to-recordings|Piano 12]], [[piano-13-real-time-implementation|Piano 13]], [[model-pipeline|Model pipeline]].
 
 ## Hints for the next session
 

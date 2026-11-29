@@ -1,0 +1,41 @@
+---
+title: "Piano 09 — Dampers, pedals and sympathetic resonance: the piano as one body"
+---
+# Piano 09 — Dampers, pedals and sympathetic resonance: the piano as one body
+
+> [!tip] Builds on
+> [[piano-06-bridge-and-soundboard|06 Bridge]], [[piano-07-unisons-and-coupled-strings|07 Unisons]]. Next: [[piano-10-mechanical-noises|10 Mechanical noises]].
+
+## Dampers and note-off
+
+Each note (except the top ~1.5–2 octaves, whose strings decay quickly anyway) has a felt **damper** resting on its strings. Pressing the key lifts it; releasing the key drops it back.
+
+- **Release** is not instant silence: the felt needs some tens to hundreds of milliseconds to absorb the vibration, high partials go first, and bass strings, being heavy, take longest. Dampers are less effective on low wound strings, so released bass notes "ring out" audibly.
+- The undamped top notes keep sounding after release and respond to everything else that's played.
+- **Model:** on release, cross-fade each partial's decay rate from its free value to a much larger damped value over a few milliseconds, with partial- and key-dependent damped rates; add a small release noise ([[piano-10-mechanical-noises|page 10]]).
+
+## The sustain pedal
+
+The right pedal lifts **all** dampers. Every string on the piano is then free to vibrate, and the bridge couples them ([[piano-06-bridge-and-soundboard|page 06]]): whenever a played note has a partial close to a partial of another string, that string is set ringing. This **sympathetic resonance** produces the halo of a pedalled chord and is clearly audible even on a single note — the difference between "note with pedal" and "note without pedal" is a good test of a model. Pressing the pedal also produces a soft noise and, on a real piano, excites the strings slightly as the damper felts leave them.
+
+**Half-pedalling**: pianists use intermediate pedal positions where the dampers touch lightly; this damps high partials more than low ones.
+
+## The other pedals
+
+- **Una corda** (left pedal, grand piano): shifts the whole action sideways so the hammer hits **two of three** strings (on older instruments one) and with a less compacted part of the felt. Softer and duller; the unstruck string is excited only through the bridge, which changes the two-stage decay ([[piano-07-unisons-and-coupled-strings|page 07]]).
+- **Sostenuto** (middle pedal): keeps up only the dampers of keys that were down when it was pressed.
+- On uprights the left pedal moves the hammers closer to the strings instead (shorter throw, softer).
+
+## Duplex scaling
+
+The string sections beyond the speaking length (between bridge and hitch pins, and on some pianos specially tuned *duplex* or *aliquot* lengths) are free to vibrate too. Excited through the bridge, they add a faint high shimmer in the treble.
+
+## Modelling sympathetic resonance
+
+| Approach | How | Cost |
+| --- | --- | --- |
+| **Full coupling** | all ~230 strings coupled through a modal bridge/soundboard | far too expensive at full detail |
+| **Resonator bank** (practical) | for each undamped string keep only its lowest few partials as resonators, all fed by the summed bridge signal and all summed into the output | modest: a few hundred resonators, only while the pedal is down |
+| **Approximate reverb-like** | a feedback network tuned to the string frequencies | cheapest, least exact |
+
+**Plan:** the resonator bank driven from the bridge signal; dampers switch each string's resonators between "free" and "damped".
