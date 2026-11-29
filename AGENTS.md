@@ -1,6 +1,6 @@
 # AGENTS.md — start here
 
-**Instruments**: audio plugins in Rust (CLAP + VST3 via nice-plug, proposed), with models trained in Julia and run in Rust. Julia and Rust share only a model file (safetensors + manifest) and golden test vectors.
+**Instruments**: audio plugins in Rust (CLAP written directly with clack; VST3/AU later via clap-wrapper; GUI Rune or egui, see ADR-0006), with models trained in Julia and run in Rust. Julia and Rust share only a model file (safetensors + manifest) and golden test vectors.
 
 `docs/` is the **vault**, the design memory of the project (Obsidian, published with Quartz). Maintain it when you change something, but do **not** read it all.
 

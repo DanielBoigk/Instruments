@@ -22,16 +22,19 @@ title: "Plugin formats — CLAP first, VST3 alongside, AU through a wrapper"
 | Framework | Formats | Notes |
 | --- | --- | --- |
 | **nih-plug** (robbert-vdh) | CLAP, VST3, standalone | The de-facto standard; GUIs via egui, iced or vizia; `cargo xtask bundle`. **Upstream is in maintenance mode** and points to community forks. |
-| **nice-plug** (Codeberg, community) | CLAP, VST3, standalone | The community continuation of nih-plug, same API style; uses the MIT `vst3` bindings. Recommended starting point. |
-| **clack** (prokopyl) | CLAP (plugin and host) | Safe, low-level CLAP bindings. Good if we want full control of CLAP features (per-note expression, polyphonic modulation) or to write a test host. |
+| **nice-plug** (Codeberg, community) | CLAP, VST3, standalone | The community continuation of nih-plug, same API style; uses the MIT `vst3` bindings. Not used: see ADR-0001. |
+| **clack** (prokopyl) | CLAP (plugin and host) | Safe, low-level CLAP bindings: CLAP's interfaces with Rust lifetimes and thread-safety types. **Chosen** ([[adr-0001-clap-first-with-clack\|ADR-0001]]); clack-host also gives us a test host. |
 | **Coupler** | CLAP, VST3 | A newer framework, designed cleanly; less mature. Watch. |
 | **clap-wrapper** (free-audio, C++) | wraps a CLAP into VST3, AUv2, standalone | Build the CLAP in Rust, then wrap it for Logic (AUv2). The established route to AU for CLAP-first projects. |
 
 ## Answer: what to use
 
-1. **Build on nice-plug, export CLAP and VST3** from the same code; ship standalone for testing. ([[adr-0001-clap-and-vst3-via-nice-plug|ADR-0001]], proposed)
-2. **Add AU later via clap-wrapper** once Logic users matter.
-3. Keep the DSP core free of the framework ([[adr-0002-dsp-core-independent-of-the-plugin-framework|ADR-0002]]), so switching to clack or Coupler later touches only the thin plugin crates.
+1. **CLAP first, written directly against CLAP with clack** ([[adr-0001-clap-first-with-clack|ADR-0001]], accepted). No framework between the plugin and the host; the plugin crate implements params, state, ports, GUI and timer itself.
+2. **VST3 and AU later through clap-wrapper**, once Live, Cubase or Logic users matter.
+3. The DSP core stays free of CLAP types ([[adr-0002-dsp-core-independent-of-the-plugin-framework|ADR-0002]]).
+4. The GUI is Rust: Rune if the spike shows it embeds in a host, else egui ([[adr-0006-gui-with-rune-egui-as-fallback|ADR-0006]]).
+
+Why not C for the core: no latency gain (latency is the host buffer plus the algorithm; Rust and C compile through LLVM to the same code), and Rust checks at compile time what crashes C plugins — CLAP's thread rules, host-pointer lifetimes, audio↔GUI data races, parsing of state and model files.
 
 Validation tools: `clap-validator` (CLAP), Steinberg's `validator` (VST3), `pluginval` (VST3/AU).
 

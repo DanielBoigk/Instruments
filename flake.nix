@@ -124,7 +124,7 @@
             rust
             pkg-config
             cargo-nextest # faster test runner
-            cargo-deny # licence / advisory checks (VST3 bindings are GPL: see the vault)
+            cargo-deny # licence / advisory checks
             just # task runner
             git
             nodejs_22 # Quartz (site/build.sh)

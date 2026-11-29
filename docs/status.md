@@ -8,13 +8,14 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Last done
 
-Repository scaffolded: Nix flake (Rust from `rust-toolchain.toml`, Node 22 for the site, Julia from the system if ≥ 1.10 else from nixpkgs), this vault, the Quartz site (`site/`) and the Pages deploy workflow. Research on plugin formats and the Julia → Rust model hand-off written down as **proposed** ADRs 0001–0003. No code yet.
+ADR-0001 accepted: **CLAP first, directly with clack** (no nice-plug; C core rejected — no latency gain). ADR-0006 proposed: GUI with **Rune** if a spike shows it embeds in a host's plugin window, else egui; spike planned as [[t-006-spike-rune-in-a-clap-gui|T-006]]. Before that: scaffolding (flake, vault, site, MIT licence), Graphicle optional in the dev shell. No code yet.
 
 ## Next task
 
 **Write Spec 001** from the maintainer's specification document ([[t-001-write-spec-001|T-001]]), then decide the proposed ADRs.
 
 - **Read for that:** [[spec-001-instruments|Spec 001]], [[decisions|Decisions]], [[plugin-formats|Plugin formats]], [[model-pipeline|Model pipeline]].
+- **Then:** T-003 (workspace with one clack plugin), so the Rune spike [[t-006-spike-rune-in-a-clap-gui|T-006]] has a plugin to embed into.
 
 ## Hints for the next session
 
