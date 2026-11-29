@@ -7,7 +7,7 @@ description: Software instruments as Rust audio plugins, with learned models (st
 **Instruments** builds playable software instruments as **audio plugins in Rust** (CLAP, written directly with clack; VST3 and AU later through clap-wrapper). Some instruments contain a **learned model** — a state-space model (SSM) or similar — that is **trained in Julia** on recorded samples and **run in Rust** inside the real-time audio thread. Julia and Rust share nothing at runtime but a **model file** (weights + manifest) and a set of **golden test vectors**. This vault is the project's design memory: one page per topic.
 
 > [!info] Status
-> First project: a **piano made purely by physical modelling** ([[spec-001-physical-piano|Spec 001]]), explained step by step in the **[[piano-00-overview|piano series]]**. Then an electric piano, a Hammond organ and a pipe organ the same way; last, a synthesizer (oscillators, modulators, SSMs) as a second, learned and editable variant of each instrument ([[roadmap|Roadmap]]). No code yet; next steps: **[[status|Status]]**.
+> First project: a **piano made purely by physical modelling** ([[spec-001-physical-piano|Spec 001]]), explained step by step in the **[[piano-00-overview|piano series]]**. Then an electric piano, a Hammond organ and a pipe organ the same way; last, a synthesizer (oscillators, modulators, SSMs) as a second variant of each instrument, with a UI for editing its blocks ([[roadmap|Roadmap]]). No code yet; next steps: **[[status|Status]]**.
 
 ## Start here
 

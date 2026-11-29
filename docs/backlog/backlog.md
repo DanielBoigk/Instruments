@@ -43,4 +43,4 @@ The flow per task: **tests first** → implement until the gates are green (`car
 | T-031 | Electric piano: the piano's steps again — own spec, explanatory series, analysis and fitting, reference model, real-time engine, plugin. Starts only when the piano is completely finished | epiano | all piano tasks | open |
 | T-032 | Hammond organ: the piano's steps again (spec, series, fitting, reference model, engine, plugin). Starts only when the piano is completely finished | organ | all piano tasks | open |
 | T-033 | Pipe organ: the piano's steps again (spec, series, fitting, reference model, engine, plugin). Starts only when the piano is completely finished | organ | all piano tasks | open |
-| T-034 | Synthesizer ([[spec-002-synthesizer\|Spec 002]]): the second implementation variant of each instrument from oscillators, modulators and learned SSM blocks, editable. Last priority | synth | T-031, T-032, T-033 | open |
+| T-034 | Synthesizer ([[spec-002-synthesizer\|Spec 002]]): the second implementation variant of each instrument from oscillators, modulators and learned SSM blocks, with a UI to edit the blocks. Last priority | synth | T-031, T-032, T-033 | open |

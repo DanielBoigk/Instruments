@@ -22,7 +22,7 @@ Only once the piano is **completely finished**, the same steps (own spec, explan
 
 ## Project 2 — the synthesizer ([[spec-002-synthesizer|Spec 002]], last priority)
 
-Starts after all physical instruments. The synthesizer is the **second implementation variant of each instrument**: piano, electric piano, Hammond organ and pipe organ rebuilt from oscillators, modulating functions and systems, and learned SSM blocks, so that the model is largely AI-trained but its parts stay **editable**; each is compared with its physical model. Project 1's fitting pipeline, model-file format and golden-vector tests are reused, and its residuals (what the physical model misses) are natural training targets for SSM components.
+Starts after all physical instruments. The synthesizer is the **second implementation variant of each instrument**: piano, electric piano, Hammond organ and pipe organ rebuilt from oscillators, modulating functions and systems, and learned SSM blocks, with a **UI in which these blocks are editable**; each is compared with its physical model. Project 1's fitting pipeline, model-file format and golden-vector tests are reused, and its residuals (what the physical model misses) are natural training targets for SSM components.
 
 ## Not planned
 
