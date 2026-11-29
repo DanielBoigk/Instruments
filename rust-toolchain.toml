@@ -1,0 +1,6 @@
+# The Rust toolchain for this repository. Read by rustup and by flake.nix (via rust-overlay),
+# so `cargo` is the same version inside and outside `nix develop`.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy", "rust-src", "rust-analyzer"]
+profile = "minimal"

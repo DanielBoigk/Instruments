@@ -1,0 +1,44 @@
+---
+title: "Plugin formats — CLAP first, VST3 alongside, AU through a wrapper"
+---
+# Plugin formats — CLAP first, VST3 alongside, AU through a wrapper
+
+> [!info] As of November 2026
+> Formats and frameworks move. Re-check this page before decisions that depend on it.
+
+## Formats
+
+| Format | Licence | Hosts | Fit for Rust |
+| --- | --- | --- | --- |
+| **CLAP** | MIT, open | Bitwig, Reaper, FL Studio, Studio One, MultitrackStudio, many others; **not** Ableton Live or Logic | Excellent: a plain C ABI, no C++ classes, threading rules written into the spec. Polyphonic modulation and per-note expression are first-class — valuable for instruments. |
+| **VST3** | MIT since SDK 3.8 (Oct 2025); GPLv3/proprietary dual licence before | Nearly every DAW on Windows/macOS/Linux except Logic | Good via bindings. The licence change removes the old GPL problem — but check which bindings a framework uses (older `vst3-sys` is GPL; the newer `vst3` crate is MIT). |
+| **AU v2 / AUv3** | Apple | Logic Pro, GarageBand, (MainStage), iOS hosts | No mature native Rust path. Use the CLAP → AU wrapper (`clap-wrapper`). |
+| **LV2** | ISC | Linux hosts (Ardour, Carla, Qtractor) | Possible (`lv2` crates) but little maintained; CLAP and VST3 already cover Linux. |
+| **VST2** | No new licences since 2018 | legacy | Do not use. |
+| **Standalone** | — | none | Free with nih-plug/nice-plug (JACK/ALSA/CoreAudio/WASAPI via cpal); handy for testing and for playing without a DAW. |
+
+## Rust frameworks
+
+| Framework | Formats | Notes |
+| --- | --- | --- |
+| **nih-plug** (robbert-vdh) | CLAP, VST3, standalone | The de-facto standard; GUIs via egui, iced or vizia; `cargo xtask bundle`. **Upstream is in maintenance mode** and points to community forks. |
+| **nice-plug** (Codeberg, community) | CLAP, VST3, standalone | The community continuation of nih-plug, same API style; uses the MIT `vst3` bindings. Recommended starting point. |
+| **clack** (prokopyl) | CLAP (plugin and host) | Safe, low-level CLAP bindings. Good if we want full control of CLAP features (per-note expression, polyphonic modulation) or to write a test host. |
+| **Coupler** | CLAP, VST3 | A newer framework, designed cleanly; less mature. Watch. |
+| **clap-wrapper** (free-audio, C++) | wraps a CLAP into VST3, AUv2, standalone | Build the CLAP in Rust, then wrap it for Logic (AUv2). The established route to AU for CLAP-first projects. |
+
+## Answer: what to use
+
+1. **Build on nice-plug, export CLAP and VST3** from the same code; ship standalone for testing. ([[adr-0001-clap-and-vst3-via-nice-plug|ADR-0001]], proposed)
+2. **Add AU later via clap-wrapper** once Logic users matter.
+3. Keep the DSP core free of the framework ([[adr-0002-dsp-core-independent-of-the-plugin-framework|ADR-0002]]), so switching to clack or Coupler later touches only the thin plugin crates.
+
+Validation tools: `clap-validator` (CLAP), Steinberg's `validator` (VST3), `pluginval` (VST3/AU).
+
+## Real-time rules for `process`
+
+- No heap allocation, no locks, no I/O, no logging that can block. Preallocate in `initialize`/`reset` (`assert_no_alloc` in debug builds).
+- The block size varies; never assume the maximum is the actual size.
+- The sample rate is known only at `initialize`; anything depending on it (filter coefficients, SSM discretisation, see [[model-pipeline|Model pipeline]]) is recomputed there.
+- Flush denormals (FTZ/DAZ) on the audio thread; nih-plug/nice-plug do this.
+- Parameter changes are smoothed; GUI ↔ audio communication only through lock-free structures.

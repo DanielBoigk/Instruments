@@ -1,0 +1,29 @@
+# Rust
+/target
+**/*.rs.bk
+
+# Nix / direnv
+/result
+/result-*
+.direnv/
+
+# Julia (Manifest.toml in training/ IS tracked)
+*.jl.cov
+*.jl.mem
+
+# Obsidian per-user state (the vault itself is tracked)
+.obsidian/workspace.json
+.obsidian/workspace-mobile.json
+.trash/
+
+# Editors / OS
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# Local secrets
+.env
+.claude/settings.local.json

@@ -1,0 +1,88 @@
+name: Deploy vault to GitHub Pages
+
+# Builds the vault in docs/ with site/build.sh (MathStruct's Quartz,
+# https://github.com/MathStruct/quartz) and publishes it to the gh-pages branch, which GitHub
+# Pages serves (Settings -> Pages -> Deploy from a branch: gh-pages, /). The address is
+# https://danielboigk.github.io/Instruments/ — adjust it when renaming the repo.
+#
+# The preview branch is a scratch branch anyone may push (or force-push) to, to see whether
+# the vault renders before it goes to main. It is published to /preview/ on the same
+# gh-pages branch: https://danielboigk.github.io/Instruments/preview/. Each deploy
+# replaces only its own part, so main and preview never overwrite each other.
+#
+# A pull request that touches the vault or the site is built too, without publishing: the
+# rendered site is attached to the run as the "site" artifact.
+
+on:
+  push:
+    branches: [main, preview]
+    paths:
+      - "docs/**"
+      - "site/**"
+      - ".github/workflows/deploy.yml"
+  pull_request:
+    paths:
+      - "docs/**"
+      - "site/**"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write # push to gh-pages
+
+# All publishing runs share one group, so two deploys never edit gh-pages at the same time.
+concurrency:
+  group: pages-${{ github.event_name == 'pull_request' && github.ref || 'deploy' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # git history is used for created/modified dates
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build site with Quartz
+        env:
+          SITE_BASEURL: ${{ github.ref_name == 'preview' && 'danielboigk.github.io/Instruments/preview' || '' }}
+        run: |
+          [[ -n "$SITE_BASEURL" ]] || unset SITE_BASEURL
+          site/build.sh
+      - name: Attach the rendered site to a pull request's run
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: site/public
+          retention-days: 14
+      # gh-pages holds main's site at the root and the preview branch's site in preview/.
+      # A deploy replaces only its own part and keeps the other, then force-pushes a single
+      # commit, so the branch holds the current sites only. .nojekyll: serve files as they are.
+      - name: Publish to gh-pages
+        if: github.event_name != 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET: ${{ github.ref_name == 'preview' && 'preview' || 'root' }}
+        run: |
+          REMOTE="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          OLD="$RUNNER_TEMP/old" NEW="$RUNNER_TEMP/new"
+          mkdir -p "$NEW"
+          git clone -q --depth 1 --branch gh-pages "$REMOTE" "$OLD" 2>/dev/null || mkdir -p "$OLD"
+          if [[ "$TARGET" == preview ]]; then
+            (cd "$OLD" && find . -mindepth 1 -maxdepth 1 ! -name .git ! -name preview -exec cp -r {} "$NEW/" \;)
+            cp -r site/public "$NEW/preview"
+          else
+            cp -r site/public/. "$NEW/"
+            if [[ -d "$OLD/preview" ]]; then cp -r "$OLD/preview" "$NEW/preview"; fi
+          fi
+          cd "$NEW"
+          touch .nojekyll
+          git init -q -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Deploy vault ($TARGET) from ${GITHUB_SHA}"
+          git push -q -f "$REMOTE" gh-pages
