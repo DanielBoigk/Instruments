@@ -134,14 +134,26 @@ impl PianoAudioProcessor<'_> {
     }
 
     /// Reports the start and end of a GUI drag to the host, so automation records cleanly.
+    /// If the output buffer is full the event is retried on the next block: `gesture_reported`
+    /// is only updated once the host received the event, so a begin is never lost without
+    /// its end (and vice versa).
     fn sync_gesture(&mut self, output: &mut OutputEvents, time: u32) {
         let gesture = self.shared.params.gesture();
-        if gesture && !self.gesture_reported {
-            let _ = output.try_push(ParamGestureBeginEvent::new(time, PARAM_GAIN));
-        } else if !gesture && self.gesture_reported {
-            let _ = output.try_push(ParamGestureEndEvent::new(time, PARAM_GAIN));
+        if gesture == self.gesture_reported {
+            return;
         }
-        self.gesture_reported = gesture;
+        let pushed = if gesture {
+            output
+                .try_push(ParamGestureBeginEvent::new(time, PARAM_GAIN))
+                .is_ok()
+        } else {
+            output
+                .try_push(ParamGestureEndEvent::new(time, PARAM_GAIN))
+                .is_ok()
+        };
+        if pushed {
+            self.gesture_reported = gesture;
+        }
     }
 
     /// Applies one input event. Returns `true` if the host changed a parameter.
