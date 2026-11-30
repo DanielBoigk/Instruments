@@ -85,3 +85,31 @@ One row per sample, channel, fit and partial. Times are from the start of the fi
 | `a_b_db`, `beat_hz`, `phi_b` | its partner at $f_n$ + `beat_hz`, same rate `sigma_s` |
 | `env_err_db` | RMS dB difference of the partial's envelope, model vs recording, where the recording is 6 dB above its floor |
 | `f0_hz`, `B`, `t0_ms`, `tau_ms`, `loss` | the note's $f_0$, $B$, onset and rise time of the onset gate, final loss |
+
+## T-037 — the keyboard-wide fit (t037_samples.csv, t037_partials.csv, t037_curves.toml)
+
+`InstrumentsTraining.KeyboardFit`: 30 keys × velocity layers 4, 8, 12, 16 (A0 v4 left out:
+T-006 mis-tracked both mics), both mics jointly with shared frequencies, rates and beats;
+stage A fits each sample with its own decay laws, stage B with the decay laws as curves over
+the key. Method and results: `docs/backlog/t-037-keyboard-wide-differentiable-fit.md`.
+Regenerate (about 7 hours on four threads):
+
+```sh
+julia --project=training -t 4 training/scripts/t037_fit_keyboard.jl
+```
+
+**t037_samples.csv** — one row per sample and stage (`A`, `B`): `fs_fit` (rate after
+decimation), `window_s`, `npartials`; `loss_ch1/2` (STFT loss per mic of the fit),
+`t006_ch1/2` (the same loss for T-006's per-partial fits of that mic, rendered as they are),
+`env_err_ch1/2` (RMS dB envelope error over all partials from 0.3 s on), `f0_hz`, `B`, the
+decay-law coefficients `alpha_s`, `beta_s`, `alpha_d`, `beta_d` (σ_s = α_s + β_s f²,
+σ_p = σ_s + α_d + β_d f²), onsets `t0_ch1_ms`, `t0_ch2_ms` from the window start.
+
+**t037_partials.csv** — stage B, one row per sample, mic and partial: `f_hz`; prompt
+`a_p_db`, `sigma_p`, `phi_p`; slow `a_s_db`, `sigma_s`, `phi_s`; partner `a_b_db`,
+`beat_hz` (shared by the mics), `phi_b` (phases at the window start).
+
+**t037_curves.toml** — `log_alpha_s`, `log_beta_s`, `log_alpha_d`, `log_beta_d` (natural
+logs): `segments` (quadratics in x = (key − 60)/12, coefficients from x⁰ up, keys < 45 and
+≥ 45) and `values` at keys 21 … 108; `t60_slow_f0`, `t60_prompt_f0`: T60 in seconds at each
+key's $f_0$ (tuning curve of `curves.toml`).

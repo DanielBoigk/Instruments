@@ -32,3 +32,23 @@ All five proposals accepted by the maintainer (Nov 2026).
 ## Done when
 
 Tests: the two-mic model recovers a synthetic two-channel note with shared rates and different per-mic amplitudes; gradients of both renderers agree; the decimation is tested (a partial below the new Nyquist survives at its level and frequency). A results section here: stage A and B for 30 keys × the chosen layers × 2 mics, the loss and envelope error per key for both stages, the curves at 88 keys against T-006's, the two-mic answer, timings. The tables in `training/results/salamander/` with README; Piano 12 step 3 updated; follow-ups in the backlog.
+
+## Results
+
+Code: `training/src/KeyboardFit.jl` (submodule `InstrumentsTraining.KeyboardFit`, tested in `training/test/keyboardfit.jl`): the two-mic model, a multi-channel `NoteProblem`, the `CurveProblem` and the decimator; `NoteFit.STFTLoss` gained `max_hz`. Driver `training/scripts/t037_fit_keyboard.jl` (checkpoints in `data/t037/`, results in `training/results/salamander/t037_*.{csv,toml}`, CC BY 4.0, columns in its README):
+
+```bash
+julia --project=training -t 4 training/scripts/t037_fit_keyboard.jl        # stages A and B (~7 h on the VM)
+julia --project=training -t 4 training/scripts/t037_fit_keyboard.jl B      # B from stage A's checkpoint
+julia --project=training -t 4 training/scripts/t037_fit_keyboard.jl time   # cost per register
+```
+
+### Method, as it ended up
+
+- **Samples:** 30 keys × layers 4, 8, 12, 16 × both mics; **A0 v4 left out** (T-006 mis-tracked it on both mics, see below): 119 samples.
+- **Model per sample:** the two-mic model (E2) with **every partial up to the highest T-006 fitted** at either mic: T-006's gaps (A0: 42–49, C4: 16–19, a mic's missing fundamental) start 6 dB above the floor, so that the loss does not charge the model for partials it does not have. $f_0$, $B$ per note (E1); in the top two octaves (key > 84) $B$ is held at T-006's curve and the frequency term is off.
+- **Rate and window (E4):** each sample decimated (windowed sinc, `decimate`) to the lowest of 8, 12, 16, 24 kHz that puts its highest partial below 0.35 of the rate (48 kHz without decimation where nothing lower fits: F#7, C8); window up to 6 s or what the sample has before its fade (C6 4.4 s, A7 2.8 s). The loss only judges the band up to half a partial spacing above the highest partial (`max_hz`).
+- **STFT sizes:** T-036's durations (512 … 4096 samples at 48 kHz), but the **largest frame must give 8 bins per partial spacing**: scaled down with the rate, the bass partials (A0: 27 Hz apart) were not resolved, and the fit then traded individual decays for band energy (slow components to −400 dB, envelope errors of 15–25 dB) while the loss went down. A0 now uses 512 … 4096 at 8 kHz (up to 0.5 s).
+- **Starts from T-006, guarded:** (1) a mic whose T-006 $f_0$ is > 20 cent off its key's median was mis-tracked (partial numbers shifted; 15 of T-006's 960 channels, all in the bass): its rows are not used (C1 v8, C1 v12 mic 1; both mics of A0 v4: left out). Averaging such a mic's peaks with the other's had pulled C1's $f_0$ by 48 cent and its loss to 490. (2) T-006's envelope fits have **degenerate solutions** that are harmless as envelopes and poison as starts: two components above full scale of one rate in antiphase whose small difference is the partial (they stop cancelling once the rates come from a law: D#2 v16 started at an STFT loss of 50 on one mic), and prompt components of +500 dB decaying in a nanosecond. A row with a component above full scale, a prompt rate above 100/s, or a loudest component 20 dB above the row's level at the onset starts from that level instead; 71 samples have at least one such row (mostly the bass). With both guards every start is within 1–2× the loss of T-006's own fits rendered as they are.
+- **Stage A:** each sample alone, decay laws per sample started from a log-domain fit to its own T-006 rates (T-036 lesson), δ held at 0, 400 Adam steps (lr 0.03).
+- **Stage B:** initial curves = robust piecewise quadratics (break at A2) through stage A's laws (mean over layers per key). **B0**: every sample re-fitted for 150 steps with its laws held at those curves, from the better of its stage A values and its T-006 start; without it, samples whose stage A laws were far from the curves had amplitudes that no longer fit (the joint fit started at a mean loss of 6.3). Then the joint fit of the 24 curve coefficients and all samples' own parameters, 250 steps (lr 0.02).
