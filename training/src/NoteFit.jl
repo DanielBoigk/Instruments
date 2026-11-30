@@ -29,7 +29,7 @@ using LinearAlgebra: mul!
 using Optimisers: Optimisers
 
 export NoteParams, NoteConfig, pack, unpack, partial_freqs, render_closed!, render_recurrence!,
-       STFTLoss, stft_loss, stft_loss_grad!, measure_partials, fit_f0_B, FitProblem,
+       STFTLoss, stft_loss, stft_loss_grad!, noise_floor, measure_partials, fit_f0_B, FitProblem,
        loss_and_grad!, fit!
 
 const NGLOBAL = 7
@@ -149,6 +149,7 @@ struct Resolution{F,Bk}
     bwd::Bk                      # FFTW unnormalised inverse (bfft) plan
     target::Matrix{Float64}      # log(|T| + ε), bins × frames
     eps::Float64
+    floor::Vector{Float64}       # per-bin noise floor added in power to the model (zeros: none)
     buf::Vector{Float64}         # scratch: windowed frame
     X::Vector{ComplexF64}        # scratch: its spectrum
     G::Vector{ComplexF64}        # scratch: ∂L/∂X, zero above N/2
@@ -158,27 +159,42 @@ end
 nframes(r::Resolution, len) = (len - r.nfft) ÷ r.hop + 1
 
 """
-    STFTLoss(target; nffts = (512, 1024, 2048, 4096), floor_db = -80)
+    STFTLoss(target; nffts = (512, 1024, 2048, 4096), floor_db = -80, fs = 0, noise_halfwidth = 0)
 
 Mean over resolutions of the mean absolute difference of ``\\log(|X| + ε)``, Hann window,
 hop `nfft/4`, frames fully inside the signal; ``ε`` is `floor_db` below the largest target
 magnitude of that resolution (so the loss sees about 80 dB of dynamics, robust to phase).
+
+With `noise_halfwidth > 0` (Hz; needs `fs`) the target's **noise floor** is measured once at
+the finest resolution ([`noise_floor`](@ref)), turned into a noise density and scaled to
+each resolution's window and bins (``F_k``); it is added in power to the model's magnitude,
+``|X_k| → \\sqrt{|X_k|^2 + F_k^2}``, so the model is not asked to explain what lies below it.
 """
 struct STFTLoss
     res::Vector{Resolution}
     len::Int
 end
 
-function STFTLoss(target::AbstractVector; nffts = (512, 1024, 2048, 4096), floor_db = -80)
+function STFTLoss(target::AbstractVector; nffts = (512, 1024, 2048, 4096), floor_db = -80, fs = 0,
+                  noise_halfwidth = 0)
+    noise_halfwidth > 0 && fs <= 0 && throw(ArgumentError("a noise floor needs fs"))
     res = Resolution[]  # abstract element type: plans differ per FFTW version
+    density = nothing
+    if noise_halfwidth > 0
+        N = maximum(nffts)
+        win = hann(N)
+        mags = magnitudes(target, N, N ÷ 4, win, FFTW.plan_rfft(zeros(N); flags = FFTW.ESTIMATE))
+        density = noise_floor(mags, noise_halfwidth * N / fs) .^ 2 ./ sum(abs2, win)
+    end
     for nfft in nffts
         hop = nfft ÷ 4
-        win = [0.5 - 0.5 * cos(2π * k / nfft) for k in 0:nfft-1]   # periodic Hann
+        win = hann(nfft)
         fwd = FFTW.plan_rfft(zeros(nfft); flags = FFTW.ESTIMATE)
         bwd = FFTW.plan_bfft(zeros(ComplexF64, nfft); flags = FFTW.ESTIMATE)
         mags = magnitudes(target, nfft, hop, win, fwd)
         eps = maximum(mags) * 10.0^(floor_db / 20)
-        push!(res, Resolution(nfft, hop, win, fwd, bwd, log.(mags .+ eps), eps, zeros(nfft),
+        fl = density === nothing ? zeros(nfft ÷ 2 + 1) : floor_at(density, nfft, sum(abs2, win))
+        push!(res, Resolution(nfft, hop, win, fwd, bwd, log.(mags .+ eps), eps, fl, zeros(nfft),
                               zeros(ComplexF64, nfft ÷ 2 + 1), zeros(ComplexF64, nfft),
                               zeros(ComplexF64, nfft)))
     end
@@ -199,13 +215,52 @@ function magnitudes(y, nfft, hop, win, fwd)
     return out
 end
 
+hann(n) = [0.5 - 0.5 * cos(2π * k / n) for k in 0:n-1]   # periodic
+
+"""
+    noise_floor(mags, halfwidth_bins) -> floor per bin
+
+The median of each bin's magnitude over frames, then the median of those over
+± `halfwidth_bins` bins. With the half-width about half a partial spacing, the partials'
+own bins are a minority in every neighbourhood, so a partial's bin gets the noise beside it.
+For white noise the result is ``\\sqrt{\\ln 2}`` ≈ 0.83 of the RMS magnitude (Rayleigh median).
+"""
+function noise_floor(mags::AbstractMatrix, halfwidth_bins)
+    nb = size(mags, 1)
+    q = [median!(mags[k, :]) for k in 1:nb]
+    h = max(0, round(Int, halfwidth_bins))
+    return [median!(q[max(1, k - h):min(nb, k + h)]) for k in 1:nb]
+end
+
+function median!(v)
+    sort!(v)
+    n = length(v)
+    return isodd(n) ? v[(n+1)÷2] : (v[n÷2] + v[n÷2+1]) / 2
+end
+
+# Floor magnitudes for an nfft-point window with energy `wsum2`, from a density measured on a
+# finer grid (bin j of `density` at (j-1)/(2(length-1)) of fs): mean density over each bin.
+function floor_at(density, nfft, wsum2)
+    nb = nfft ÷ 2 + 1
+    r = (length(density) - 1) / (nb - 1)               # fine bins per coarse bin
+    out = zeros(nb)
+    for k in 1:nb
+        c = 1 + (k - 1) * r
+        lo = clamp(round(Int, c - r / 2), 1, length(density))
+        hi = clamp(round(Int, c + r / 2), lo, length(density))
+        out[k] = sqrt(sum(view(density, lo:hi)) / (hi - lo + 1) * wsum2)
+    end
+    return out
+end
+
 stft_loss(L::STFTLoss, y) = stft_loss_grad!(nothing, L, y)
 
 """
     stft_loss_grad!(dy, L, y) -> loss
 
 Loss value; if `dy` is a vector, it is overwritten with ``∂L/∂y``. With
-``X_k = \\sum_t w_t y_t e^{-2πikt/N}`` and ``G_k = ∂L/∂|X_k| \\cdot X_k/|X_k|`` the adjoint is
+``X_k = \\sum_t w_t y_t e^{-2πikt/N}``, the floored magnitude ``m_k = \\sqrt{|X_k|^2 + F_k^2}`` and
+``G_k = ∂L/∂m_k \\cdot X_k/m_k`` the adjoint is
 ``∂L/∂y_t = w_t \\operatorname{Re} \\sum_{k=0}^{N/2} G_k e^{2πikt/N}``, one unnormalised
 inverse FFT per frame (bins above ``N/2`` set to zero).
 """
@@ -227,7 +282,7 @@ function stft_loss_grad!(dy, L::STFTLoss, y)
             end
             mul!(X, r.fwd, buf)
             @inbounds for k in 1:nb
-                a = abs(X[k])
+                a = hypot(abs(X[k]), r.floor[k])
                 d = log(a + r.eps) - r.target[k, j]
                 total += abs(d) * scale
                 if dy !== nothing
@@ -301,28 +356,34 @@ end
 # The fit
 
 """
-    FitProblem(target, cfg; renderer = render_closed!, freq_weight = 1e-2, peaks = nothing, kw...)
+    FitProblem(target, cfg; renderer = render_closed!, freq_weight = 1e-2, peaks = nothing,
+               mask = nothing, kw...)
 
-Loss = STFT loss + `freq_weight` × mean squared cent error between the model's ``f_n``
-and the measured `peaks = (n, f)` (no frequency term if `peaks === nothing` or the weight is 0).
+Loss = STFT loss (`kw...` go to [`STFTLoss`](@ref)) + `freq_weight` × mean squared cent error
+between the model's ``f_n`` and the measured `peaks = (n, f)` (no frequency term if
+`peaks === nothing` or the weight is 0). `renderer(y, θ, cfg)` may be any model whose
+``θ[1]`` is ``12 \\log_2 f_0`` and ``θ[2]`` is ``\\log B``. The gradient is multiplied by
+`mask` (a vector like θ; 0 freezes a parameter).
 """
-struct FitProblem{R}
-    cfg::NoteConfig
+struct FitProblem{R,C}
+    cfg::C
     stft::STFTLoss
     renderer::R
     freq_weight::Float64
     peak_n::Vector{Int}
     peak_f::Vector{Float64}
+    mask::Vector{Float64}        # empty: none
     y::Vector{Float64}
     dy::Vector{Float64}
 end
 
-function FitProblem(target, cfg::NoteConfig; renderer = render_closed!, freq_weight = 1e-2,
-                    peaks = nothing, kw...)
+function FitProblem(target, cfg; renderer = render_closed!, freq_weight = 1e-2,
+                    peaks = nothing, mask = nothing, kw...)
     pn, pf = peaks === nothing ? (Int[], Float64[]) : peaks
+    n = length(target)
     return FitProblem(cfg, STFTLoss(target; kw...), renderer, Float64(freq_weight),
                       collect(Int, pn), collect(Float64, pf),
-                      zeros(cfg.nsamples), zeros(cfg.nsamples))
+                      mask === nothing ? Float64[] : collect(Float64, mask), zeros(n), zeros(n))
 end
 
 function freq_loss(θ, pn, pf)
@@ -355,6 +416,7 @@ function loss_and_grad!(g, P::FitProblem, θ)
         autodiff(Reverse, freq_loss, Duplicated(θ, gf), Const(P.peak_n), Const(P.peak_f))
         g .+= P.freq_weight .* gf
     end
+    isempty(P.mask) || (g .*= P.mask)
     return ls + P.freq_weight * lf, ls, lf
 end
 

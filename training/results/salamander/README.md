@@ -62,3 +62,26 @@ Robust piecewise polynomials in $x = (k - 60)/12$ over the per-key values of `ke
 `cents_et`, `log10_B`, `log10_alpha_s`, `log10_beta_s`, `log10_alpha_p`, `log10_beta_p`.
 Each has `breaks`, `segments` (`lo` ≤ key < `hi`, `coeffs` from $x^0$ up) and `values` at all
 88 keys (`keys` = 21 … 108).
+
+## t036_fits.csv — the differentiable fit of T-036 (Salamander C4 v8)
+
+`InstrumentsTraining.PairFit` fitted jointly to the first 6 s of each channel (STFT loss with
+noise floor + frequency term; `docs/backlog/t-036-differentiable-fit-on-real-notes.md`).
+Regenerate (about 18 minutes on four threads):
+
+```sh
+julia --project=training -t 4 training/scripts/t036_fit_real_note.jl C4v8
+```
+
+One row per sample, channel, fit and partial. Times are from the start of the fitted window
+(5 ms before the onset `NoteAnalysis.find_onset` gives); phases in radians at that time.
+
+| Column | Meaning |
+| --- | --- |
+| `note`, `velocity`, `channel`, `n`, `f_hz` | as above; `f_hz` is the model's $f_n$ |
+| `fit` | `T-006`: T-006's per-partial fits rendered as they are (not fitted); `laws`: decay laws shared by all partials; `free`: each partial with its own two rates |
+| `a_p_db`, `sigma_p`, `phi_p` | prompt component at $f_n$ |
+| `a_s_db`, `sigma_s`, `phi_s` | slow component at $f_n$ |
+| `a_b_db`, `beat_hz`, `phi_b` | its partner at $f_n$ + `beat_hz`, same rate `sigma_s` |
+| `env_err_db` | RMS dB difference of the partial's envelope, model vs recording, where the recording is 6 dB above its floor |
+| `f0_hz`, `B`, `t0_ms`, `tau_ms`, `loss` | the note's $f_0$, $B$, onset and rise time of the onset gate, final loss |

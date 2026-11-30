@@ -50,8 +50,15 @@ The analysis gives good starting values, but they are fitted one effect at a tim
 
 - **Model**: the modal piano of [[piano-13-real-time-implementation|page 13]], written in Julia so it is differentiable. **Decided by [[t-013-spike-differentiable-fit-of-one-note|T-013]]:** the per-sample **recurrence in delta form** (the arithmetic the Rust engine uses, and the only form that extends to the coupled hammer), differentiated with **Enzyme**. The closed form (a sum of damped sinusoids) gives the same gradients to 1e-11 at the same cost and stays as the test oracle. Code: `InstrumentsTraining.NoteFit`.
 - **Loss**: a multi-resolution STFT loss on log magnitudes (robust to phase; Enzyme cannot differentiate FFTW, so its adjoint is hand-written and seeds the Enzyme pass), plus a term on partial frequencies, computed on the first second or two after the onset, where the room matters least. **The frequency term is required:** on its own the STFT loss converged from none of 12 starts 10–100 cents off.
-- **Start**: $f_0$ and $B$ from the step-1 peak tracking, decays and amplitudes from steps 1–2 (for Salamander: `training/results/salamander/`; the real-note fit is [[backlog|T-036]], whose model needs the beating slow pair found in step 1). Parametrise $f_0$ in semitones (so Adam's step size means cents) and decay laws as logs.
+- **Start**: $f_0$ and $B$ from the step-1 peak tracking, decays and amplitudes from steps 1–2 (for Salamander: `training/results/salamander/`). Parametrise $f_0$ in semitones (so Adam's step size means cents) and decay laws as logs.
 - **Parameters**: the curves of step 2, not free per-note values, so the fit can't overfit single notes.
+
+**Run on a real note in [[t-036-differentiable-fit-on-real-notes|T-036]]** (Salamander C4, all velocities, both mics; model `InstrumentsTraining.PairFit`: per partial a prompt component and a beating slow pair, an onset gate, the recording's noise floor in the loss). What it showed:
+
+- The model reproduces C4 to about **2 dB** per partial envelope after the attack, 3–5 dB in the first 0.3 s (hammer knock and soundboard ring are not in it). The joint fit improves on step 1's per-partial fits by only 3–12 % in the loss: on isolated notes the analysis is nearly as good as the joint fit.
+- Shared decay laws cost little once converged but must start from the sample's own step-1 rates; free per-partial rates are not unique (they trade against amplitudes).
+- The beat rates are stable over velocity and mic (a property of the string); the **decays depend on the mic**, so the keyboard fit ([[backlog|T-037]]) fits both channels jointly with shared rates.
+- The beat rate has a narrow basin (about half a beat cycle over the window): the joint fit needs step 1's beat rates as its start.
 - **Export**: the fitted curves and tables go into `models/piano/<version>/` as safetensors + manifest, with golden vectors, exactly as for a neural model ([[adr-0003-julia-trains-rust-infers-via-safetensors|ADR-0003]], [[model-pipeline|Model pipeline]]).
 
 ## Step 4 — Validate on performances
