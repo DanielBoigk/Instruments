@@ -14,7 +14,7 @@ The unit of cost is the **resonator-sample**: one complex one-pole (one partial 
 
 | Part | Cost driver | Share (typical, pedalled music) | Note |
 | --- | --- | --- | --- |
-| **String partials** | sounding keys × strings × polarisations × partials below $f_\text{max}$ | **dominant: 70–95 %** | low keys have many partials (A0 ≈ 140 below 10 kHz), high keys few (C7 ≈ 4); see the table below |
+| **String partials** | sounding keys × strings × polarisations × partials below $f_\text{max}$ | **dominant: 70–95 %** | low keys have many partials (A0 ≈ 150 below 10 kHz), high keys few (C7 ≈ 4); see the table below |
 | **Sympathetic resonance** | undamped keys × strings × partials they keep, while the pedal is down | 5–25 % with pedal, 0 without | can run at reduced rate: low partials only |
 | **Soundboard convolution** | IR length × output channels | small: ~0.05–0.2 GFLOP/s | non-uniform partitioned FFT; mono + decorrelation halves it |
 | **Coupled hammer** | only during contact (1–4 ms per strike): sum over the key's partials at $x_0$ + 1–3 Newton steps | negligible on average; short spikes in fast repeated chords | precomputed pulses cost ~0 |
@@ -23,15 +23,15 @@ The unit of cost is the **resonator-sample**: one complex one-pole (one partial 
 | **Noises** | short excitations through the soundboard | negligible | |
 | **Coefficient recompute** | tuning, quality or model changes | off the audio thread | [[piano-13-real-time-implementation\|Piano 13]], "Changing parameters while playing" |
 
-Partials below 10 kHz per string (inharmonicity included, typical $B$ curve):
+Partials below 10 kHz per string (inharmonicity included, $B$ and tuning from the curves fitted to Salamander in [[t-006-per-note-analysis-of-salamander|T-006]]):
 
 | Key | A0 | A1 | A2 | C4 | C5 | C6 | C7 | C8 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| $f_0$ (Hz) | 27.5 | 55 | 110 | 262 | 523 | 1047 | 2093 | 4186 |
+| $f_0$ (Hz) | 27.2 | 54.8 | 110 | 261 | 523 | 1049 | 2111 | 4264 |
 | strings | 1 | 2 | 2 | 3 | 3 | 3 | 3 | 3 |
-| partials < 10 kHz | 139 | 105 | 73 | 32 | 16 | 8 | 4 | 2 |
+| partials < 10 kHz | 150 | 120 | 75 | 33 | 17 | 8 | 4 | 2 |
 
-So the **bass is where the effort is**: one A1 key at full detail (2 strings × 2 polarisations × 105 partials ≈ 420 resonators) costs as much as a dozen treble keys. A pedalled bass line is the worst realistic case.
+So the **bass is where the effort is**: one A1 key at full detail (2 strings × 2 polarisations × 120 partials ≈ 480 resonators) costs as much as a dozen treble keys. A pedalled bass line is the worst realistic case.
 
 ## The savings, ranked by quality lost per CPU saved
 
@@ -96,5 +96,5 @@ Offline rendering (a DAW's bounce) can switch to Ultra automatically: CLAP tells
 ## How to keep this page true
 
 - After the Pi 5 run of [[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]]: replace the projected column and `NS_PER_RES_SAMPLE` for the Pi in the script (desktop: done).
-- After the first analysis of recordings (T-006, [[piano-12-fitting-to-recordings|Piano 12]]): replace the assumed $B$ curve and decay fractions with fitted ones.
+- $B$ and tuning: fitted ([[t-006-per-note-analysis-of-salamander|T-006]]). After the fit on real notes (T-036): replace the assumed decay fractions with fitted ones.
 - After listening tests ([[testing-and-evaluation|Testing and evaluation]]): check that High is indistinguishable from Ultra and Medium only slightly worse in ABX; adjust the table if not.

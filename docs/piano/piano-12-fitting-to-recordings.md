@@ -32,9 +32,17 @@ For each isolated note and velocity (Julia, `training/`):
 5. **Residual.** Subtract the resynthesised partials from the recording. What remains — hammer knock, key thump, soundboard ring, room — is the material for the soundboard response and the noises ([[piano-06-bridge-and-soundboard|06]], [[piano-10-mechanical-noises|10]]).
 6. **Release.** From release samples: damped decay rates per partial ([[piano-09-dampers-pedals-sympathetic|09]]).
 
+**Done for Salamander in [[t-006-per-note-analysis-of-salamander|T-006]]** (items 1–3; code `InstrumentsTraining.NoteAnalysis`, tables in `training/results/salamander/`, CC BY 4.0). What the data changed:
+
+- **Tracking** needs a prominence test: a mic near a node can miss the fundamental, and a noise peak accepted in its place derails the running $f_0$/$B$ prediction.
+- **Decay:** two slopes are not enough. After the prompt sound the aftersound itself **beats** (periods of seconds, for the whole note): the out-of-phase modes of the unison differ slightly in frequency. The fitted model is a prompt component plus a beating slow pair; 71 % of all partials need it. Prompt and slow components of one frequency interfere coherently, so a power sum of two exponentials is biased.
+- **Formula residuals:** $f_n = n f_0\sqrt{1+Bn^2}$ holds to < 1 cent in the middle and 2–5 cents in the bass; in the top two octaves only 2–4 partials are measurable and $B$ per note is unreliable.
+
 ## Step 2 — Smooth across the keyboard
 
 Recordings are noisy and Salamander has only every third key. Physical parameters vary smoothly with key number (string lengths, diameters and hammer weights are designed that way), apart from jumps at **string-type breaks** (single → double → triple strings, wound → plain, the bass bridge). So fit **smooth curves over key number**, piecewise across the breaks: $\log B(k)$, $x_0/L(k)$, the decay laws, the hammer parameters. This removes noise, fills missing keys, and gives physically consistent values to tweak later ("more inharmonic bass" means changing one curve).
+
+**Done for Salamander in T-006:** tuning (stretch −16 cents at A0 to about +30 at C8; Salamander's C8 sample is a semitone sharp and is ignored by the robust fit), $\log B$ with a break at A2 where the wound strings end, and the decay laws $\sigma(f) = \alpha + \beta f^2$ of the prompt and the slow component per key, fitted in the log domain because some slow components do not decay at all (`curves.toml`). Only one break is fitted; the string-count breaks are not visible in isolated-note data at this sampling (every third key).
 
 ## Step 3 — Refine with a differentiable model
 
@@ -42,7 +50,7 @@ The analysis gives good starting values, but they are fitted one effect at a tim
 
 - **Model**: the modal piano of [[piano-13-real-time-implementation|page 13]], written in Julia so it is differentiable. **Decided by [[t-013-spike-differentiable-fit-of-one-note|T-013]]:** the per-sample **recurrence in delta form** (the arithmetic the Rust engine uses, and the only form that extends to the coupled hammer), differentiated with **Enzyme**. The closed form (a sum of damped sinusoids) gives the same gradients to 1e-11 at the same cost and stays as the test oracle. Code: `InstrumentsTraining.NoteFit`.
 - **Loss**: a multi-resolution STFT loss on log magnitudes (robust to phase; Enzyme cannot differentiate FFTW, so its adjoint is hand-written and seeds the Enzyme pass), plus a term on partial frequencies, computed on the first second or two after the onset, where the room matters least. **The frequency term is required:** on its own the STFT loss converged from none of 12 starts 10–100 cents off.
-- **Start**: $f_0$ and $B$ from the step-1 peak tracking, decays and amplitudes from steps 1–2. Parametrise $f_0$ in semitones (so Adam's step size means cents) and decay laws as logs.
+- **Start**: $f_0$ and $B$ from the step-1 peak tracking, decays and amplitudes from steps 1–2 (for Salamander: `training/results/salamander/`; the real-note fit is [[backlog|T-036]], whose model needs the beating slow pair found in step 1). Parametrise $f_0$ in semitones (so Adam's step size means cents) and decay laws as logs.
 - **Parameters**: the curves of step 2, not free per-note values, so the fit can't overfit single notes.
 - **Export**: the fitted curves and tables go into `models/piano/<version>/` as safetensors + manifest, with golden vectors, exactly as for a neural model ([[adr-0003-julia-trains-rust-infers-via-safetensors|ADR-0003]], [[model-pipeline|Model pipeline]]).
 
