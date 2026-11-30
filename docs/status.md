@@ -12,7 +12,7 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Next task
 
-**T-037 — the keyboard-wide differentiable fit over curves** (row only: write its page first and stop for review; real decisions: which keys/velocities and window per register, the joint two-mic model with shared rates, which quantities become curves, the cost budget of ~70 thread-hours for everything). Possibly T-007 should then depend on T-037 rather than T-036: ask. Alternatives that can start: T-035 (velocity → hammer), T-005 (golden vectors in Rust). **For the maintainer:** (1) MAPS: register, download ENSTDkCl/ENSTDkAm into `data/maps/`, `download.jl record maps`, commit. (2) The Pi 5 run of T-011.
+**T-037 — the keyboard-wide differentiable fit over curves** (row only: write its page first and stop for review; real decisions: which keys/velocities and window per register, the joint two-mic model with shared rates, which quantities become curves, the cost budget of ~70 thread-hours for everything). T-007 (reference piano) now depends on T-037 (maintainer, Nov 2026). Alternatives that can start: T-035 (velocity → hammer), T-005 (golden vectors in Rust). **For the maintainer:** (1) MAPS: register, download ENSTDkCl/ENSTDkAm into `data/maps/`, `download.jl record maps`, commit. (2) The Pi 5 run of T-011.
 
 - **Read for that:** the [[t-036-differentiable-fit-on-real-notes|T-036 page]] (results, lessons), [[piano-12-fitting-to-recordings|Piano 12]] steps 2–3, the [[t-006-per-note-analysis-of-salamander|T-006 page]] (curves). Not needed: `Datasets`, `Wav` code.
 
