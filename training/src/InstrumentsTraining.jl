@@ -155,6 +155,8 @@ function read_model(dir::AbstractString)
 end
 
 include("NoteFit.jl")
+include("Wav.jl")
+include("NoteAnalysis.jl")
 include("Datasets.jl")
 
 end # module

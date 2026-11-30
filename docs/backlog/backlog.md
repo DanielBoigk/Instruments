@@ -3,7 +3,7 @@ title: "Backlog — all tasks, dependencies, and the flow per item"
 ---
 # Backlog — all tasks, dependencies, and the flow per item
 
-One page per task in this folder, following the [[t-nnn|task template]], and one row per task below; the next free number is **T-035**.
+One page per task in this folder, following the [[t-nnn|task template]], and one row per task below; the next free number is **T-037**.
 
 **Session rule:** one task per session, the one [[status|Status]] names. If the next task has only a row and no page yet, the first step is to write its page (template: [[t-nnn|task template]]: *Read for that*, *What*, *Done when*) and stop for the maintainer's review if anything in it is a real decision.
 
@@ -15,8 +15,8 @@ The flow per task: **tests first** → implement until the gates are green (`car
 | [[t-003-cargo-workspace-and-first-clap-plugin\|T-003]] | Cargo workspace, `crates/dsp`, a first CLAP plugin on clack with an egui GUI, `xtask bundle`, `clap-validator` in the flake | rust | — | done (manual DAW check pending) |
 | [[t-004-julia-project-and-model-file-export\|T-004]] | Julia project in `training/` with the generic model-file export (safetensors + manifest + golden vectors) | julia | — | done |
 | T-005 | Golden-vector test in Rust; optional `ccall` parity test from Julia | rust, julia | T-003, T-004 | open |
-| T-006 | Piano M1: (data from T-014) Salamander (and MAPS ISOL for research); per-note analysis in Julia: $f_0$, $B$, two-slope decays, velocity spectra ([[piano-12-fitting-to-recordings\|Piano 12]], steps 1–2); then the [[t-013-spike-differentiable-fit-of-one-note\|T-013]] fit on real notes (Salamander C4 first) | julia, piano | T-004 | open |
-| T-007 | Piano M2: modal reference piano in Julia (offline render), golden vectors | julia, piano | T-006 | open |
+| [[t-006-per-note-analysis-of-salamander\|T-006]] | Piano M1: per-note analysis of Salamander in Julia: onset, $f_0$, $B$, two-slope decays with beat rates per partial, both mics; smoothed over the keyboard ([[piano-12-fitting-to-recordings\|Piano 12]] step 1 items 1–3, step 2); results committed (CC BY 4.0) | julia, piano | T-004, T-014 | in progress |
+| T-007 | Piano M2: modal reference piano in Julia (offline render), golden vectors | julia, piano | T-036 | open |
 | T-008 | Piano M3: Rust engine stage 1 in `crates/dsp` (88 key states, complex one-pole strings, precomputed hammer, dampers, soundboard convolution, stretched tuning); golden-vector tests ([[piano-13-real-time-implementation\|Piano 13]]) | rust, piano | T-003, T-007, T-011, T-015, T-017 | open |
 | T-009 | Piano M3: the piano CLAP plugin with an egui GUI | rust, piano | T-008 | open |
 | T-010 | Piano M4/M5: coupled hammer, pedals, sympathetic resonance, noises, phantom partials; differentiable refinement and MAESTRO validation | julia, rust, piano | T-009 | open |
@@ -44,3 +44,5 @@ The flow per task: **tests first** → implement until the gates are green (`car
 | T-032 | Hammond organ: the piano's steps again (spec, series, fitting, reference model, engine, plugin). Starts only when the piano is completely finished | organ | all piano tasks | open |
 | T-033 | Pipe organ: the piano's steps again (spec, series, fitting, reference model, engine, plugin). Starts only when the piano is completely finished | organ | all piano tasks | open |
 | T-034 | Synthesizer ([[spec-002-synthesizer\|Spec 002]]): the second implementation variant of each instrument from oscillators, modulators and learned SSM blocks, with a UI to edit the blocks. Last priority | synth | T-031, T-032, T-033 | open |
+| T-035 | Piano: velocity dependence from Salamander's 16 layers: spectral slope vs velocity → hammer felt ($K$, $p$), comb notches → strike position ([[piano-12-fitting-to-recordings\|Piano 12]] step 1 item 4) | julia, piano | T-006 | open |
+| T-036 | Piano: the [[t-013-spike-differentiable-fit-of-one-note\|T-013]] differentiable fit on real notes (Salamander C4 first), started from T-006; adds mode pairs (beating), onset, noise floor ([[piano-12-fitting-to-recordings\|Piano 12]] step 3) | julia, piano | T-006 | open |

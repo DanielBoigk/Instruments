@@ -1,0 +1,64 @@
+# Salamander Grand Piano V3: per-note analysis (T-006)
+
+Measured from the 48 kHz / 24 bit samples of Salamander Grand Piano V3 (Yamaha C5, two AKG
+C414): 30 keys (A0, C1, D#1, F#1, … C8) × 16 velocity layers × 2 channels. Licence: CC BY 4.0
+(`LICENSE`, `ATTRIBUTION.md`; ADR-0007). Method and results:
+`docs/backlog/t-006-per-note-analysis-of-salamander.md`. Regenerate (about 40 minutes on four
+threads; needs `data/salamander/` from `training/scripts/download.jl salamander`):
+
+```sh
+julia --project=training -t 4 training/scripts/t006_analyse_salamander.jl
+```
+
+Times are in seconds from the onset, rates σ in 1/s (T60 = 3 ln 10 / σ ≈ 6.91 / σ), levels in
+dB re full scale of a sinusoid's amplitude. Empty cells are "not measured".
+
+## notes.csv — one row per sample and channel
+
+| Column | Meaning |
+| --- | --- |
+| `note`, `key`, `velocity`, `channel` | sample name (`C4`), MIDI key (60), layer 1–16, channel 1 (left) or 2 (right) |
+| `onset_s` | onset in the file |
+| `f0_hz`, `B` | fit of $f_n = n f_0\sqrt{1+Bn^2}$ to the tracked partials (first 1.5 s) |
+| `cents_et` | $f_0$ against equal temperament with A4 = 440 Hz |
+| `npartials`, `dropped` | partials kept; partial numbers rejected as more than 3 cents (or 4 robust SDs) off the formula |
+| `resid_rms_cents` | RMS of the kept partials' deviation from the formula |
+
+## partials.csv — one row per sample, channel and partial
+
+The envelope of each partial is fitted in dB with up to three components of that partial on
+top of the measured floor (`NoteAnalysis.DecayFit`):
+
+$$
+A(t)^2 = \left|a_p e^{-\sigma_p t} e^{i\varphi} + a_s e^{-\sigma_s t} + a_b e^{-\sigma_s t} e^{i(2\pi f_b t + \varphi_b)}\right|^2 + \text{floor}^2
+$$
+
+| Column | Meaning |
+| --- | --- |
+| `n`, `f_hz`, `resid_cents` | partial number, measured frequency, deviation from the $f_0$/$B$ formula |
+| `floor_db` | noise floor next to the partial (measured halfway to the neighbours) |
+| `kind` | 0 not fitted, 1 one slope (`a_s_db`, `sigma_s` only), 2 prompt + slow (`a_b` = 0), 3 prompt + beating slow pair |
+| `a_p_db`, `sigma_p`, `phase` | prompt component: level at the onset, rate, phase relative to the slow one |
+| `a_s_db`, `sigma_s` | slow component |
+| `a_b_db`, `beat_hz`, `phase_b` | second slow component, its frequency offset and phase (kind 3) |
+| `knee_s` | where prompt and slow components are equally loud (empty without a knee) |
+| `t_end_s`, `rms_db` | last frame used (6 dB above the floor), RMS error of the fit in dB |
+
+## keys.csv — one row per key: medians over 16 velocities × 2 channels
+
+| Column | Meaning |
+| --- | --- |
+| `f0_hz`, `cents_et`, `B` | medians |
+| `cents_vel_iqr`, `logB_vel_iqr` | interquartile range over velocities and channels (cents; natural log of B) |
+| `cents_channel_diff`, `logB_channel_diff` | median over velocities of the difference between the two channels |
+| `npartials`, `resid_rms_cents` | medians |
+| `fits_none` … `fits_beat` | number of partial fits of kind 0, 1, 2, 3 |
+| `beat_hz_median` | median beat frequency of the kind-3 fits |
+| `law_partials`, `alpha_*`, `beta_*`, `law_err_*` | decay law $\sigma(f) = \alpha + \beta f^2$ fitted to the per-partial median rates (kinds 2 and 3 with a knee) of the prompt (`_p`) and the slow (`_s`) component; relative RMS error |
+
+## curves.toml — smoothed over the keyboard (Piano 12, step 2)
+
+Robust piecewise polynomials in $x = (k - 60)/12$ over the per-key values of `keys.csv`:
+`cents_et`, `log10_B`, `log10_alpha_s`, `log10_beta_s`, `log10_alpha_p`, `log10_beta_p`.
+Each has `breaks`, `segments` (`lo` ≤ key < `hi`, `coeffs` from $x^0$ up) and `values` at all
+88 keys (`keys` = 21 … 108).

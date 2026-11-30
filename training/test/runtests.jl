@@ -100,4 +100,5 @@ end
 
     include("notefit.jl")
     include("datasets.jl")
+    include("noteanalysis.jl")
 end

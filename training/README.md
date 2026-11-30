@@ -30,6 +30,20 @@ Enzyme; Adam from Optimisers.jl. The spike's driver prints the result tables of
 julia --project=training -t 4 training/scripts/t013_fit_one_note.jl
 ```
 
+## Per-note analysis of Salamander (T-006)
+
+`InstrumentsTraining.Wav` reads and writes WAV files (PCM 8–32 bit, float, extensible).
+`InstrumentsTraining.NoteAnalysis` measures one channel of an isolated note: onset, tracked
+partials, $f_0$ and $B$, and per partial a decay fit with a prompt component and a (possibly
+beating) slow pair; plus robust piecewise curves over key number. The driver analyses all of
+Salamander and writes the committed tables of `results/salamander/` (CC BY 4.0, columns in its
+README), or prints the per-partial fits of a few samples:
+
+```sh
+julia --project=training -t 4 training/scripts/t006_analyse_salamander.jl          # all, ~40 min
+julia --project=training training/scripts/t006_analyse_salamander.jl C4v8 A0v8   # look only
+```
+
 ## Datasets (T-014)
 
 Recordings are never committed (ADR-0007). `data-sources.toml` names each dataset's
