@@ -66,7 +66,7 @@ function main(args)
     jobs = [(n, v) for n in NAMES for v in 1:16]
     results = Vector{Vector{Result}}(undef, length(jobs))
     t0 = time()
-    Threads.@threads :dynamic for j in eachindex(jobs)
+    Threads.@threads :greedy for j in eachindex(jobs)          # one job at a time: bass notes are slow
         results[j] = analyse_file(jobs[j]...)
     end
     res = reduce(vcat, results)
