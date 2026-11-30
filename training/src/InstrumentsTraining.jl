@@ -156,6 +156,7 @@ end
 
 include("NoteFit.jl")
 include("PairFit.jl")
+include("KeyboardFit.jl")
 include("Wav.jl")
 include("NoteAnalysis.jl")
 include("Datasets.jl")

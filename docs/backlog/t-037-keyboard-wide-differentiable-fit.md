@@ -3,7 +3,7 @@ title: "T-037 — The keyboard-wide differentiable fit: decay laws as curves ove
 ---
 # T-037 — The keyboard-wide differentiable fit: decay laws as curves over the keys, both mics jointly
 
-**Status:** open (page written, decisions E1–E5 await the maintainer's review) · **Area:** julia, piano · **Depends on:** T-036
+**Status:** in progress · **Area:** julia, piano · **Depends on:** T-036
 
 **Read for that:** the [[t-036-differentiable-fit-on-real-notes|T-036 page]] (model `PairFit`, results and lessons), [[piano-12-fitting-to-recordings|Piano 12]] steps 2–3, the [[t-006-per-note-analysis-of-salamander|T-006 page]] (curves, the break at A2, the C8 sample).
 
@@ -17,7 +17,9 @@ title: "T-037 — The keyboard-wide differentiable fit: decay laws as curves ove
 4. **Report:** the cost of the curves (stage B's loss per key vs stage A's), where they fail (keys, registers, the A2 break), the two-mic result (do shared rates fit both mics? the T-036 question), the curves at all 88 keys against T-006's, timings; renders of a few keys to listen to.
 5. **Results** committed to `training/results/salamander/` (CC BY 4.0): the curves (TOML, like `curves.toml`) and per-sample parameters (CSV), with the README updated.
 
-## Decisions for the maintainer
+## Decisions
+
+All five proposals accepted by the maintainer (Nov 2026).
 
 | | Question | Options | Proposal |
 | --- | --- | --- | --- |

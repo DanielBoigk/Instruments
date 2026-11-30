@@ -100,6 +100,7 @@ end
 
     include("notefit.jl")
     include("pairfit.jl")
+    include("keyboardfit.jl")
     include("datasets.jl")
     include("noteanalysis.jl")
 end

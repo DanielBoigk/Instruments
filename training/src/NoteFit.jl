@@ -143,6 +143,7 @@ end
 
 struct Resolution{F,Bk}
     nfft::Int
+    nbins::Int                   # bins in the loss (from 0 Hz; up to `max_hz`)
     hop::Int
     window::Vector{Float64}
     fwd::F                       # FFTW rfft plan
@@ -159,7 +160,8 @@ end
 nframes(r::Resolution, len) = (len - r.nfft) ÷ r.hop + 1
 
 """
-    STFTLoss(target; nffts = (512, 1024, 2048, 4096), floor_db = -80, fs = 0, noise_halfwidth = 0)
+    STFTLoss(target; nffts = (512, 1024, 2048, 4096), floor_db = -80, fs = 0, noise_halfwidth = 0,
+             max_hz = Inf)
 
 Mean over resolutions of the mean absolute difference of ``\\log(|X| + ε)``, Hann window,
 hop `nfft/4`, frames fully inside the signal; ``ε`` is `floor_db` below the largest target
@@ -169,6 +171,9 @@ With `noise_halfwidth > 0` (Hz; needs `fs`) the target's **noise floor** is meas
 the finest resolution ([`noise_floor`](@ref)), turned into a noise density and scaled to
 each resolution's window and bins (``F_k``); it is added in power to the model's magnitude,
 ``|X_k| → \\sqrt{|X_k|^2 + F_k^2}``, so the model is not asked to explain what lies below it.
+
+With `max_hz` (needs `fs`) only bins up to that frequency count, e.g. to leave out partials
+above the highest one a model has.
 """
 struct STFTLoss
     res::Vector{Resolution}
@@ -176,8 +181,8 @@ struct STFTLoss
 end
 
 function STFTLoss(target::AbstractVector; nffts = (512, 1024, 2048, 4096), floor_db = -80, fs = 0,
-                  noise_halfwidth = 0)
-    noise_halfwidth > 0 && fs <= 0 && throw(ArgumentError("a noise floor needs fs"))
+                  noise_halfwidth = 0, max_hz = Inf)
+    (noise_halfwidth > 0 || isfinite(max_hz)) && fs <= 0 && throw(ArgumentError("a noise floor or max_hz needs fs"))
     res = Resolution[]  # abstract element type: plans differ per FFTW version
     density = nothing
     if noise_halfwidth > 0
@@ -194,7 +199,8 @@ function STFTLoss(target::AbstractVector; nffts = (512, 1024, 2048, 4096), floor
         mags = magnitudes(target, nfft, hop, win, fwd)
         eps = maximum(mags) * 10.0^(floor_db / 20)
         fl = density === nothing ? zeros(nfft ÷ 2 + 1) : floor_at(density, nfft, sum(abs2, win))
-        push!(res, Resolution(nfft, hop, win, fwd, bwd, log.(mags .+ eps), eps, fl, zeros(nfft),
+        nbins = isfinite(max_hz) ? clamp(floor(Int, max_hz * nfft / fs) + 1, 1, nfft ÷ 2 + 1) : nfft ÷ 2 + 1
+        push!(res, Resolution(nfft, nbins, hop, win, fwd, bwd, log.(mags .+ eps), eps, fl, zeros(nfft),
                               zeros(ComplexF64, nfft ÷ 2 + 1), zeros(ComplexF64, nfft),
                               zeros(ComplexF64, nfft)))
     end
@@ -271,7 +277,7 @@ function stft_loss_grad!(dy, L::STFTLoss, y)
     nres = length(L.res)
     for r in L.res
         m = nframes(r, length(y))
-        nb = r.nfft ÷ 2 + 1
+        nb = r.nbins
         scale = 1 / (m * nb * nres)
         buf, X, G, g = r.buf, r.X, r.G, r.g
         fill!(G, 0.0im)
@@ -433,7 +439,7 @@ end
 Adam (Optimisers.jl) with a cosine decay of the learning rate to `lr/20`. `history` is a
 vector of `(total, stft, freq)` per iteration; `callback(i, θ, losses)` is called each step.
 """
-function fit!(θ, P::FitProblem; iters = 300, lr = 0.03, callback = nothing)
+function fit!(θ, P; iters = 300, lr = 0.03, callback = nothing)
     rule = Optimisers.Adam(lr)
     state = Optimisers.setup(rule, θ)
     g = zero(θ)
