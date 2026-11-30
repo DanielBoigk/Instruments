@@ -43,6 +43,9 @@ pub struct SharedParams {
     /// Set by the GUI (or a state load) when it changed the gain; the audio thread takes it,
     /// applies it and, for GUI edits, reports it to the host.
     gui_changed: AtomicBool,
+    /// Set whenever the gain was set from the host side (automation, flush, state load);
+    /// the audio thread takes it and applies the new value.
+    host_changed: AtomicBool,
     /// Whether the user is currently dragging the gain control (for host gesture events).
     gui_gesture: AtomicBool,
     /// Whether the GUI is open (keeps processing alive so GUI edits reach the host).
@@ -54,6 +57,7 @@ impl Default for SharedParams {
         Self {
             gain_db: AtomicF32::new(GAIN_DEFAULT_DB),
             gui_changed: AtomicBool::new(false),
+            host_changed: AtomicBool::new(false),
             gui_gesture: AtomicBool::new(false),
             gui_open: AtomicBool::new(false),
         }
@@ -68,6 +72,12 @@ impl SharedParams {
     /// Sets the gain from the host side (automation, flush, state): no report back to the host.
     pub fn set_gain_db_from_host(&self, db: f32) {
         self.gain_db.store(clamp_gain_db(db));
+        self.host_changed.store(true, Ordering::Release);
+    }
+
+    /// Takes the "changed from the host side" flag.
+    pub fn take_host_change(&self) -> bool {
+        self.host_changed.swap(false, Ordering::Acquire)
     }
 
     /// Sets the gain from the GUI: the audio thread reports it to the host.
@@ -132,6 +142,8 @@ mod tests {
         let p = SharedParams::default();
         p.set_gain_db_from_host(100.0);
         assert_eq!(p.gain_db(), GAIN_MAX_DB);
+        assert!(p.take_host_change(), "a host-side set must set the flag");
+        assert!(!p.take_host_change(), "the flag must be taken once");
         p.set_gain_db_from_gui(-1000.0);
         assert_eq!(p.gain_db(), GAIN_MIN_DB);
         assert!(p.take_gui_change());

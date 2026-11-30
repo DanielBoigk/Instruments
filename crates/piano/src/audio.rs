@@ -77,7 +77,7 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
                 Pckn::match_all(),
                 self.gain_db as f64,
             ));
-        } else if self.shared.params.gain_db() != self.gain_db {
+        } else if self.shared.params.take_host_change() {
             // Changed by a main-thread flush or a state load while we were active.
             self.apply_gain(self.shared.params.gain_db());
         }
