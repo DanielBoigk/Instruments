@@ -110,6 +110,50 @@ fn notes_sound_and_release_to_silence() {
 }
 
 #[test]
+fn zero_velocity_note_on_is_a_note_off() {
+    let mut p = SineVoices::default();
+    p.prepare(RATE, 64);
+    p.event(Event::NoteOn {
+        key: 60,
+        velocity: 0.8,
+    });
+    p.event(Event::NoteOn {
+        key: 60,
+        velocity: 0.0,
+    });
+    assert!(p.is_active(), "release must run first");
+    let (mut l, mut r) = (vec![0.0; 64], vec![0.0; 64]);
+    for _ in 0..2000 {
+        p.render(&mut l, &mut r);
+    }
+    assert!(
+        !p.is_active(),
+        "a zero-velocity note-on must release to silence"
+    );
+
+    p.event(Event::NoteOn {
+        key: 60,
+        velocity: 0.8,
+    });
+    p.event(Event::NoteOn {
+        key: 60,
+        velocity: 0.0,
+    });
+    p.event(Event::NoteOn {
+        key: 64,
+        velocity: 0.8,
+    });
+    p.event(Event::NoteOn {
+        key: 64,
+        velocity: 0.0,
+    });
+    for _ in 0..2000 {
+        p.render(&mut l, &mut r);
+    }
+    assert!(!p.is_active(), "every struck key must have released");
+}
+
+#[test]
 fn event_and_render_do_not_allocate() {
     let mut p = SineVoices::default();
     p.prepare(RATE, 512);
