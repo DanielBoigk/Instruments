@@ -12,9 +12,9 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Next task
 
-**T-037 — the keyboard-wide differentiable fit over curves** (row only: write its page first and stop for review; real decisions: which keys/velocities and window per register, the joint two-mic model with shared rates, which quantities become curves, the cost budget of ~70 thread-hours for everything). T-007 (reference piano) now depends on T-037 (maintainer, Nov 2026). Alternatives that can start: T-035 (velocity → hammer), T-005 (golden vectors in Rust). **For the maintainer:** (1) MAPS: register, download ENSTDkCl/ENSTDkAm into `data/maps/`, `download.jl record maps`, commit. (2) The Pi 5 run of T-011.
+**T-037 — the keyboard-wide differentiable fit over curves.** **Its page is written and waits for the maintainer's review of decisions E1–E5** (what becomes a curve, joint mics, velocity layers, window and decimation per register, hard curves vs a penalty); the page carries a proposal for each and a cost estimate (~3 h per stage on the VM with decimation). Once answered, start with the tests (two-mic synthetic note, decimation). T-007 (reference piano) now depends on T-037 (maintainer, Nov 2026). Alternatives that can start: T-035 (velocity → hammer), T-005 (golden vectors in Rust). **For the maintainer:** (0) review the T-037 page. (1) MAPS: register, download ENSTDkCl/ENSTDkAm into `data/maps/`, `download.jl record maps`, commit. (2) The Pi 5 run of T-011.
 
-- **Read for that:** the [[t-036-differentiable-fit-on-real-notes|T-036 page]] (results, lessons), [[piano-12-fitting-to-recordings|Piano 12]] steps 2–3, the [[t-006-per-note-analysis-of-salamander|T-006 page]] (curves). Not needed: `Datasets`, `Wav` code.
+- **Read for that:** the [[t-037-keyboard-wide-differentiable-fit|T-037 page]], the [[t-036-differentiable-fit-on-real-notes|T-036 page]] (results, lessons), [[piano-12-fitting-to-recordings|Piano 12]] steps 2–3, the [[t-006-per-note-analysis-of-salamander|T-006 page]] (curves). Not needed: `Datasets`, `Wav` code.
 
 ## Hints for the next session
 
