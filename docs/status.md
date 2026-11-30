@@ -12,9 +12,9 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Next task
 
-**T-036 — the T-013 fit on real notes** (Salamander C4 first), started from T-006's tables; the model needs the beating slow pair (mode pairs) T-006 found. T-036 has only a backlog row: write its page first and stop for review if it holds a real decision (e.g. how many components per partial, which window, which velocities). Alternatives that can start: T-035 (velocity → hammer), T-005 (golden vectors in Rust). **For the maintainer:** (1) MAPS: register, download ENSTDkCl/ENSTDkAm into `data/maps/`, `download.jl record maps`, commit. (2) The Pi 5 run of T-011.
+**T-036 — the T-013 fit on real notes** (Salamander C4 first). **Its page is written and waits for the maintainer's review of decisions D1–D5** (components per partial, what is shared, time window, which samples, keyboard fit in or out); the page carries a proposal for each. Once answered, start with the tests (synthetic note with a beating slow pair, phases, onset delay, floor). Alternatives that can start: T-035 (velocity → hammer), T-005 (golden vectors in Rust). **For the maintainer:** (1) review the [[t-036-differentiable-fit-on-real-notes|T-036 page]]. (2) MAPS: register, download ENSTDkCl/ENSTDkAm into `data/maps/`, `download.jl record maps`, commit. (3) The Pi 5 run of T-011.
 
-- **Read for that:** the [[t-006-per-note-analysis-of-salamander|T-006 page]] (results, decay model), the [[t-013-spike-differentiable-fit-of-one-note|T-013 page]], [[piano-12-fitting-to-recordings|Piano 12]] step 3, [[piano-07-unisons-and-coupled-strings|Piano 07]]. Not needed: `Datasets`, `Wav` code.
+- **Read for that:** the [[t-036-differentiable-fit-on-real-notes|T-036 page]], the [[t-006-per-note-analysis-of-salamander|T-006 page]] (results, decay model), the [[t-013-spike-differentiable-fit-of-one-note|T-013 page]], [[piano-12-fitting-to-recordings|Piano 12]] step 3, [[piano-07-unisons-and-coupled-strings|Piano 07]]. Not needed: `Datasets`, `Wav` code.
 
 ## Hints for the next session
 
