@@ -103,6 +103,17 @@ end
         @test abs(tr.B / B - 1) < 0.005
     end
 
+    @testset "missing fundamental and second partial: not derailed" begin
+        f0 = 55.0; B = 9e-5
+        y, k0 = synth_note(; f0, B, np = 40, dur = 2.0, noise = 1e-4,
+                           ap = n -> n <= 2 ? 0.0 : 0.3 / n, as = n -> n <= 2 ? 0.0 : 0.1 / n)
+        tr = track_partials(y, 48_000.0, k0, f0)
+        @test length(tr.n) >= 35
+        @test 1 ∉ tr.n && 2 ∉ tr.n
+        @test abs(cents(tr.f0, f0)) < 0.5
+        @test abs(tr.B / B - 1) < 0.02
+    end
+
     @testset "two-slope decay, no beating" begin
         fs = 48_000.0
         y, k0 = synth_note(; np = 6, dur = 6.0, noise = 1e-6)
@@ -188,9 +199,12 @@ end
         σ = 0.3 .+ 2e-7 .* f .^ 2
         σ[5] *= 3
         α, β, r = decay_law(f, σ)
-        @test abs(α / 0.3 - 1) < 1e-6 && abs(β / 2e-7 - 1) < 1e-6 && r < 1e-6
+        @test abs(α / 0.3 - 1) < 1e-4 && abs(β / 2e-7 - 1) < 1e-4 && r < 1e-4
+        σ[9] = 1e-15                                    # a component that does not decay
+        α, β, r = decay_law(f, σ)
+        @test abs(α / 0.3 - 1) < 1e-4 && abs(β / 2e-7 - 1) < 1e-4
         α, β, _ = decay_law(f, fill(2.0, 20))
-        @test α ≈ 2.0 && β == 0.0
+        @test abs(α / 2.0 - 1) < 1e-4 && β < 1e-10
         @test quantile([1, 2, 3, 4], 0.5) == 2.5 && median([3, 1, 2]) == 2
     end
 end

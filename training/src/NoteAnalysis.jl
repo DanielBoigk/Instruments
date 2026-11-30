@@ -7,7 +7,8 @@ For one channel of one recorded note:
 
 1. [`find_onset`](@ref): the first millisecond frame within `threshold_db` of the loudest.
 2. [`track_partials`](@ref): peaks of one long spectrum after the onset, tracked from the
-   equal-tempered guess by T-013's `measure_partials`, then a robust fit of
+   equal-tempered guess ([`find_partial_peaks`](@ref), T-013's tracker with a prominence
+   test), then a robust fit of
    ``f_n = n f_0 \\sqrt{1 + B n^2}`` (outliers in cents dropped) → ``f_0``, ``B``, residuals.
 3. [`partial_envelopes`](@ref): the amplitude of each partial over time from a
    Blackman–Harris STFT 12 periods of ``f_0`` long, and a noise floor per partial measured
@@ -24,9 +25,9 @@ module NoteAnalysis
 
 using FFTW: FFTW
 using LinearAlgebra: Diagonal, diag
-using ..NoteFit: measure_partials, fit_f0_B
+using ..NoteFit: fit_f0_B
 
-export note_midi, et_frequency, find_onset, track_partials, PartialTrack, partial_envelopes,
+export note_midi, et_frequency, find_onset, find_partial_peaks, track_partials, PartialTrack, partial_envelopes,
        Envelopes, DecayFit, fit_decay, decay_model_db, analyse_channel, ChannelAnalysis,
        fit_piecewise, eval_piecewise, best_break, decay_law, median, quantile, cents
 
@@ -98,22 +99,66 @@ struct PartialTrack
 end
 
 """
+    find_partial_peaks(y, fs, f0_guess, npartials; pad = 8, search = 0.25, min_db = -60,
+                       prominence_db = 10) -> (n, f)
+
+Like T-013's `measure_partials` (one zero-padded Hann spectrum; each partial searched
+± `search` × f0 around the prediction of [`fit_f0_B`] on the partials found so far), but a
+peak is accepted only if it stands `prominence_db` above the median of its search window,
+so a missing partial (a weak fundamental, a mic in a node) is skipped instead of replaced
+by a noise peak that would derail the prediction. Until five partials are found the
+prediction uses ``f_0`` alone (``B = 0``): ``B`` from three low partials is ill-conditioned.
+"""
+function find_partial_peaks(y, fs, f0_guess, npartials; pad = 8, search = 0.25, min_db = -60,
+                            prominence_db = 10)
+    N = length(y)
+    nfft = nextpow(2, N) * pad
+    buf = zeros(nfft)
+    buf[1:N] .= y .* [0.5 - 0.5 * cos(2π * k / N) for k in 0:N-1]
+    mag = log.(abs.(FFTW.rfft(buf)) .+ 1e-300)
+    binhz = fs / nfft
+    ns = Int[]; fs_found = Float64[]; peaks = Float64[]
+    f0 = f0_guess; B = 0.0
+    for n in 1:npartials
+        pred = n * f0 * sqrt(1 + B * n^2)
+        pred + search * f0 < fs / 2 || break
+        lo = max(2, round(Int, (pred - search * f0) / binhz) + 1)
+        hi = min(length(mag) - 1, round(Int, (pred + search * f0) / binhz) + 1)
+        w = view(mag, lo:hi)
+        k = lo - 1 + argmax(w)
+        (k == lo || k == hi) && continue                  # no peak inside the window
+        (mag[k] - median(w)) * 20 / log(10) >= prominence_db || continue
+        a, b, c = mag[k-1], mag[k], mag[k+1]
+        δ = 0.5 * (a - c) / (a - 2b + c)
+        push!(ns, n); push!(fs_found, (k - 1 + δ) * binhz); push!(peaks, b - 0.25 * (a - c) * δ)
+        if length(ns) >= 5               # B from few low partials is ill-conditioned
+            f0, B = fit_f0_B(ns, fs_found)
+        else
+            f0 = median(fs_found ./ ns)
+        end
+    end
+    isempty(ns) && return ns, fs_found
+    keep = peaks .>= maximum(peaks) + min_db / 20 * log(10)
+    return ns[keep], fs_found[keep]
+end
+
+"""
     track_partials(x, fs, onset, f0_guess; dur = 1.5, skip = 0.005, npartials = nothing,
                    min_db = -60, max_resid = 10.0, min_resid = 3.0) -> PartialTrack
 
-Peaks in `dur` seconds starting `skip` after the onset (`measure_partials` of T-013), then
+Peaks in `dur` seconds starting `skip` after the onset ([`find_partial_peaks`](@ref)), then
 the fit of ``f_0`` and ``B``, dropping peaks more than `max_resid` cents or 4 robust
 standard deviations (but never less than `min_resid` cents) off the formula, repeated
 until nothing changes. The rejection is for wrong peaks (tens of cents off); a partial's
-own frequency wobbles by tenths of a cent where its components exchange dominance. `npartials` defaults to as many as fit below
-0.45 `fs` (at most 60).
+own frequency wobbles by tenths of a cent where its components exchange dominance.
+`npartials` defaults to as many as fit below 0.45 `fs` (at most 60).
 """
 function track_partials(x::AbstractVector, fs, onset, f0_guess; dur = 1.5, skip = 0.005,
                         npartials = nothing, min_db = -60, max_resid = 10.0, min_resid = 3.0)
     np = npartials === nothing ? clamp(floor(Int, 0.45fs / f0_guess), 1, 60) : npartials
     a = onset + round(Int, skip * fs)
     b = min(length(x), a + round(Int, dur * fs) - 1)
-    n, f = measure_partials(view(x, a:b), fs, f0_guess, np; min_db)
+    n, f = find_partial_peaks(view(x, a:b), fs, f0_guess, np; min_db)
     keep = trues(length(n))
     f0, B = f0_guess, 0.0
     for _ in 1:10
@@ -527,38 +572,40 @@ function best_break(k, y; candidates, degree = 1)
 end
 
 """
-    decay_law(f, σ; w = nothing) -> (α, β, rms)
+    decay_law(f, σ; w = nothing, σmin = 1e-3) -> (α, β, rms)
 
-Robust weighted least squares of ``σ(f) = α + β f^2`` with ``α, β ≥ 0`` (a negative
-coefficient is set to zero and the other refitted); points 3 robust standard deviations
-off are dropped (up to 3 passes). `rms` is the relative RMS error of the kept points.
+``σ(f) = α + β f^2`` fitted in the log domain (weighted least squares of
+``\\log σ - \\log(α + β f^2)``, so both ends of the range count alike), with robust
+rejection: points 3 robust standard deviations off are dropped and the fit repeated. Rates
+below `σmin` (T60 > 6900 s: components that do not decay within the recording) are left
+out from the start. `rms` is the RMS log error of the kept points (≈ relative error).
 """
-function decay_law(f, σ; w = nothing)
-    ok = findall(i -> isfinite(σ[i]) && σ[i] > 0, eachindex(σ))
+function decay_law(f, σ; w = nothing, σmin = 1e-3)
+    ok = findall(i -> isfinite(σ[i]) && σ[i] >= σmin, eachindex(σ))
     length(ok) >= 2 || return (NaN, NaN, NaN)
     w = w === nothing ? ones(length(f)) : w
     keep = trues(length(ok))
-    α = β = NaN
-    for _ in 1:4
+    order = sortperm(f[ok])
+    lo = ok[order[1:max(1, length(ok) ÷ 3)]]
+    hi = ok[order[end-max(1, length(ok) ÷ 3)+1:end]]
+    α0 = 0.7 * median(σ[lo])
+    β0 = max(median(σ[hi]) - α0, 0.05α0) / median(f[hi])^2
+    p = [log(α0), log(β0)]
+    rms = NaN
+    for _ in 1:5
         ii = ok[keep]
-        X = [ones(length(ii)) f[ii] .^ 2] ./ σ[ii]          # relative errors
-        y = ones(length(ii))
         sw = sqrt.(w[ii])
-        c = (X .* sw) \ (y .* sw)
-        if c[1] < 0
-            c = [0.0, (X[:, 2] .* sw) \ (y .* sw)]
-        elseif c[2] < 0
-            c = [(X[:, 1] .* sw) \ (y .* sw), 0.0]
-        end
-        α, β = c
-        r = (α .+ β .* f[ok] .^ 2) ./ σ[ok] .- 1
-        sd = 1.4826 * median(abs.(r[keep] .- median(r[keep])))
-        newkeep = abs.(r) .<= max(3sd, 1e-9)
+        r(q) = sw .* (log.(exp(q[1]) .+ exp(q[2]) .* f[ii] .^ 2) .- log.(σ[ii]))
+        p, _ = levenberg_marquardt(r, p)
+        res = log.(exp(p[1]) .+ exp(p[2]) .* f[ok] .^ 2) .- log.(σ[ok])
+        rms = sqrt(sum(abs2, res[keep]) / count(keep))
+        sd = 1.4826 * median(abs.(res[keep] .- median(res[keep])))
+        newkeep = abs.(res) .<= max(3sd, 1e-9)
         (newkeep == keep || count(newkeep) < 3) && break
         keep = newkeep
     end
-    r = (α .+ β .* f[ok[keep]] .^ 2) ./ σ[ok[keep]] .- 1
-    return (α, β, sqrt(sum(abs2, r) / length(r)))
+    α, β = exp(p[1]), exp(p[2])
+    return (α < 1e-12 ? 0.0 : α, β < 1e-20 ? 0.0 : β, rms)
 end
 
 end # module

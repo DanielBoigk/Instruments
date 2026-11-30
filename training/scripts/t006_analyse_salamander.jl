@@ -259,15 +259,21 @@ function report(res, keys, curves)
                 fmt(q.beat; d = 2))
     end
     println("\n### Consistency\n")
-    @printf("- f0, channel difference (median over keys of the median per key): %.3f cent; max %.3f\n",
-            median([q.cents_ch for q in keys]), maximum(q.cents_ch for q in keys))
-    @printf("- f0, velocity IQR: median %.3f cent, max %.3f (%s)\n", median([q.cents_vel_iqr for q in keys]),
-            maximum(q.cents_vel_iqr for q in keys), keys[argmax([q.cents_vel_iqr for q in keys])].note)
-    @printf("- B, channel difference: median %.2f %%, max %.2f %%\n", 100median([q.B_ch for q in keys]),
-            100maximum(q.B_ch for q in keys))
-    @printf("- B, velocity IQR: median %.2f %%, max %.2f %% (%s)\n", 100median([q.B_vel_iqr for q in keys]),
-            100maximum(q.B_vel_iqr for q in keys), keys[argmax([q.B_vel_iqr for q in keys])].note)
+    fin(v) = filter(isfinite, collect(v))
+    worst(f) = (v = [f(q) for q in keys]; v[.!isfinite.(v)] .= -Inf; keys[argmax(v)])
+    @printf("- f0, channel difference (median over velocities, per key): median %.3f cent, max %.3f (%s)\n",
+            median(fin(q.cents_ch for q in keys)), maximum(fin(q.cents_ch for q in keys)), worst(q -> q.cents_ch).note)
+    @printf("- f0, velocity IQR: median %.3f cent, max %.3f (%s)\n", median(fin(q.cents_vel_iqr for q in keys)),
+            maximum(fin(q.cents_vel_iqr for q in keys)), worst(q -> q.cents_vel_iqr).note)
+    @printf("- B, channel difference: median %.2f %%, max %.2f %% (%s)\n", 100median(fin(q.B_ch for q in keys)),
+            100maximum(fin(q.B_ch for q in keys)), worst(q -> q.B_ch).note)
+    @printf("- B, velocity IQR: median %.2f %%, max %.2f %% (%s)\n", 100median(fin(q.B_vel_iqr for q in keys)),
+            100maximum(fin(q.B_vel_iqr for q in keys)), worst(q -> q.B_vel_iqr).note)
+    @printf("- channels with B = 0 (fewer than 3 partials or a negative fit): %d of %d\n",
+            count(r -> r.a.track.B == 0, res), length(res))
     @printf("- log10 B break: %s\n", string(curves["log10_B"].breaks))
+    still = count(d -> d.kind >= 2 && d.sigma_s < 1e-3, (d for r in res for d in r.a.decays))
+    @printf("- two-component fits whose slow part does not decay (σ_s < 1e-3): %d\n", still)
     kinds = sum(q.kinds for q in keys)
     @printf("- decay fits over all partials: none %d, one slope %d, two slopes %d, two + beat %d\n", kinds...)
     rms = [d.rms_db for r in res for d in r.a.decays if d.kind > 0]
