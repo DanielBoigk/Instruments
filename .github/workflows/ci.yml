@@ -7,6 +7,10 @@
 # The Rust toolchain is not pinned here: rust-toolchain.toml is the single source,
 # read by dtolnay/rust-toolchain; rustup installs exactly 1.100.1 with the
 # components listed there.
+#
+# Julia: the training code needs >= 1.11 (Threads.@threads :greedy in KeyboardFit) and the
+# committed Manifest.toml is resolved for 1.13.4, so 1.13 it is — the "1.10" in Project.toml
+# and flake.nix (minJulia) is stale; see the issue about the version claims.
 
 name: CI
 
@@ -43,7 +47,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: julia-actions/setup-julia@v2
         with:
-          version: "1.10"
+          version: "1.13"
       - uses: julia-actions/cache@v2
       - name: tests
         run: julia --project=training -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
