@@ -3,7 +3,7 @@ title: "T-038 — The slow tail beyond 6 s: which slow decay the curves carry"
 ---
 # T-038 — The slow tail beyond 6 s: which slow decay the curves carry
 
-**Status:** in progress — **stopped at the G1 check** (envelope slow T60 11–33 % above audio on 4 of 5 samples at C4–D#4; rule: 10 %); awaits the maintainer · **Area:** julia, piano · **Depends on:** T-037
+**Status:** in progress — **stopped at the G1 check** (envelope slow T60 11–33 % above audio on 4 of 5 samples at C4–D#4; rule: 10 %); cause found (per-partial rates scatter around the law, the domains weigh partials differently; see *Cause of the gap*); awaits the maintainer · **Area:** julia, piano · **Depends on:** T-037
 
 **Read for that:** the [[t-037-keyboard-wide-differentiable-fit|T-037 page]] (model, curves, results), the [[t-006-per-note-analysis-of-salamander|T-006 page]] (decay model, envelopes, known issues), [[piano-12-fitting-to-recordings|Piano 12]] step 3, [[piano-07-unisons-and-coupled-strings|Piano 07]].
 
@@ -120,3 +120,20 @@ The same audio check on C4 v4, v12, v16 and D#4 v8 (`t038_slow_tail.jl audio C4v
 **C4 v8 is not an outlier.** Around C4–D#4 the envelope domain gives a slow decay longer than the audio domain on 4 of 5 samples (+11 … +33 %), and its prompt decay is always longer too (+15 … +66 %). At C2 and A4 the two agree. Across C4's layers the audio fit's slow T60 spreads from 18.5 to 24.7 s, which is wider than the gap at C4 itself. At D#4 the audio fit hardly moves from T-037 (15.9 s against 16.7 s). The disagreement is therefore systematic in the middle register: the rule is exceeded, and the curves stay provisional.
 
 Candidate causes, not yet examined: (1) the STFT envelope (12-period window, peak within ± f0/4) merges the beating slow pair with the prompt component differently from the audio loss's log-spectrum; (2) the audio loss gives the tail less weight per frame in practice (its ε floor 80 dB below the loudest bin flattens the quiet tail); (3) both fits have flat directions between the prompt and slow rates (T-006 saw prompt rates 20 % off with a beating pair).
+
+### Cause of the gap (maintainer: option (a), Dec 2026)
+
+Both fits of C4 v8 and D#4 v8 compared partial by partial: each θ scored in both domains, the audio loss split by partial and span, envelope-domain refits with other choices, and the audio fit restarted from the envelope solution (ad-hoc scripts, not committed; ~25 min in all).
+
+**1. Each fit wins in its own domain and loses in the other.** In the audio loss, the envelope θ fits the **tail after 6 s better** than the audio θ (−0.0034 at C4, −0.0044 at D#4, mostly partials 2, 3, 5, 7) but loses more in 0–2 s (+0.0096, +0.0137) and 2–6 s. In the envelope domain the audio θ fits 0.3–6 s better on the same partials (e.g. D#4 n = 2: 0.9 against 4.4 dB RMS) and leaves the tail 3–7 dB above the model on n = 3–8. Both domains see **the same conflict between the attack and the tail**, and settle it differently.
+
+**2. The conflict comes from the law, not from the windows or the ε floor.** With free per-partial rates (δ unmasked, envelope domain), the slow T60 is far from smooth in n: C4 26.5 / 16.5 / 28.5 / 18.2 / 21.7 s for n = 1…5, D#4 21.2 / 14.8 / 25.9 / 21.4 / 16.6 s. T-006's per-partial fits (16 layers × 2 mics) show the same from A3 to A4: the fundamental 30–60 s, the 2nd partial 17–20 s, the 3rd longer again. A law σ_s = α_s + β_s f² cannot follow that, so its value at f0 (an intercept, set mostly by n = 1–3) depends on **how each loss weighs the partials**. In the envelope domain the same data give 24.1 (equal per partial, as T-038), 22.9 (L1), 24.5 (no span weights), 24.5 / 23.4 (partials weighted like the audio loss, L2 / L1), **27.6 and 16.8** (weighted by amplitude, C4 / D#4). The audio loss is dominated by the loud partials (D#4: n = 2 carries the most), so it is pulled towards the fast 2nd partial. The window and ε are not the cause: ε sits at −95 … −101 dB (amplitude), close to the envelope fit's floor + 10 dB, and the audio loss still prefers the envelope θ in the tail.
+
+**3. Both landscapes are flat along the slow rate.** The envelope fit started from the audio θ ends **lower** (8.41 against 8.60 at C4, 10.86 against 11.10 at D#4) at 22.4 s and 18.8 s: the 300-step EA fit from T-037 had stopped in a shallow region. The audio fit started from the envelope θ returns to 21.7 s at C4 (loss 0.14232 against 0.14198 at 20.7 s) and to 16.3 s at D#4 (0.15097 against 0.14990 at 15.9 s).
+
+| sample | audio (from T-037 / from envelope θ) | envelope (from T-037 / from audio θ) | best of each: envelope / audio |
+| --- | --- | --- | --- |
+| C4 v8 | 20.7 / 21.7 | 24.1 / 22.4 | 1.08 |
+| D#4 v8 | 15.9 / 16.3 | 21.1 / 18.8 | 1.18 |
+
+**Conclusion.** Part of the gap is convergence and flatness (C4: 16 % → 8 % with the better minima). The rest is real and has one cause: **the per-partial slow rates around C4–D#4 scatter ±30 % around any smooth law (fast even partials, slow 1st and 3rd), and the two losses weigh the partials differently**: equal per partial in the envelope domain, by loudness in the audio domain. Neither domain is "wrong". The slow T60 *at f0* is the least determined number of the law, and the 10 % rule tests it there. The law agrees better higher in the series (D#4 n = 8–10: 8–12 %, C4: 7–11 %). Ways forward for the maintainer: (i) compare the two domains by the law over the partials that carry the sound (e.g. the level-weighted mean T60 of n = 1–8) instead of the intercept; (ii) let the curves carry per-partial deviations (T-037 holds δ at 0; a δ per partial number, shared over a register, would take the even/odd pattern); (iii) choose a partial weighting for the envelope fit on purpose (equal or by loudness) and refit; (iv) run EA longer or from several starts, since its slow T60 moved by 7–11 % with the start.
