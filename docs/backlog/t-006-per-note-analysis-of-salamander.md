@@ -96,6 +96,10 @@ T60s are from each key's decay law at its $f_0$; "two-slope fits" counts kinds 2
 - **Two-stage decay everywhere:** slow T60 at the fundamental 35–60 s in the bass, ~30 s in the middle, 4–8 s in the top octave; prompt T60 4–5× shorter. Beating rates 0.3–1 Hz up to C5 and 2–10 Hz in the top two octaves.
 - **Partial counts for the engine** ([[piano-14-computational-cost|Piano 14]]): with the fitted $B$, A0 has 150 partials below 10 kHz (the table there is updated).
 
+### Known issues of the tables (found by T-037)
+
+Harmless for the medians and curves above, but not for using rows as starting values: **15 of 960 channels are mis-tracked** (all in the bass, e.g. A0 v4 both mics, C1 v8 and v12 mic 1: $f_0$ 4–6 semitones low, partial numbers shifted; recognisable as $f_0$ more than 20 cent off the key's median), and some partial fits are **degenerate decompositions** (two components above full scale of one rate in antiphase whose difference is the partial; prompt components of +500 dB that decay in a nanosecond: 376 rows in the 119 samples T-037 used). [[t-037-keyboard-wide-differentiable-fit|T-037]]'s driver guards against both.
+
 ### Not done here
 
 - Velocity → hammer and strike position: T-035. The real-note fit: T-036, which should start from `partials.csv` and model the slow pair. Residual: T-012. Release: later. MAPS (all keys) is not downloaded yet.

@@ -3,6 +3,8 @@
 #   julia --project=training -t 4 training/scripts/t037_fit_keyboard.jl            # stages A and B
 #   julia --project=training -t 4 training/scripts/t037_fit_keyboard.jl A          # stage A only
 #   julia --project=training -t 4 training/scripts/t037_fit_keyboard.jl B          # B from A's checkpoint
+#   julia --project=training -t 4 training/scripts/t037_fit_keyboard.jl B0B        # B from B0's checkpoint
+#   julia --project=training -t 4 training/scripts/t037_fit_keyboard.jl BR         # resume B (saved every 25 steps)
 #   julia --project=training -t 4 training/scripts/t037_fit_keyboard.jl time       # cost per register
 #
 # Each sample's model has every partial up to the highest T-006 fitted at either mic (gaps
@@ -267,18 +269,41 @@ function stage_b0(samples, θA, Θc; iters = ITERS_B0)
     return θs, fromA
 end
 
-function stage_b(samples, θA; iters = ITERS_B)
+const PROGRESS = joinpath(OUT37, "stage_b_progress.txt")   # Θ every 25 steps (restarts)
+
+"""
+Stage B. `start`: `:b0` runs B0 first; `:b0_checkpoint` takes B0 from `stage_b0.csv`;
+`:progress` resumes from the last saved Θ (`stage_b_progress.txt`; Adam's state and the
+learning-rate schedule start afresh for the remaining steps).
+"""
+function stage_b(samples, θA; iters = ITERS_B, start = :b0)
     C = CurveProblem([s.P for s in samples], [s.key for s in samples])
     Θc = initial_curves(samples, θA)
-    θ0, fromA = stage_b0(samples, θA, Θc)
-    save_thetas(joinpath(OUT37, "stage_b0.csv"), samples, θ0)
-    @printf("stage B0: %d of %d notes started from stage A, the rest from T-006\n", count(fromA), length(fromA))
-    Θ = vcat(Θc, θ0...)
+    done = 0
+    if start == :progress
+        lines = readlines(PROGRESS)
+        done = parse(Int, lines[1])
+        Θ = parse.(Float64, split(lines[2], ','))
+        @printf("stage B: resuming after step %d\n", done)
+    else
+        if start == :b0
+            θ0, fromA = stage_b0(samples, θA, Θc)
+            save_thetas(joinpath(OUT37, "stage_b0.csv"), samples, θ0)
+            @printf("stage B0: %d of %d notes started from stage A, the rest from T-006\n", count(fromA), length(fromA))
+        else
+            d = load_thetas(joinpath(OUT37, "stage_b0.csv"))
+            θ0 = [d[(s.note, s.vel)] for s in samples]
+        end
+        Θ = vcat(Θc, θ0...)
+    end
     l0 = NoteFit.loss(C, Θ)
     t0 = time()
-    cb(i, Θ, ls) = (i == 1 || i % 25 == 0) &&
-        (@printf("stage B: step %d, loss %.5f (%.0f s)\n", i, ls[1], time() - t0); flush(stdout))
-    fit!(Θ, C; iters, lr = 0.02, callback = cb)
+    function cb(i, Θ, ls)
+        (i == 1 || i % 25 == 0) || return
+        @printf("stage B: step %d, loss %.5f (%.0f s)\n", done + i, ls[1], time() - t0); flush(stdout)
+        i % 25 == 0 && open(io -> (println(io, done + i - 1); println(io, join(Θ, ","))), PROGRESS, "w")
+    end
+    iters - done > 0 && fit!(Θ, C; iters = iters - done, lr = 0.02, callback = cb)
     θB = [note_view(C, Θ, j) for j in eachindex(samples)]
     return Θ, θB, l0, time() - t0
 end
@@ -450,7 +475,7 @@ function main37(args)
     if mode == "AB" || mode == "A"
         θA, tA = stage_a(samples)
         save_thetas(ckA, samples, θA)
-    else                                   # "B": from the checkpoint; "RB": rerun the repaired first
+    else      # "B": from stage A's checkpoint; "RB": rerun the repaired first; "B0B", "BR": restarts
         d = load_thetas(ckA)
         θA = [d[(s.note, s.vel)] for s in samples]
         tA = [NaN]
@@ -462,7 +487,8 @@ function main37(args)
         end
     end
     occursin('B', mode) || return
-    Θ, θB, l0, tB = stage_b(samples, θA)
+    start = mode == "B0B" ? :b0_checkpoint : mode == "BR" ? :progress : :b0
+    Θ, θB, l0, tB = stage_b(samples, θA; start)
     save_thetas(joinpath(OUT37, "stage_b.csv"), samples, θB)
     rows = report(samples, θA, θB, Θ, tA, tB)
     curve_table(Θ)

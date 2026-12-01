@@ -57,8 +57,15 @@ The analysis gives good starting values, but they are fitted one effect at a tim
 
 - The model reproduces C4 to about **2 dB** per partial envelope after the attack, 3–5 dB in the first 0.3 s (hammer knock and soundboard ring are not in it). The joint fit improves on step 1's per-partial fits by only 3–12 % in the loss: on isolated notes the analysis is nearly as good as the joint fit.
 - Shared decay laws cost little once converged but must start from the sample's own step-1 rates; free per-partial rates are not unique (they trade against amplitudes).
-- The beat rates are stable over velocity and mic (a property of the string); the **decays depend on the mic**, so the keyboard fit ([[backlog|T-037]]) fits both channels jointly with shared rates.
+- The beat rates are stable over velocity and mic (a property of the string); the **decays depend on the mic**, so the keyboard fit fits both channels jointly with shared rates.
 - The beat rate has a narrow basin (about half a beat cycle over the window): the joint fit needs step 1's beat rates as its start.
+
+**Run over the keyboard in [[t-037-keyboard-wide-differentiable-fit|T-037]]** (30 keys × 4 velocities, both mics jointly, `InstrumentsTraining.KeyboardFit`; results `training/results/salamander/t037_*`):
+
+- **Decay laws as curves over the key cost nothing measurable** against per-sample laws (loss within −3 … +4 % at every key): the parameters of step 3 are curves, as planned.
+- **One string, two mics:** shared frequencies, rates and beats with per-mic amplitudes fit both mics better than step 1's per-mic fits at every key.
+- The slow T60 comes out at about 20 s in the bass and 17 s in the middle, against step 1's 30–45 s; the fit sees 6 s. Which is right for the tail is open ([[backlog|T-038]]).
+- What makes it work in practice: every partial up to the highest in the model (gaps are charged by the loss), STFT frames that resolve the bass partials, per-key decimation (8–24 kHz) for cost, and guarded starts from step 1 (mis-tracked mics, degenerate decompositions).
 - **Export**: the fitted curves and tables go into `models/piano/<version>/` as safetensors + manifest, with golden vectors, exactly as for a neural model ([[adr-0003-julia-trains-rust-infers-via-safetensors|ADR-0003]], [[model-pipeline|Model pipeline]]).
 
 ## Step 4 — Validate on performances
