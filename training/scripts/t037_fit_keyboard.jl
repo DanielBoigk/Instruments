@@ -102,14 +102,19 @@ function row_start(r, kind)
 end
 
 # `maxdur`: window length (s, up to the fade); `span_edges`: G2's time weighting of the STFT
-# frames (T-038's audio-domain check), times from the onset
-function prepare(note, vel; maxdur = MAXDUR, span_edges = ())
+# frames (T-038's audio-domain check), times from the onset; `fade`: stop where the sample's
+# measured fade-out begins if that is earlier (T-038, G7; `TailFit.fade_start`)
+function prepare(note, vel; maxdur = MAXDUR, span_edges = (), fade = false)
     x, fs48 = read_wav(joinpath(SAMPLES, "$(note)v$(vel).wav"))
     k = note_midi(note)
     L = size(x, 1)
     ons = [find_onset(view(x, :, c), fs48) for c in 1:2]
     s0 = max(1, minimum(ons) - round(Int, PRE * fs48))
     stop = L - round(Int, min(2fs48, 0.3L))
+    if fade
+        f = InstrumentsTraining.TailFit.fade_start(x, fs48)
+        f === nothing || (stop = min(stop, f))
+    end
     n48 = min(round(Int, min(maxdur, 1e4) * fs48), stop - s0 + 1)
     T = tables()
     sel(r, c) = r["note"] == note && r["velocity"] == string(vel) && r["channel"] == string(c)

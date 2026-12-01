@@ -31,7 +31,8 @@ using Enzyme: Enzyme, Reverse, Const, Duplicated, autodiff
 using ..NoteFit: NoteFit, STFTLoss, stft_loss, stft_loss_grad!, freq_loss
 
 export JointConfig, nglobal, nper, joint_index, render_joint!, render_joint_closed!, decimate,
-       NoteProblem, channel_losses, CurveProblem, curve_laws, note_view, law_mask_joint, NCURVE
+       NoteProblem, channel_losses, CurveProblem, curve_laws, note_view, law_mask_joint, NCURVE,
+       curve_devs, dev_index, dev_indices, ndevcoef, Penalised
 
 "Sample rate, partial numbers (gaps allowed) and number of channels."
 struct JointConfig
@@ -243,31 +244,82 @@ const NCOEF = 3
 const NCURVE = NLAW * NSEG * NCOEF   # curve coefficients at the start of the global vector
 
 """
-    CurveProblem(notes, keys; break_key = 45)
+    dev_indices(cfg, ndev) -> indices into θ
+
+The per-partial rate factors ``δ_s``, ``δ_p`` of the partials numbered `n ≤ ndev`.
+"""
+dev_indices(cfg::JointConfig, ndev) =
+    [joint_index(cfg, i, w) for (i, n) in enumerate(cfg.ns) if n <= ndev for w in (:ds, :dp)]
+
+# open a problem's mask for the entries `idx` (no mask: nothing to open)
+open_mask!(P, idx) = (isempty(P.mask) || (P.mask[idx] .= 1); P)
+
+"""
+    Penalised(P, idx, λ)
+
+Problem `P` plus ``λ \\sum_{i ∈ idx} θ_i^2`` (T-038: per-partial deviations pulled towards
+the law). Opens `P`'s mask for `idx` (the problem is changed).
+"""
+struct Penalised{P}
+    P::P
+    cfg::JointConfig
+    idx::Vector{Int}
+    λ::Float64
+end
+
+function Penalised(P, idx, λ)
+    open_mask!(P, idx)
+    return Penalised(P, P.cfg, collect(Int, idx), Float64(λ))
+end
+
+open_mask!(Q::Penalised, idx) = (open_mask!(Q.P, idx); Q)
+
+penalty(Q::Penalised, θ) = Q.λ * sum(i -> θ[i]^2, Q.idx; init = 0.0)
+
+NoteFit.loss(Q::Penalised, θ) = NoteFit.loss(Q.P, θ) + penalty(Q, θ)
+
+function NoteFit.loss_and_grad!(g, Q::Penalised, θ)
+    l, ls, lf = NoteFit.loss_and_grad!(g, Q.P, θ)
+    for i in Q.idx
+        g[i] += 2Q.λ * θ[i]
+    end
+    pen = penalty(Q, θ)
+    return l + pen, ls + pen, lf
+end
+
+"""
+    CurveProblem(notes, keys; break_key = 45, ndev = 0)
 
 Global vector Θ = `NCURVE` curve coefficients (law `l`, segment `s` (keys < `break_key`,
 keys ≥ `break_key`), power `p` of ``x = (k-60)/12`` at `(l-1)·6 + (s-1)·3 + p + 1`), then
-each note's full θ in turn; a note's law entries θ[3..6] are overwritten by the curves at its
-key (their own entries in Θ get no gradient). Loss = mean over notes; the notes are
-evaluated in parallel (threads).
+`ndevcoef(ndev)` coefficients of the **per-partial deviations** (T-038, decision G5: for
+each partial number `n ≤ ndev` the log factors ``δ_s``, ``δ_p`` as curves of the same form,
+[`dev_index`](@ref)), then each note's full θ in turn. A note's law entries θ[3..6] and its
+``δ`` of the partials `n ≤ ndev` are overwritten by the curves at its key (their own
+entries in Θ get no gradient); with `ndev > 0` the notes' masks are opened for those ``δ``.
+Loss = mean over notes; the notes are evaluated in parallel (threads).
 """
 struct CurveProblem{N}
     notes::Vector{N}
     keys::Vector{Int}
     offsets::Vector{Int}
     break_key::Int
+    ndev::Int
     gs::Vector{Vector{Float64}}
     θs::Vector{Vector{Float64}}
 end
 
-function CurveProblem(notes::AbstractVector, keys::AbstractVector; break_key = 45)
+ndevcoef(ndev) = ndev * 2 * NSEG * NCOEF
+
+function CurveProblem(notes::AbstractVector, keys::AbstractVector; break_key = 45, ndev = 0)
     offs = Int[]
-    o = NCURVE
+    o = NCURVE + ndevcoef(ndev)
     for P in notes
         push!(offs, o)
         o += nparams(P.cfg)
+        ndev > 0 && open_mask!(P, dev_indices(P.cfg, ndev))
     end
-    return CurveProblem(collect(notes), collect(Int, keys), offs, break_key,
+    return CurveProblem(collect(notes), collect(Int, keys), offs, break_key, ndev,
                         [zeros(nparams(P.cfg)) for P in notes], [zeros(nparams(P.cfg)) for P in notes])
 end
 
@@ -275,6 +327,8 @@ Base.length(C::CurveProblem) = C.offsets[end] + nparams(C.notes[end].cfg)
 
 segment(C::CurveProblem, k) = k < C.break_key ? 1 : 2
 coef_index(l, s, p) = (l - 1) * NSEG * NCOEF + (s - 1) * NCOEF + p + 1
+"Index in Θ of deviation `w` (1: slow, 2: prompt) of partial number `n`, segment `s`, power `p`."
+dev_index(n, w, s, p) = NCURVE + ((n - 1) * 2 + w - 1) * NSEG * NCOEF + (s - 1) * NCOEF + p + 1
 
 "The four log-law values of the curves in Θ at key `k`."
 function curve_laws(Θ, k; break_key = 45)
@@ -283,12 +337,32 @@ function curve_laws(Θ, k; break_key = 45)
     return [sum(Θ[coef_index(l, s, p)] * x^p for p in 0:NCOEF-1) for l in 1:NLAW]
 end
 
-"Note `j`'s θ with the curve laws filled in (a copy)."
+"The deviations at key `k`: `ndev × 2` (partial number; slow, prompt), log factors."
+function curve_devs(Θ, k, ndev; break_key = 45)
+    s = k < break_key ? 1 : 2
+    x = (k - 60) / 12
+    return [sum(Θ[dev_index(n, w, s, p)] * x^p for p in 0:NCOEF-1) for n in 1:ndev, w in 1:2]
+end
+
+function fill_curves!(θ, C::CurveProblem, Θ, j)
+    k = C.keys[j]
+    θ[3:6] .= curve_laws(Θ, k; break_key = C.break_key)
+    if C.ndev > 0
+        d = curve_devs(Θ, k, C.ndev; break_key = C.break_key)
+        cfg = C.notes[j].cfg
+        for (i, n) in enumerate(cfg.ns)
+            n <= C.ndev || continue
+            θ[joint_index(cfg, i, :ds)] = d[n, 1]
+            θ[joint_index(cfg, i, :dp)] = d[n, 2]
+        end
+    end
+    return θ
+end
+
+"Note `j`'s θ with the curve laws (and deviations) filled in (a copy)."
 function note_view(C::CurveProblem, Θ, j)
     n = nparams(C.notes[j].cfg)
-    θ = Θ[C.offsets[j]+1:C.offsets[j]+n]
-    θ[3:6] .= curve_laws(Θ, C.keys[j]; break_key = C.break_key)
-    return θ
+    return fill_curves!(Θ[C.offsets[j]+1:C.offsets[j]+n], C, Θ, j)
 end
 
 function NoteFit.loss_and_grad!(G, C::CurveProblem, Θ)
@@ -299,7 +373,7 @@ function NoteFit.loss_and_grad!(G, C::CurveProblem, Θ)
         n = nparams(C.notes[j].cfg)
         θ = C.θs[j]
         θ .= view(Θ, C.offsets[j]+1:C.offsets[j]+n)
-        θ[3:6] .= curve_laws(Θ, C.keys[j]; break_key = C.break_key)
+        fill_curves!(θ, C, Θ, j)
         res[j] = NoteFit.loss_and_grad!(C.gs[j], C.notes[j], θ)
     end
     for j in 1:N
@@ -310,6 +384,19 @@ function NoteFit.loss_and_grad!(G, C::CurveProblem, Θ)
             G[coef_index(l, s, p)] += g[2+l] * x^p / N
         end
         g[3:6] .= 0
+        if C.ndev > 0
+            cfg = C.notes[j].cfg
+            for (i, n) in enumerate(cfg.ns)
+                n <= C.ndev || continue
+                for (w, what) in ((1, :ds), (2, :dp))
+                    q = joint_index(cfg, i, what)
+                    for p in 0:NCOEF-1
+                        G[dev_index(n, w, s, p)] += g[q] * x^p / N
+                    end
+                    g[q] = 0
+                end
+            end
+        end
         G[C.offsets[j]+1:C.offsets[j]+length(g)] .= g ./ N
     end
     return (sum(r[1] for r in res) / N, sum(r[2] for r in res) / N, sum(r[3] for r in res) / N)

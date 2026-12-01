@@ -29,9 +29,10 @@ using Enzyme: Enzyme, Reverse, Const, Duplicated, Active, autodiff
 using ..NoteFit: NoteFit
 using ..KeyboardFit: KeyboardFit, JointConfig, joint_index, law_mask_joint
 using ..NoteAnalysis: partial_envelopes
+using FFTW: FFTW
 
 export EnvelopeProblem, span_weights, envelope_db, tail_mask, measured_envelopes, partial_tail_excess,
-       envelope_rms
+       envelope_rms, fade_start
 
 """
     span_weights(t; edges = (2.0, 6.0)) -> w
@@ -182,5 +183,37 @@ end
 """
 measured_envelopes(x, fs, onset, freqs, f0; hop = 0.02, stop = length(x)) =
     partial_envelopes(x, fs, onset, freqs, f0; hop, stop)
+
+"""
+    fade_start(x, fs; block = 0.25, band = (6000, 16000), drop = 1.5) -> sample index or `nothing`
+
+Where a sample's **fade-out** begins (T-038, decision G7: Salamander's producer fades the
+files out over their last 2–4.5 s, longer in the bass). The background noise fades with the
+note, so the fade shows as the noise level falling: the median magnitude over `band` (Hz) of
+the channels' sum in blocks of `block` s, against the median of the blocks 10–6 s before the
+end (6–4 s for files shorter than 11 s). Returns the start of the block **before** the first
+one `drop` dB below that level (the fade has begun by then), `nothing` if none falls.
+"""
+function fade_start(x::AbstractMatrix, fs; block = 0.25, band = (6000, 16000), drop = 1.5)
+    L = size(x, 1)
+    N = round(Int, block * fs)
+    win = [0.5 - 0.5cos(2π * k / N) for k in 0:N-1]
+    k1 = clamp(round(Int, band[1] * N / fs) + 1, 1, N ÷ 2 + 1)
+    k2 = clamp(round(Int, band[2] * N / fs) + 1, k1, N ÷ 2 + 1)
+    function level(a)
+        seg = [sum(view(x, a + k - 1, :)) * win[k] for k in 1:N]
+        m = sort(abs.(FFTW.rfft(seg))[k1:k2])
+        return 20log10(m[(end+1)÷2] + 1e-300)
+    end
+    lo, hi = L >= 11fs ? (10.0, 6.0) : (6.0, 4.0)
+    a0 = max(1, L - round(Int, lo * fs))
+    ref = [level(a) for a in a0:N:(L - round(Int, hi * fs))]
+    isempty(ref) && return nothing
+    r = sort(ref)[(length(ref)+1)÷2]
+    for a in (L - round(Int, hi * fs)):N:(L - N + 1)
+        level(a) < r - drop && return max(1, a - N)
+    end
+    return nothing
+end
 
 end # module

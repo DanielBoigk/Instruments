@@ -12,12 +12,17 @@
 # slow T60 differ by more than 10 %); G2 (b) the spans 0–2 s, 2–6 s, 6 s–end count a third each;
 # G3 (c) keep three components unless more than a third of a register's partials stay > 3 dB
 # above the model over the tail; G4 (a) the measured floor, 10 dB margin after 6 s, foreign lines
-# reported. Checkpoints in data/t038/, results in training/results/salamander/t038_* (CC BY 4.0).
+# reported. Maintainer, Dec 2026, after the G1 check failed: G5 per-partial deviations of the
+# rates as curves over the key for partials 1–8 (pulled towards the law by a penalty), G6 the
+# G1 check compares level-weighted slow T60 over n = 1–8 with the deviations free per sample in
+# both domains, G7 every window stops where the sample's measured fade-out begins.
+# Checkpoints in data/t038/, results in training/results/salamander/t038_* (CC BY 4.0).
 
 include(joinpath(@__DIR__, "t037_fit_keyboard.jl"))
 
 using InstrumentsTraining.TailFit
 using InstrumentsTraining.NoteAnalysis: track_partials, fit_decay, quantile
+using InstrumentsTraining.KeyboardFit: dev_index, dev_indices, curve_devs, ndevcoef, Penalised
 using FFTW: FFTW
 
 const OUT38 = joinpath(ROOT, "data", "t038")
@@ -30,6 +35,8 @@ const CHECK = [("C2", 8), ("C4", 8), ("A4", 8)]
 const CHECK_MORE = [("C4", 4), ("C4", 12), ("C4", 16), ("D#4", 8)]
 parse_sample(a) = (m = match(r"^([A-G]#?\d)v(\d+)$", a); (String(m[1]), parse(Int, m[2])))
 const ITERS_AUDIO = 250
+const NDEV = 8                # G5: partials 1–8 get deviations from the law
+const KAPPA = 0.1             # G5: penalty λ Σδ² with λ = KAPPA · (loss at the start) / (number of δ)
 const REGISTERS = (("A0–G#2", 21, 44), ("A2–B3", 45, 59), ("C4–F#5", 60, 78), ("G5–C8", 79, 108))
 
 struct TailSample
@@ -50,6 +57,8 @@ function read_note(note, vel)
     ons = [find_onset(view(x, :, c), fs48) for c in 1:2]
     s0 = max(1, minimum(ons) - round(Int, PRE * fs48))
     stop = L - round(Int, min(2fs48, 0.3L))
+    f = fade_start(x, fs48)                      # G7: the measured fade-out, if earlier
+    f === nothing || (stop = min(stop, f))
     return x, fs48, ons, s0, stop
 end
 
@@ -73,6 +82,12 @@ function load_samples(; edges = (2.0, TAIL_FROM))
     end
     @printf("envelopes of %d samples in %.0f s\n", length(out), t); flush(stdout)
     return out
+end
+
+"G5: problem `P` with the deviations of partials 1–$(NDEV) free and pulled towards the law."
+function penalised(P, θ0)
+    idx = dev_indices(P.cfg, NDEV)
+    return Penalised(P, idx, KAPPA * NoteFit.loss(P, θ0) / max(1, length(idx)))
 end
 
 med(v) = (v = sort(filter(isfinite, collect(v))); isempty(v) ? NaN : (v[(end+1)÷2] + v[end÷2+1]) / 2)
@@ -238,27 +253,60 @@ function stage_ea(samples; iters = ITERS_EA)
     θs = [copy(s.θB) for s in samples]
     t0 = time()
     Threads.@threads :greedy for j in sortperm([-length(s.θB) * s.usable for s in samples])
-        fit!(θs[j], samples[j].P; iters, lr = 0.02)
+        fit!(θs[j], penalised(samples[j].P, θs[j]); iters, lr = 0.02)
     end
     @printf("stage EA (each sample, own laws): %.0f s\n", time() - t0); flush(stdout)
     return θs
 end
 
+"Initial deviation curves (G5): per partial number, the per-key means of the stage EA δ."
+function initial_devs(samples, θs)
+    keys = sort(unique(s.key for s in samples))
+    Θd = zeros(ndevcoef(NDEV))
+    for n in 1:NDEV, (w, what) in ((1, :ds), (2, :dp))
+        ks = Int[]; y = Float64[]
+        for k in keys
+            v = [θs[j][joint_index(samples[j].P.cfg, i, what)] for j in eachindex(samples) if samples[j].key == k
+                 for (i, m) in enumerate(samples[j].P.cfg.ns) if m == n]
+            isempty(v) || (push!(ks, k); push!(y, sum(v) / length(v)))
+        end
+        for (sg, lo, hi) in ((1, 0, 45), (2, 45, 200))
+            sel = findall(k -> lo <= k < hi, ks)
+            length(sel) >= 3 || continue
+            c = only(fit_piecewise(ks[sel], y[sel]; breaks = Int[], degree = 2, robust = true))[3]
+            for p in 0:length(c)-1
+                Θd[dev_index(n, w, sg, p) - NCURVE] = c[p+1]
+            end
+        end
+    end
+    return Θd
+end
+
 function stage_eb(samples, θA; iters = ITERS_EB)
     Θc = initial_curves(samples, θA)
+    Θd = initial_devs(samples, θA)
+    Θcd = vcat(Θc, Θd)
     t0 = time()
     θ0 = Vector{Vector{Float64}}(undef, length(samples))
+    Pn = Vector{Any}(undef, length(samples))
     Threads.@threads :greedy for j in eachindex(samples)
         s = samples[j]
         θ = copy(θA[j]); θ[3:6] .= curve_laws(Θc, s.key)
+        d = curve_devs(Θcd, s.key, NDEV)
+        idx = dev_indices(s.P.cfg, NDEV)
+        for (i, n) in enumerate(s.P.cfg.ns)
+            n <= NDEV || continue
+            θ[joint_index(s.P.cfg, i, :ds)] = d[n, 1]; θ[joint_index(s.P.cfg, i, :dp)] = d[n, 2]
+        end
         keep = copy(s.P.mask)
-        s.P.mask[3:6] .= 0
+        s.P.mask[3:6] .= 0; s.P.mask[idx] .= 0          # laws and deviations held at the initial curves
         fit!(θ, s.P; iters = ITERS_EB0, lr = 0.02)
         s.P.mask .= keep
         θ0[j] = θ
+        Pn[j] = penalised(s.P, θ)
     end
-    C = CurveProblem([s.P for s in samples], [s.key for s in samples])
-    Θ = vcat(Θc, θ0...)
+    C = CurveProblem([p for p in Pn], [s.key for s in samples]; ndev = NDEV)
+    Θ = vcat(Θcd, θ0...)
     l0 = NoteFit.loss(C, Θ)
     cb(i, Θ, ls) = (i == 1 || i % 50 == 0) && (@printf("stage EB: step %d, loss %.4f (%.0f s)\n", i, ls[1], time() - t0); flush(stdout))
     fit!(Θ, C; iters, lr = 0.02, callback = cb)
@@ -267,7 +315,7 @@ function stage_eb(samples, θA; iters = ITERS_EB)
     return Θ, θB
 end
 
-curves_only(Θ) = Θ[1:NCURVE]
+curves_only(Θ) = Θ[1:NCURVE+ndevcoef(NDEV)]
 
 function save_curves(path, Θ)
     mkpath(dirname(path)); open(io -> println(io, join(curves_only(Θ), ",")), path, "w")
@@ -328,6 +376,29 @@ function g3_table(samples, θE)
     return out
 end
 
+"Slow and prompt T60 of partials 1..$(NDEV) at key `k` (laws and deviations of Θ; partial n at n f0)."
+function partial_t60s(Θ, k, f0)
+    l = exp.(curve_laws(Θ, k)); d = curve_devs(Θ, k, NDEV)
+    σs = [(l[1] + l[2] * (n * f0)^2) * exp(d[n, 1]) for n in 1:NDEV]
+    σp = [σs[n] + (l[3] + l[4] * (n * f0)^2) * exp(d[n, 2]) for n in 1:NDEV]
+    return T60.(σs), T60.(σp)
+end
+
+"G5: per key, the curves' slow T60 of partials 1..$(NDEV) (with deviations) against the law alone."
+function partial_table(samples, Θ)
+    println("\n### Slow T60 of partials 1–$(NDEV) from the curves (s): with deviations / law alone\n")
+    println("| key | " * join(["n = $n" for n in 1:NDEV], " | ") * " |")
+    println("|" * " --- |"^(NDEV + 1))
+    for k in sort(unique(s.key for s in samples))
+        f0 = med(s.f0 for s in samples if s.key == k)
+        t, _ = partial_t60s(Θ, k, f0)
+        l = exp.(curve_laws(Θ, k))
+        tl = [T60(l[1] + l[2] * (n * f0)^2) for n in 1:NDEV]
+        println("| ", samples[findfirst(s -> s.key == k, samples)].note, " | ",
+                join([@sprintf("%.1f / %.1f", t[n], tl[n]) for n in 1:NDEV], " | "), " |")
+    end
+end
+
 function write_curves38(Θ)
     allkeys = collect(21:108)
     cents = TOML.parsefile(joinpath(T006, "curves.toml"))["cents_et"]["values"]
@@ -341,15 +412,26 @@ function write_curves38(Θ)
                    "of Salamander V3 (30 keys x layers 4, 8, 12, 16 x 2 mics; spans 0-2 s, 2-6 s, 6 s-end weighted " *
                    "a third each). Format as t037_curves.toml: quadratic in x = (key - 60)/12 on segments " *
                    "key < 45 and key >= 45; 'values' at keys 21..108; t60_* at each key's f0 (tuning curve of " *
-                   "curves.toml); t60_*_6s are T-037's (6 s windows) for comparison.",
+                   "curves.toml); t60_*_6s are T-037's (6 s windows) for comparison. Per-partial deviations " *
+                   "(partials n = 1..8): sigma_s and the prompt difference times exp(dev_slow[n]), exp(dev_prompt[n]), " *
+                   "curves of the same form; t60_*_f0 are the laws alone at f0, t60_*_partials[key] the T60 of " *
+                   "partials 1..8 with the deviations (harmonic frequencies n f0; B is small there).",
         "keys" => allkeys,
         "t60_slow_f0" => [round(T60(x[1]); sigdigits = 4) for x in sl],
         "t60_prompt_f0" => [round(T60(x[2]); sigdigits = 4) for x in sl],
+        "t60_slow_partials" => [[round(x; sigdigits = 4) for x in partial_t60s(Θ, k, f0s[i])[1]] for (i, k) in enumerate(allkeys)],
+        "t60_prompt_partials" => [[round(x; sigdigits = 4) for x in partial_t60s(Θ, k, f0s[i])[2]] for (i, k) in enumerate(allkeys)],
         "t60_slow_f0_6s" => Θ37["t60_slow_f0"], "t60_prompt_f0_6s" => Θ37["t60_prompt_f0"])
     for (l, nm) in enumerate(names)
         d[nm] = Dict("segments" => [Dict("lo" => s == 1 ? 0.0 : 45.0, "hi" => s == 1 ? 45.0 : 128.0,
                                         "coeffs" => [Θ[coef_index(l, s, p)] for p in 0:2]) for s in 1:2],
                      "values" => [round(curve_laws(Θ, k)[l]; sigdigits = 6) for k in allkeys])
+    end
+    for (w, nm) in ((1, "dev_slow"), (2, "dev_prompt"))
+        d[nm] = Dict("partials" => collect(1:NDEV),
+                     "segments" => [[Dict("lo" => s == 1 ? 0.0 : 45.0, "hi" => s == 1 ? 45.0 : 128.0,
+                                          "coeffs" => [Θ[dev_index(n, w, s, p)] for p in 0:2]) for s in 1:2] for n in 1:NDEV],
+                     "values" => [[round(curve_devs(Θ, k, NDEV)[n, w]; sigdigits = 5) for k in allkeys] for n in 1:NDEV])
     end
     open(io -> TOML.print(io, d; sorted = true), joinpath(T006, "t038_curves.toml"), "w")
 end
@@ -377,10 +459,10 @@ function audio_check(check = CHECK)
     res = Vector{Any}(undef, length(check))
     Threads.@threads :greedy for j in eachindex(check)
         note, vel = check[j]
-        s = prepare(note, vel; maxdur = Inf, span_edges = (2.0, TAIL_FROM))
+        s = prepare(note, vel; maxdur = Inf, span_edges = (2.0, TAIL_FROM), fade = true)
         θ = copy(d[(note, vel)])
         l0 = NoteFit.loss(s.P, θ)
-        t = @elapsed fit!(θ, s.P; iters = ITERS_AUDIO, lr = 0.02, callback = (i, θ, ls) -> i % 50 == 0 &&
+        t = @elapsed fit!(θ, penalised(s.P, θ); iters = ITERS_AUDIO, lr = 0.02, callback = (i, θ, ls) -> i % 50 == 0 &&
             (@printf("audio %s v%d: step %d, loss %.4f\n", note, vel, i, ls[1]); flush(stdout)))
         res[j] = (; note, vel, θ, l0, l1 = NoteFit.loss(s.P, θ), t, dur = s.dur, fs = s.fs)
         mkpath(OUT38)
@@ -457,6 +539,7 @@ function main38(args)
     Θ = load_curves(ckC)
     rows = fit_table(samples, θA, θE, Θ)
     g3_table(samples, θE)
+    partial_table(samples, Θ)
     audio_table(samples, θA)
     write_curves38(Θ)
     cut = mode == "report" && length(args) > 1 && args[2] == "cut" ? t006_cut_table(samples) : []
