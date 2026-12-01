@@ -25,6 +25,10 @@ const MODEL_DIR = joinpath(ROOT, "models", "piano", "salamander-c5", MODEL_VERSI
 const LAYER_VEL = [40.0, 60.5, 92.5, 124.0]        # H3: middle of each layer's MIDI range (SFZ)
 const FS = 48000
 const GOLDEN_SECONDS = 2.0
+# H9 (b): layers whose attack level is more than +6 dB above the recording's after the refit
+# (`check` lists them) are left out and filled from the key's other layers like a missing one
+const EXCLUDED = [("C7", 8), ("A7", 8)]
+const ATTACK_REGISTERS = (("A0–B1", 21, 35), ("C2–F#3", 36, 54), ("A3–F#5", 57, 78), ("A5–F#6", 81, 90), ("A6–C8", 93, 108))
 const LOO_KEYS = ["F#1", "D#3", "C4", "A4", "F#5"]  # leave-one-key-out (What 4)
 
 curves() = Curves(TOML.parsefile(joinpath(T006, "curves.toml")), TOML.parsefile(joinpath(T006, "t038_curves.toml")))
@@ -72,6 +76,7 @@ function load_samples38()
             A[c, 3, n] = exp10(num(r, "a_b_db") / 20) * cis(num(r, "phi_b"))
             fb[n] = num(r, "beat_hz")
         end
+        (note, vel) in EXCLUDED && continue
         push!(out, SampleFit(note_midi(note), vel, A, fb))
     end
     return out
@@ -213,6 +218,44 @@ struct CheckRow
     stft38::Float64              # T-038 per sample
     stftref::Float64             # reference
     stftloo::Float64
+    att37::Float64               # attack level error (dB, `attack_error`): T-037, T-038, reference
+    att38::Float64
+    attref::Float64
+end
+
+"""
+    attack_error(note, vel, θ) -> dB
+
+The model's level at the attack against the recording's, through the same analysis
+(`NoteAnalysis.partial_envelopes` of both, rendered at 48 kHz): each partial's peak in the first
+0.5 s after the onset, model − recording in dB, over both mics and the partials within 30 dB of
+the strongest; the median weighted by the recording's level (T-007, the check of H8).
+"""
+function attack_error(note, vel, θ)
+    x, fs = read_wav(joinpath(SAMPLES, "$(note)v$(vel).wav"))
+    ons = [find_onset(view(x, :, c), fs) for c in 1:2]
+    s0 = max(1, minimum(ons) - round(Int, PRE * fs))
+    n = min(round(Int, 1.5fs), size(x, 1) - s0 + 1)
+    m = nparts(θ)
+    cfg = JointConfig(Float64(fs), collect(1:m), 2)
+    f0 = exp2(θ[1] / 12); B = exp(θ[2])
+    freqs = [i * f0 * sqrt(1 + B * i^2) for i in 1:m]
+    diffs = Float64[]; wts = Float64[]
+    for c in 1:2
+        y = zeros(n); render_joint!(y, θ, cfg, c)
+        on = ons[c] - s0 + 1
+        er = partial_envelopes(Float64.(x[s0:s0+n-1, c]), fs, on, freqs, f0; stop = n)
+        em = partial_envelopes(y, fs, on, freqs, f0; stop = n)
+        sel = findall(<=(0.5), er.t); isempty(sel) && (sel = [1])
+        pr = [maximum(view(er.amp, sel, i)) for i in 1:m]; pm = [maximum(view(em.amp, sel, i)) for i in 1:m]
+        top = maximum(pr)
+        for i in 1:m
+            pr[i] > top * 10^(-30 / 20) || continue
+            push!(diffs, 20log10(pm[i] / pr[i])); push!(wts, pr[i])
+        end
+    end
+    o = sortperm(diffs); cw = cumsum(wts[o]) ./ sum(wts)
+    return diffs[o][findfirst(>=(0.5), cw)]
 end
 
 envpair(P, θ) = (med(x for x in vcat(envelope_rms(P, θ; from = 0.3, to = TAIL_FROM)...)),
@@ -250,15 +293,16 @@ function check()
             θla, _ = joint_theta(loo[note], C, k, v, ton; m, fs = P.cfg.fs)
             sl = stftmean(P, θla)
         end
-        rows[j] = CheckRow(note, k, vel, e38, er, el, stftmean(P, d37[(note, vel)]), stftmean(P, θ38), stftmean(P, θra), sl)
+        rows[j] = CheckRow(note, k, vel, e38, er, el, stftmean(P, d37[(note, vel)]), stftmean(P, θ38), stftmean(P, θra), sl,
+                           attack_error(note, vel, d37[(note, vel)]), attack_error(note, vel, θ38), attack_error(note, vel, θr))
     end
     @printf("check: %d samples in %.0f s\n", length(rows), time() - t0)
     mkpath(OUT7)
-    open(joinpath(OUT7, "t007_check.csv"), "w") do io
-        println(io, "note,velocity,env_early_t038,env_tail_t038,env_early_ref,env_tail_ref,env_early_loo,env_tail_loo,stft_t037,stft_t038,stft_ref,stft_loo")
+    open(joinpath(T006, "t007_check.csv"), "w") do io
+        println(io, "note,velocity,env_early_t038,env_tail_t038,env_early_ref,env_tail_ref,env_early_loo,env_tail_loo,stft_t037,stft_t038,stft_ref,stft_loo,attack_t037,attack_t038,attack_ref")
         for r in rows
-            @printf(io, "%s,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.5f,%.5f,%.5f,%.5f\n", r.note, r.vel, r.env38..., r.envref...,
-                    r.envloo..., r.stft37, r.stft38, r.stftref, r.stftloo)
+            @printf(io, "%s,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.5f,%.5f,%.5f,%.5f,%.2f,%.2f,%.2f\n", r.note, r.vel, r.env38...,
+                    r.envref..., r.envloo..., r.stft37, r.stft38, r.stftref, r.stftloo, r.att37, r.att38, r.attref)
         end
     end
     println("\n### Per key (medians over layers): envelope RMS dB 0.3–6 s / 6 s–end, STFT loss (6 s)\n")
@@ -270,6 +314,19 @@ function check()
                 med(r.env38[1] for r in rs), med(r.env38[2] for r in rs), med(r.envref[1] for r in rs),
                 med(r.envref[2] for r in rs), med(r.stft37 for r in rs), med(r.stft38 for r in rs), med(r.stftref for r in rs))
     end
+    println("\n### Attack level error (dB, model − recording): median [min, max] over the samples\n")
+    println("| keys | T-037 | T-038 | reference |")
+    println("| --- | --- | --- | --- |")
+    for (name, lo, hi) in ATTACK_REGISTERS
+        rs = filter(r -> lo <= r.key <= hi, rows)
+        isempty(rs) && continue
+        f(v) = @sprintf("%+.1f [%+.0f, %+.0f]", med(v), minimum(v), maximum(v))
+        @printf("| %s | %s | %s | %s |\n", name, f([r.att37 for r in rs]), f([r.att38 for r in rs]), f([r.attref for r in rs]))
+    end
+    loud = [(r.note, r.vel, r.att38) for r in rows if r.att38 > 6]
+    println("\nH9: samples whose fit is > 6 dB above the recording at the attack: ",
+            isempty(loud) ? "none" : join(["$(n)v$(v) ($(round(a, digits = 1)) dB)" for (n, v, a) in loud], ", "),
+            "; excluded from the reference: ", join(["$(n)v$(v)" for (n, v) in EXCLUDED], ", "))
     println("\n### Leave one key out: the key rendered from its neighbours only\n")
     println("| key | envelope 0.3–6 s: reference / LOO | 6 s–end: reference / LOO | STFT: reference / LOO |")
     println("| --- | --- | --- | --- |")

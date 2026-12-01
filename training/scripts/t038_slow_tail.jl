@@ -27,6 +27,12 @@ using FFTW: FFTW
 
 const OUT38 = joinpath(ROOT, "data", "t038")
 const TAIL_FROM = 6.0
+# T-007 H8 (maintainer, Dec 2026): the attack as its own span, four spans a quarter each
+# (T-038's final fit had (2.0, TAIL_FROM); its checkpoints and tables are in data/t038/v2/)
+const EDGES = (0.5, 2.0, TAIL_FROM)
+# T-007 H9: samples from this key up start with each partial's level set to the recording's first
+# frame (T-037's STFT loss left some treble samples 7–57 dB too loud)
+const LEVEL_START_FROM = 81
 const ITERS_EA = 300          # per sample, own laws
 const ITERS_EB0 = 150         # per sample, laws held at the initial curves
 const ITERS_EB = 300          # curves and all samples jointly
@@ -62,7 +68,7 @@ function read_note(note, vel)
     return x, fs48, ons, s0, stop
 end
 
-function prepare_tail(note, vel, θB; edges = (2.0, TAIL_FROM))
+function prepare_tail(note, vel, θB; edges = EDGES)
     x, fs48, ons, s0, stop = read_note(note, vel)
     m = nparts(θB)
     cfg = JointConfig(fs48, collect(1:m), 2)
@@ -73,7 +79,7 @@ function prepare_tail(note, vel, θB; edges = (2.0, TAIL_FROM))
     return TailSample(note, note_midi(note), vel, P, θB, (stop - minimum(ons)) / fs48, f0)
 end
 
-function load_samples(; edges = (2.0, TAIL_FROM))
+function load_samples(; edges = EDGES)
     d = load_thetas(joinpath(OUT37, "stage_b.csv"))
     ks = sort(collect(keys(d)); by = k -> (note_midi(k[1]), k[2]))
     out = Vector{TailSample}(undef, length(ks))
@@ -249,8 +255,25 @@ end
 # ---------------------------------------------------------------------------------------
 # Step 2: the envelope-domain fit
 
+"""
+T-007 H9: θ with each partial's components (per mic) scaled together so the model's envelope
+equals the recording's at the partial's first used frame.
+"""
+function level_start(P::EnvelopeProblem, θ)
+    θ = copy(θ)
+    cfg = P.cfg
+    for c in 1:cfg.nch, i in eachindex(cfg.ns)
+        P.nused[c][i] >= 1 || continue
+        d = P.y[c][1, i] - TailFit.envelope_db(θ, cfg, i, c, P.tau[c][1], P.floor2[c][i])
+        for w in (:ap, :as, :ab)
+            θ[joint_index(cfg, i, w; ch = c)] += d * log(10) / 20
+        end
+    end
+    return θ
+end
+
 function stage_ea(samples; iters = ITERS_EA)
-    θs = [copy(s.θB) for s in samples]
+    θs = [s.key >= LEVEL_START_FROM ? level_start(s.P, s.θB) : copy(s.θB) for s in samples]
     t0 = time()
     Threads.@threads :greedy for j in sortperm([-length(s.θB) * s.usable for s in samples])
         fit!(θs[j], penalised(samples[j].P, θs[j]); iters, lr = 0.02)
