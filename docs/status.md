@@ -12,9 +12,9 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Next task
 
-**T-015: Piano model file v1** — Julia writer and Rust reader with full validation; it turns T-007's format v0 into v1 (the stage-1 tensors `partial.excite_db`, `partial.out_gain`, `velocity.layers`, components on the string axis) and unblocks T-008 together with T-017. It has no page yet: write it first. (T-039, the release fit, is independent and could come first if the maintainer prefers.)
+**T-015: Piano model file v1** — Julia writer and Rust reader with full validation; it turns T-007's format v0 into v1 (the stage-1 tensors `partial.excite_db`, `partial.out_gain`, `velocity.layers`, components on the string axis) and unblocks T-008 together with T-017. Its page is written ([[t-015-piano-model-file-v1|T-015]]) with decisions D1–D7 awaiting the maintainer's review; implement once they are decided. (T-039, the release fit, is independent and could come first if the maintainer prefers.)
 
-- **Read for that:** [[piano-model-file|Piano model file]] (incl. *Draft format_version = 0*), [[model-pipeline|Model pipeline]], the [[t-004-julia-project-and-model-file-export|T-004 page]], the [[t-007-modal-reference-piano|T-007 page]] (*Final*), `models/piano/salamander-c5/2026-12-01/manifest.toml`.
+- **Read for that:** the [[t-015-piano-model-file-v1|T-015 page]], [[piano-model-file|Piano model file]] (incl. *Draft format_version = 0*), [[model-pipeline|Model pipeline]], the [[t-004-julia-project-and-model-file-export|T-004 page]], the [[t-007-modal-reference-piano|T-007 page]] (*Final*), `models/piano/salamander-c5/2026-12-01/manifest.toml`.
 
 ## Hints for the next session
 
