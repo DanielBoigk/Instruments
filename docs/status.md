@@ -12,9 +12,9 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Next task
 
-**T-038 — the slow tail beyond 6 s** (row only: write its page first; real decisions: window length per register and the cost, whether to refit only the laws with amplitudes held, which value the curves carry). It decides the tail the engine plays, so it comes before **T-007** (reference piano, now unblocked; it could start from `t037_curves.toml` and redo the tail later). Alternatives: T-035 (velocity → hammer; `t037_partials.csv` has per-velocity amplitudes), T-005 (golden vectors in Rust). **For the maintainer:** (1) MAPS: register, download ENSTDkCl/ENSTDkAm into `data/maps/`, `download.jl record maps`, commit. (2) The Pi 5 run of T-011.
+**T-038 — the slow tail beyond 6 s.** **Its page is written and waits for the maintainer's review of decisions G1–G4** (fit in the envelope domain with an audio-domain check on three keys, time weighting, a fourth component only by an agreed rule, floor and sympathetic lines); the page carries a proposal for each. Once answered, start with the diagnosis (step 1: T-037's model extrapolated past 6 s, T-006 cut at 6 s), then the tests. It decides the tail the engine plays, so it comes before **T-007** (reference piano, now unblocked; it could start from `t037_curves.toml` and redo the tail later). Alternatives: T-035 (velocity → hammer; `t037_partials.csv` has per-velocity amplitudes), T-005 (golden vectors in Rust). **For the maintainer:** (0) review the T-038 page. (1) MAPS: register, download ENSTDkCl/ENSTDkAm into `data/maps/`, `download.jl record maps`, commit. (2) The Pi 5 run of T-011.
 
-- **Read for that:** the [[t-037-keyboard-wide-differentiable-fit|T-037 page]] (results, method), the [[t-006-per-note-analysis-of-salamander|T-006 page]] (decay model, known issues), [[piano-12-fitting-to-recordings|Piano 12]] step 3. Not needed: `Datasets`, `Wav` code.
+- **Read for that:** the [[t-038-slow-tail-beyond-six-seconds|T-038 page]], the [[t-037-keyboard-wide-differentiable-fit|T-037 page]] (results, method), the [[t-006-per-note-analysis-of-salamander|T-006 page]] (decay model, known issues), [[piano-12-fitting-to-recordings|Piano 12]] step 3. Not needed: `Datasets`, `Wav` code.
 
 ## Hints for the next session
 
