@@ -3,7 +3,7 @@ title: "T-038 — The slow tail beyond 6 s: which slow decay the curves carry"
 ---
 # T-038 — The slow tail beyond 6 s: which slow decay the curves carry
 
-**Status:** in progress · **Area:** julia, piano · **Depends on:** T-037
+**Status:** in progress — **stopped at the G1 check** (C4: envelope vs audio slow T60 differ by 16 %, rule: 10 %); awaits the maintainer · **Area:** julia, piano · **Depends on:** T-037
 
 **Read for that:** the [[t-037-keyboard-wide-differentiable-fit|T-037 page]] (model, curves, results), the [[t-006-per-note-analysis-of-salamander|T-006 page]] (decay model, envelopes, known issues), [[piano-12-fitting-to-recordings|Piano 12]] step 3, [[piano-07-unisons-and-coupled-strings|Piano 07]].
 
@@ -38,3 +38,67 @@ All four proposals accepted by the maintainer (Dec 2026).
 ## Done when
 
 Tests: the envelope-domain fit recovers known curves from synthetic envelopes with a beating slow pair, a noise floor and a non-decaying line; the time weighting is tested on a case where an unweighted fit would favour the tail. A results section here: the diagnosis (extrapolation vs recording after 6 s, T-006 cut at 6 s), the refitted curves against T-006's and T-037's per key, the audio-domain check on three keys, the G3 outcome, timings; `t038_curves.toml` with README; Piano 12 step 3 updated; follow-ups in the backlog.
+
+## Results so far (interim: stopped by G1's rule)
+
+Code: `training/src/TailFit.jl` (submodule `InstrumentsTraining.TailFit`, tested in `training/test/tailfit.jl`): T-037's joint model seen through per-partial envelopes in closed form, with the measured floor added in power, G2's span weights and G4's margins (6 dB before 6 s, 10 dB after); same θ layout as T-037, so `KeyboardFit.CurveProblem` fits the curves unchanged. `NoteFit.STFTLoss` gained `span_edges` (G2 in the audio domain); `t037_fit_keyboard.jl`'s `prepare` takes `maxdur` and `span_edges`. Driver `training/scripts/t038_slow_tail.jl` (modes `diag`, `fit`, `audio`, `report`; checkpoints and the provisional `t038_curves.toml`, `t038_keys.csv` in `data/t038/`, **not** committed to `results/` until the check is resolved).
+
+Costs on the 4-vCPU VM: envelopes of 119 samples 30 s; envelope fit stage EA (each sample, own laws, 300 steps) 4 min, EB (B0-like 150 steps, then curves + all samples, 300 steps) 6 min; audio check 250 steps: C2 (20 s at 12 kHz) 23 min, C4 (14 s at 16 kHz) 13 min, A4 (11 s at 24 kHz) 11 min; diagnosis 34 min (T-006's decay fit on 83 samples twice).
+
+### Step 1: diagnosis
+
+**T-037 extrapolated past 6 s** (stage B, medians over layers, mics and partials with tail frames): the recording is **above the model after 6 s at every key**, median +0.3 … +6.8 dB, and 19–100 % of the partials are more than 3 dB above (bass 28–62 %, middle 37–77 %). Envelope RMS error 1–4 dB before 6 s, 5–8 dB after.
+
+**T-006's decay fit cut at 6 s** (same 4 layers × 2 mics, T60 at f0, slow / prompt in s):
+
+| key | whole length | cut at 6 s | T-037 curves |
+| --- | --- | --- | --- |
+| A0 | 39.5 / 14.4 | 47.6 / 8.9 | 20.6 / 13.1 |
+| C2 | 59.9 / 6.8 | 37.3 / 5.0 | 26.5 / 15.0 |
+| A2 | 35.4 / 7.5 | 49.9 / 7.1 | 18.9 / 8.5 |
+| C3 | 24.7 / 9.3 | 16.6 / 6.1 | 18.9 / 7.5 |
+| F#3 | 34.7 / 6.1 | 16.2 / 3.9 | 18.4 / 5.7 |
+| C4 | 26.0 / 5.1 | 18.6 / 3.7 | 17.4 / 4.2 |
+| A4 | 44.4 / 5.1 | 12.7 / 2.9 | 15.0 / 2.6 |
+| C5 | 24.0 / 4.3 | 13.8 / 2.9 | 14.0 / 2.2 |
+| F#5 | 19.0 / 2.8 | 15.9 / 2.2 | 11.8 / 1.6 |
+
+From C3 up, **cut at 6 s T-006 lands on T-037** (within ~15 %): the window alone explains the difference there. In the bass, T-006's cut fits scatter (24–50 s; the slow pair's beats of 0.1–1 Hz are barely sampled in 6 s, and up to 30 non-decaying components per key appear in the cut fits).
+
+**Foreign lines in the tail** (v8, 6 s to the fade, 15 dB above the local median, away from the partials): 56–241 per key, almost none at the undamped strings' partials (0–6 within 3 cent); the strongest are **mains hum at 50/100 Hz** (in the bass up to +6 dB above the strongest partial in the tail) and lines at 145, 300, 434, 500 Hz, 12–33 dB below in the middle. They do not sit on the partials, so they enter the fits only through the floor estimate.
+
+**Diagnosis: explanation 1.** The tail really decays more slowly than the first 6 s show; T-006's long windows were closer to the truth than T-037, though (see below) still too long.
+
+### Step 2: the envelope-domain fit (provisional)
+
+Slow / prompt T60 at f0 (s), and the median tail excess (recording − model after 6 s, dB):
+
+| key | T-006 | T-037 (6 s) | T-038 per sample (EA) | T-038 curves | tail excess T-037 / T-038 |
+| --- | --- | --- | --- | --- | --- |
+| A0 | 46.1 / 16.5 | 20.6 / 13.1 | 33.6 / 16.7 | 33.4 / 15.1 | +4.6 / +0.0 |
+| C1 | 36.1 / 18.8 | 22.5 / 14.4 | 29.6 / 17.7 | 32.5 / 16.6 | +3.2 / −0.1 |
+| F#1 | 59.8 / 15.4 | 25.4 / 15.7 | 30.7 / 19.7 | 31.0 / 17.6 | +2.3 / −0.0 |
+| C2 | 47.9 / 6.9 | 26.5 / 15.0 | 28.8 / 17.5 | 29.9 / 16.5 | +1.5 / −0.1 |
+| A2 | 35.1 / 7.4 | 18.9 / 8.5 | 25.4 / 9.9 | 24.5 / 7.0 | +2.9 / +0.5 |
+| C3 | 25.0 / 7.4 | 18.9 / 7.5 | 23.1 / 8.8 | 25.1 / 7.2 | +1.7 / −0.4 |
+| F#3 | 34.6 / 6.2 | 18.4 / 5.7 | 25.2 / 6.5 | 25.2 / 7.1 | +2.5 / −0.1 |
+| C4 | 26.9 / 4.8 | 17.4 / 4.2 | 23.4 / 4.0 | 23.9 / 6.5 | +5.0 / +0.7 |
+| A4 | 39.1 / 5.3 | 15.0 / 2.6 | 19.8 / 3.5 | 19.7 / 5.0 | +4.8 / +0.7 |
+| C5 | 24.0 / 4.3 | 14.0 / 2.2 | 19.3 / 3.5 | 17.9 / 4.4 | +4.0 / +0.4 |
+| F#5 | 18.2 / 2.5 | 11.8 / 1.6 | 17.1 / 2.1 | 14.0 / 3.3 | +6.8 / +2.0 |
+| C6 | 12.9 / 2.1 | 9.3 / 1.1 | 10.5 / 1.9 | 10.3 / 2.3 | – |
+| C7 | 5.0 / 1.3 | 4.6 / 0.6 | 3.6 / 0.4 | 4.5 / 0.9 | – |
+
+Slow T60 comes out **~30–33 s in the bass and 20–25 s in the middle**, between T-037 and T-006. Envelope RMS after 6 s falls from 5–8 dB to 2–4 dB, and before 6 s it does not get worse (1–4 dB). Curves and per-sample laws agree to ~10 %.
+
+**G3:** the share of partials still more than 3 dB above the model after 6 s is 5 % (A0–G#2), 4 % (A2–B3), 7 % (C4–F#5) and 0 % (G5–C8) with the curves (T-037: 44–65 %). Three components are enough, so no fourth one.
+
+**G1 check** (own laws, whole window, G2 weighting, started from T-037; slow / prompt T60 at f0, s):
+
+| sample | audio | envelope | slow: envelope / audio |
+| --- | --- | --- | --- |
+| C2 v8 | 29.6 / 17.7 | 29.0 / 16.7 | 0.98 |
+| C4 v8 | 20.7 / 3.3 | 24.1 / 4.0 | **1.16** |
+| A4 v8 | 19.6 / 2.7 | 20.0 / 3.5 | 1.02 |
+
+C4 exceeds the 10 % rule, so the fit stops here. Both domains confirm that the slow decay is longer than T-037's 17.4 s at C4. Open points for the maintainer: the audio fit started at T-037's laws, and its loss had flattened by step 250 (0.1427 at step 100, 0.1420 at step 250). Possible next steps: (a) rerun the C4 audio check from the envelope solution and from T-037, to see whether the gap is a basin or a real difference between the domains (≈ 30 min); (b) add check samples (C4 v4/v12/v16, D#4) to see whether C4 v8 is an outlier; (c) accept the envelope curves with the C4 deviation noted.
