@@ -3,7 +3,7 @@ title: "T-038 — The slow tail beyond 6 s: which slow decay the curves carry"
 ---
 # T-038 — The slow tail beyond 6 s: which slow decay the curves carry
 
-**Status:** open (page written, decisions G1–G4 await the maintainer's review) · **Area:** julia, piano · **Depends on:** T-037
+**Status:** in progress · **Area:** julia, piano · **Depends on:** T-037
 
 **Read for that:** the [[t-037-keyboard-wide-differentiable-fit|T-037 page]] (model, curves, results), the [[t-006-per-note-analysis-of-salamander|T-006 page]] (decay model, envelopes, known issues), [[piano-12-fitting-to-recordings|Piano 12]] step 3, [[piano-07-unisons-and-coupled-strings|Piano 07]].
 
@@ -24,7 +24,9 @@ The samples allow the test: before the fade-out there are 18–24 s from A0 to C
 3. **Decide what the curves carry** per register (G3), and write them as `training/results/salamander/t038_curves.toml` (CC BY 4.0, same format as `t037_curves.toml`, which stays as it is), with per-key slow and prompt T60 at $f_0$ for 6 s and full windows side by side.
 4. **Report:** the diagnosis, the fitted tail against T-006 and T-037 per key, the envelope error after 6 s, timings; T-007 then knows which curves to use.
 
-## Decisions for the maintainer
+## Decisions
+
+All four proposals accepted by the maintainer (Dec 2026).
 
 | | Question | Options | Proposal |
 | --- | --- | --- | --- |

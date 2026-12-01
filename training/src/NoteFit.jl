@@ -150,6 +150,7 @@ struct Resolution{F,Bk}
     bwd::Bk                      # FFTW unnormalised inverse (bfft) plan
     target::Matrix{Float64}      # log(|T| + ε), bins × frames
     eps::Float64
+    frame_w::Vector{Float64}     # per frame, mean 1 (all 1: every frame alike)
     floor::Vector{Float64}       # per-bin noise floor added in power to the model (zeros: none)
     buf::Vector{Float64}         # scratch: windowed frame
     X::Vector{ComplexF64}        # scratch: its spectrum
@@ -174,6 +175,10 @@ each resolution's window and bins (``F_k``); it is added in power to the model's
 
 With `max_hz` (needs `fs`) only bins up to that frequency count, e.g. to leave out partials
 above the highest one a model has.
+
+With `span_edges` (needs `fs`, e.g. `(2.0, 6.0)`), frames are weighted so that each span of
+frame-centre times between the edges (measured from `span_t0` seconds into the signal, and
+0, ∞) counts alike, whatever its number of frames (T-038's time weighting, decision G2).
 """
 struct STFTLoss
     res::Vector{Resolution}
@@ -181,8 +186,9 @@ struct STFTLoss
 end
 
 function STFTLoss(target::AbstractVector; nffts = (512, 1024, 2048, 4096), floor_db = -80, fs = 0,
-                  noise_halfwidth = 0, max_hz = Inf)
-    (noise_halfwidth > 0 || isfinite(max_hz)) && fs <= 0 && throw(ArgumentError("a noise floor or max_hz needs fs"))
+                  noise_halfwidth = 0, max_hz = Inf, span_edges = (), span_t0 = 0.0)
+    (noise_halfwidth > 0 || isfinite(max_hz) || !isempty(span_edges)) && fs <= 0 &&
+        throw(ArgumentError("a noise floor, max_hz or span_edges needs fs"))
     res = Resolution[]  # abstract element type: plans differ per FFTW version
     density = nothing
     if noise_halfwidth > 0
@@ -200,7 +206,18 @@ function STFTLoss(target::AbstractVector; nffts = (512, 1024, 2048, 4096), floor
         eps = maximum(mags) * 10.0^(floor_db / 20)
         fl = density === nothing ? zeros(nfft ÷ 2 + 1) : floor_at(density, nfft, sum(abs2, win))
         nbins = isfinite(max_hz) ? clamp(floor(Int, max_hz * nfft / fs) + 1, 1, nfft ÷ 2 + 1) : nfft ÷ 2 + 1
-        push!(res, Resolution(nfft, nbins, hop, win, fwd, bwd, log.(mags .+ eps), eps, fl, zeros(nfft),
+        m = size(mags, 2)
+        fw = ones(m)
+        if !isempty(span_edges)
+            bounds = (-Inf, span_edges..., Inf)
+            span = [findlast(b -> b <= ((j - 1) * hop + nfft / 2) / fs - span_t0, bounds[1:end-1]) for j in 1:m]
+            present = unique(span)
+            for sp in present
+                idx = findall(==(sp), span)
+                fw[idx] .= m / (length(present) * length(idx))
+            end
+        end
+        push!(res, Resolution(nfft, nbins, hop, win, fwd, bwd, log.(mags .+ eps), eps, fw, fl, zeros(nfft),
                               zeros(ComplexF64, nfft ÷ 2 + 1), zeros(ComplexF64, nfft),
                               zeros(ComplexF64, nfft)))
     end
@@ -283,6 +300,7 @@ function stft_loss_grad!(dy, L::STFTLoss, y)
         fill!(G, 0.0im)
         for j in 1:m
             o = (j - 1) * r.hop
+            sj = scale * r.frame_w[j]
             @inbounds for t in 1:r.nfft
                 buf[t] = r.window[t] * y[o+t]
             end
@@ -290,9 +308,9 @@ function stft_loss_grad!(dy, L::STFTLoss, y)
             @inbounds for k in 1:nb
                 a = hypot(abs(X[k]), r.floor[k])
                 d = log(a + r.eps) - r.target[k, j]
-                total += abs(d) * scale
+                total += abs(d) * sj
                 if dy !== nothing
-                    G[k] = a > 0 ? (sign(d) * scale / (a + r.eps)) * (X[k] / a) : 0.0im
+                    G[k] = a > 0 ? (sign(d) * sj / (a + r.eps)) * (X[k] / a) : 0.0im
                 end
             end
             if dy !== nothing

@@ -101,14 +101,16 @@ function row_start(r, kind)
     return (kind >= 2 ? ap : 0.01as), as, (kind == 3 ? max(ab, 1e-3as) : 0.01as), z(φp), z(φb), false
 end
 
-function prepare(note, vel)
+# `maxdur`: window length (s, up to the fade); `span_edges`: G2's time weighting of the STFT
+# frames (T-038's audio-domain check), times from the onset
+function prepare(note, vel; maxdur = MAXDUR, span_edges = ())
     x, fs48 = read_wav(joinpath(SAMPLES, "$(note)v$(vel).wav"))
     k = note_midi(note)
     L = size(x, 1)
     ons = [find_onset(view(x, :, c), fs48) for c in 1:2]
     s0 = max(1, minimum(ons) - round(Int, PRE * fs48))
     stop = L - round(Int, min(2fs48, 0.3L))
-    n48 = min(round(Int, MAXDUR * fs48), stop - s0 + 1)
+    n48 = min(round(Int, min(maxdur, 1e4) * fs48), stop - s0 + 1)
     T = tables()
     sel(r, c) = r["note"] == note && r["velocity"] == string(vel) && r["channel"] == string(c)
     rows = [filter(r -> sel(r, c), T.partials) for c in 1:2]
@@ -174,7 +176,7 @@ function prepare(note, vel)
     nffts = (Nmax ÷ 8, Nmax ÷ 4, Nmax ÷ 2, Nmax)
     P = NoteProblem(targets, cfg; nffts, peaks = (peak_n, peak_f), fs = Float64(rate),
                     noise_halfwidth = 0.5 * f0, max_hz = fmax + 0.5 * f0, mask = law_mask_joint(cfg; fix_B),
-                    freq_weight = fix_B ? 0.0 : 1e-2)
+                    freq_weight = fix_B ? 0.0 : 1e-2, span_edges, span_t0 = (sum(ons) / 2 - s0) / fs48)
     # baseline: T-006's per-partial fits of each channel rendered as they are
     t006 = zeros(2)
     for c in 1:2

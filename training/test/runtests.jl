@@ -103,4 +103,5 @@ end
     include("keyboardfit.jl")
     include("datasets.jl")
     include("noteanalysis.jl")
+    include("tailfit.jl")
 end
