@@ -85,3 +85,90 @@ One row per sample, channel, fit and partial. Times are from the start of the fi
 | `a_b_db`, `beat_hz`, `phi_b` | its partner at $f_n$ + `beat_hz`, same rate `sigma_s` |
 | `env_err_db` | RMS dB difference of the partial's envelope, model vs recording, where the recording is 6 dB above its floor |
 | `f0_hz`, `B`, `t0_ms`, `tau_ms`, `loss` | the note's $f_0$, $B$, onset and rise time of the onset gate, final loss |
+
+## T-037 — the keyboard-wide fit (t037_samples.csv, t037_partials.csv, t037_curves.toml)
+
+`InstrumentsTraining.KeyboardFit`: 30 keys × velocity layers 4, 8, 12, 16 (A0 v4 left out:
+T-006 mis-tracked both mics), both mics jointly with shared frequencies, rates and beats;
+stage A fits each sample with its own decay laws, stage B with the decay laws as curves over
+the key. Method and results: `docs/backlog/t-037-keyboard-wide-differentiable-fit.md`.
+Regenerate (about 7 hours on four threads):
+
+```sh
+julia --project=training -t 4 training/scripts/t037_fit_keyboard.jl
+```
+
+**t037_samples.csv** — one row per sample and stage (`A`, `B`): `fs_fit` (rate after
+decimation), `window_s`, `npartials`; `loss_ch1/2` (STFT loss per mic of the fit),
+`t006_ch1/2` (the same loss for T-006's per-partial fits of that mic, rendered as they are),
+`env_err_ch1/2` (RMS dB envelope error over all partials from 0.3 s on), `f0_hz`, `B`, the
+decay-law coefficients `alpha_s`, `beta_s`, `alpha_d`, `beta_d` (σ_s = α_s + β_s f²,
+σ_p = σ_s + α_d + β_d f²), onsets `t0_ch1_ms`, `t0_ch2_ms` from the window start.
+
+**t037_partials.csv** — stage B, one row per sample, mic and partial: `f_hz`; prompt
+`a_p_db`, `sigma_p`, `phi_p`; slow `a_s_db`, `sigma_s`, `phi_s`; partner `a_b_db`,
+`beat_hz` (shared by the mics), `phi_b` (phases at the window start).
+
+**t037_curves.toml** — `log_alpha_s`, `log_beta_s`, `log_alpha_d`, `log_beta_d` (natural
+logs): `segments` (quadratics in x = (key − 60)/12, coefficients from x⁰ up, keys < 45 and
+≥ 45) and `values` at keys 21 … 108; `t60_slow_f0`, `t60_prompt_f0`: T60 in seconds at each
+key's $f_0$ (tuning curve of `curves.toml`).
+
+## T-038 — the slow tail beyond 6 s (t038_curves.toml, t038_keys.csv)
+
+`InstrumentsTraining.TailFit`: T-037's model fitted in the **envelope domain** to the whole
+usable length of each sample (up to its measured fade-out), with the spans 0–0.5 s, 0.5–2 s,
+2–6 s and 6 s–end weighted a quarter each (T-007 H8; T-038 itself used 0–2, 2–6, 6 s–end), and **per-partial deviations** of the decay rates for partials
+1–8 as curves over the key (pulled towards the law by a penalty). Checked against the audio
+domain on 7 samples (level-weighted slow T60 of partials 1–8 within 10 %). Method and
+results: `docs/backlog/t-038-slow-tail-beyond-six-seconds.md`. Regenerate (about 5 minutes
+for `fit`, an hour for `audio`; `report` rebuilds the tables from the checkpoints):
+
+```sh
+julia --project=training -t 4 training/scripts/t038_slow_tail.jl fit
+julia --project=training -t 4 training/scripts/t038_slow_tail.jl audio C2v8 C4v8 A4v8 C4v4 C4v12 C4v16 'D#4v8'
+julia --project=training -t 4 training/scripts/t038_slow_tail.jl report
+```
+
+**t038_curves.toml** — as `t037_curves.toml` (the laws `log_alpha_s` … `log_beta_d`,
+`segments` and `values` at keys 21 … 108), plus `dev_slow` and `dev_prompt`: for partials
+`n = 1 … 8`, natural-log factors on σ_s and on the prompt difference (σ_p − σ_s) of partial
+n, with `segments[n]` (same form as the laws) and `values[n]` at keys 21 … 108; partials
+above 8 follow the law. `t60_slow_f0`, `t60_prompt_f0`: the laws alone at each key's $f_0$;
+`t60_slow_partials[key]`, `t60_prompt_partials[key]`: T60 (s) of partials 1 … 8 with the
+deviations (at n·f0); `t60_*_f0_6s`: T-037's for comparison.
+
+**t038_keys.csv** — one row per fitted key: `usable_s` (median seconds from the onset to the
+fade-out), slow and prompt T60 at $f_0$ of T-006 (`_t006`), T-037 (`_t037`), T-038 per sample
+(`_t038_sample`, medians) and T-038's curves (`_t038`); envelope RMS errors (dB, medians over
+partials) 0.3–6 s (`rms_early_*`) and 6 s–end (`rms_tail_*`); median tail excess (recording −
+model after 6 s, dB); `t60_slow_t006fit_full`, `_6s`: T-006's decay fit over the whole length
+and cut at 6 s (only with `report cut`, otherwise NaN).
+
+## T-007 — the reference piano's input (t038_partials.csv)
+
+T-038's stage EB per-sample parameters (the envelope fit with the final curves; phases and
+beat rates from T-037), as the reference piano reads them
+(`InstrumentsTraining.ReferencePiano`, `docs/backlog/t-007-modal-reference-piano.md`).
+Regenerate from T-038's checkpoints (seconds):
+
+```sh
+julia --project=training training/scripts/t007_reference_piano.jl export
+```
+
+One row per sample, mic and partial: `f_hz` (the sample's own $f_n$), `t_on_ms` (the earlier
+mic's onset, ms from T-037's window start), then per component its amplitude in dB and phase
+in radians **at that onset** and its rate: prompt `a_p_db`, `sigma_p`, `phi_p`; slow `a_s_db`,
+`sigma_s`, `phi_s`; partner `a_b_db`, `beat_hz`, `phi_b` (rate `sigma_s`). Full precision.
+Since T-007's H8/H9 these come from T-038's fit rerun with an attack span (spans 0–0.5,
+0.5–2, 2–6 s, 6 s–end a quarter each) and treble levels started from the recording's first
+frame; `t038_curves.toml` and `t038_keys.csv` are from the same run. C7 v8 and A7 v8 stay too
+loud and are left out by the reference (not by this file).
+
+**t007_check.csv** — the reference against the recordings (`t007_reference_piano.jl check`, 1 min):
+one row per sample; envelope RMS dB 0.3–6 s and 6 s–end of T-038's per-sample fit
+(`env_*_t038`), the reference (`env_*_ref`) and the reference without the sample's key
+(`env_*_loo`, F#1, D#3, C4, A4, F#5 only); STFT loss on T-037's 6 s windows (mean of the mics)
+of T-037, T-038, the reference and without the key (`stft_*`); attack level error in dB
+(`attack_*`, model − recording, each partial's peak in the first 0.5 s through
+`partial_envelopes`, level-weighted median; counts the hammer knock in the treble).

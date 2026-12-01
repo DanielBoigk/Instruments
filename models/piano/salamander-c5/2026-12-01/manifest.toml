@@ -1,0 +1,129 @@
+channel_names = ["Salamander mic 1", "Salamander mic 2"]
+channels = 2
+components = ["prompt", "slow", "slow_partner"]
+format = "piano-modal"
+format_version = 1
+license = "CC-BY-4.0"
+max_partials = 60
+max_strings = 3
+model = "measured-modal"
+model_version = "2026-12-01"
+name = "salamander-c5"
+polarisations = 1
+reference_rate_hz = 48000
+units = "SI"
+velocity_layers = 4
+
+[damper]
+damped_t60_s = 0.3
+placeholder = true
+
+[excitation]
+below_first_layer_db_per_decade = 40.0
+kind = "impulse"
+
+[fit]
+commit = "3b1c1613ed21f507c6bf943d7e7eca454cc295ce"
+julia_manifest_sha256 = "c3e55adbae857d67a2e7281dec68ffe2a6b15c651841b4285d07e308a6c7fce9"
+tasks = ["T-006", "T-037", "T-038", "T-007"]
+
+[golden]
+block_sizes = [1, 64, 513]
+max_abs_error_rel_peak = 0.0001
+rate_hz = 48000
+seconds = 2.0
+
+[keys]
+count = 88
+first_midi = 21
+
+[output]
+kind = "re_complex_gain"
+
+[[sources]]
+attribution = "Salamander Grand Piano V3 by Alexander Holm (CC BY 3.0)"
+author = "Alexander Holm"
+license = "CC-BY-3.0"
+name = "Salamander Grand Piano V3"
+sha256 = "ae30854d2cb686f81dbfae3c0475173838b0053454feb28df0ec425fdc64ad1e"
+url = "https://sfzinstruments.github.io/pianos/salamander"
+
+[tensors."curve.cents_et.knots"]
+dtype = "F32"
+shape = [88]
+
+[tensors."curve.cents_et.values"]
+dtype = "F32"
+shape = [88]
+
+[tensors."curve.log10_B.knots"]
+dtype = "F32"
+shape = [88]
+
+[tensors."curve.log10_B.values"]
+dtype = "F32"
+shape = [88]
+
+[tensors."curve.log_alpha_d.knots"]
+dtype = "F32"
+shape = [88]
+
+[tensors."curve.log_alpha_d.values"]
+dtype = "F32"
+shape = [88]
+
+[tensors."curve.log_alpha_s.knots"]
+dtype = "F32"
+shape = [88]
+
+[tensors."curve.log_alpha_s.values"]
+dtype = "F32"
+shape = [88]
+
+[tensors."curve.log_beta_d.knots"]
+dtype = "F32"
+shape = [88]
+
+[tensors."curve.log_beta_d.values"]
+dtype = "F32"
+shape = [88]
+
+[tensors."curve.log_beta_s.knots"]
+dtype = "F32"
+shape = [88]
+
+[tensors."curve.log_beta_s.values"]
+dtype = "F32"
+shape = [88]
+
+[tensors."key.has_damper"]
+dtype = "U8"
+shape = [88]
+
+[tensors."partial.damped_decay"]
+dtype = "F32"
+shape = [88, 3, 60]
+
+[tensors."partial.decay"]
+dtype = "F32"
+shape = [88, 3, 1, 60]
+
+[tensors."partial.excite_db"]
+dtype = "F32"
+shape = [4, 88, 3, 1, 60]
+
+[tensors."partial.freq_hz"]
+dtype = "F32"
+shape = [88, 3, 1, 60]
+
+[tensors."partial.out_gain"]
+dtype = "F32"
+shape = [2, 88, 3, 1, 60, 2]
+
+[tensors."string.n_partials"]
+dtype = "U16"
+shape = [88, 3]
+
+[tensors."velocity.layers"]
+dtype = "F32"
+shape = [4]

@@ -1,0 +1,137 @@
+# Tests of the v1 piano model file (T-015, InstrumentsTraining.PianoModelFile): a small valid
+# model round-trips; every validation rule refuses one broken fixture and writes nothing.
+using InstrumentsTraining.PianoModelFile
+using InstrumentsTraining: write_model, read_model
+using TOML: TOML
+
+const K_, S_, Q_, P_, V_, C_ = 88, 3, 1, 4, 2, 2
+
+function small_piano()
+    np = UInt16[k <= 20 ? 4 : (k <= 70 ? 3 : 2) for k in 1:K_, _ in 1:S_]
+    f = zeros(Float32, K_, S_, Q_, P_); d = zeros(Float32, K_, S_, Q_, P_); dd = zeros(Float32, K_, S_, P_)
+    E = zeros(Float32, V_, K_, S_, Q_, P_); G = zeros(Float32, C_, K_, S_, Q_, P_, 2)
+    for k in 1:K_, s in 1:S_, p in 1:np[k, s]
+        f0 = 27.5 * 2^((k - 1) / 12)
+        f[k, s, 1, p] = p * f0 + 0.1s
+        d[k, s, 1, p] = 0.5 + 0.1p + 0.2s
+        dd[k, s, p] = max(23.0, d[k, s, 1, p])
+        E[:, k, s, 1, p] .= [-20.0, -10.0] .- 3p
+        G[:, k, s, 1, p, 1] .= [0.5, 0.4]; G[:, k, s, 1, p, 2] .= [0.1, -0.2]
+    end
+    t = Dict{String,Array}(
+        "key.has_damper" => UInt8[k + 20 < 90 for k in 1:K_],
+        "string.n_partials" => np, "partial.freq_hz" => f, "partial.decay" => d,
+        "partial.damped_decay" => dd, "partial.excite_db" => E, "partial.out_gain" => G,
+        "velocity.layers" => Float32[40, 100],
+        "curve.cents_et.knots" => Float32.(21:108), "curve.cents_et.values" => zeros(Float32, 88))
+    m = Dict{String,Any}(
+        "format" => "piano-modal", "format_version" => 1, "model" => "measured-modal",
+        "name" => "small", "model_version" => "2026-12-01", "units" => "SI", "reference_rate_hz" => 48000,
+        "keys" => Dict("first_midi" => 21, "count" => 88), "max_strings" => S_, "polarisations" => Q_,
+        "max_partials" => P_, "velocity_layers" => V_, "channels" => C_, "channel_names" => ["l", "r"],
+        "components" => ["prompt", "slow", "slow_partner"],
+        "excitation" => Dict("kind" => "impulse", "below_first_layer_db_per_decade" => 40.0),
+        "output" => Dict("kind" => "re_complex_gain"),
+        "damper" => Dict("placeholder" => true, "damped_t60_s" => 0.3),
+        "license" => "CC-BY-4.0", "sources" => [Dict("name" => "test", "license" => "CC0-1.0")],
+        "fit" => Dict("commit" => "abc", "julia_manifest_sha256" => "def", "tasks" => ["T-015"]),
+        "golden" => Dict("rate_hz" => 48000, "seconds" => 0.01, "max_abs_error_rel_peak" => 1e-4,
+                         "block_sizes" => [1, 64, 513]))
+    g = Dict{String,Array}(
+        "events.sample" => UInt32[0, 0, 100, 200], "events.kind" => UInt8[3, 1, 2, 4],
+        "events.key" => UInt8[0, 60, 60, 0], "events.velocity" => Float32[0, 64.5, 0, 0],
+        "output" => zeros(Float32, 480, 2))
+    return t, m, g
+end
+
+dcopy(x::AbstractDict) = Dict{String,Any}(k => dcopy(v) for (k, v) in x)
+dcopy(x::AbstractVector) = map(dcopy, x)
+dcopy(x::AbstractArray) = copy(x)
+dcopy(x) = x
+
+# (what, mutate!(t, m, g)) — each must be refused
+const BROKEN = [
+    ("missing tensor", "missing tensor `partial.decay`", (t, m, g) -> delete!(t, "partial.decay")),
+    ("wrong dtype", "`key.has_damper` has dtype F32", (t, m, g) -> t["key.has_damper"] = Float32.(t["key.has_damper"])),
+    ("wrong shape", "`velocity.layers` has shape [3], expected [2]", (t, m, g) -> t["velocity.layers"] = Float32[40, 80, 100]),
+    ("unexpected tensor", "unexpected tensor `partial.extra`", (t, m, g) -> t["partial.extra"] = zeros(Float32, 3)),
+    ("curve without values", "curve `cents_et` needs both", (t, m, g) -> delete!(t, "curve.cents_et.values")),
+    ("wrong format", "format must be", (t, m, g) -> m["format"] = "piano"),
+    ("wrong version", "format_version must be 1", (t, m, g) -> m["format_version"] = 0),
+    ("wrong model kind", "model must be", (t, m, g) -> m["model"] = "physical"),
+    ("unknown field", "unknown field `manifest.status`", (t, m, g) -> m["status"] = "draft"),
+    ("unknown sub-field", "unknown field `damper.rule`", (t, m, g) -> m["damper"]["rule"] = "prose"),
+    ("missing field", "missing field `manifest.fit`", (t, m, g) -> delete!(m, "fit")),
+    ("wrong key count", "keys must be", (t, m, g) -> m["keys"]["count"] = 87),
+    ("components count", "components must name", (t, m, g) -> m["components"] = ["a", "b"]),
+    ("excitation kind", "excitation.kind", (t, m, g) -> m["excitation"]["kind"] = "pulse"),
+    ("no licence", "license", (t, m, g) -> m["license"] = ""),
+    ("n_partials 0", "string.n_partials", (t, m, g) -> t["string.n_partials"][5, 1] = 0),
+    ("n_partials > P", "string.n_partials", (t, m, g) -> t["string.n_partials"][5, 1] = 5),
+    ("NaN gain", "partial.out_gain at key 23, string 1, partial 1", (t, m, g) -> t["partial.out_gain"][1, 3, 1, 1, 1, 2] = NaN),
+    ("Inf excitation", "partial.excite_db at key 23, string 1, partial 1", (t, m, g) -> t["partial.excite_db"][2, 3, 1, 1, 1] = Inf),
+    ("decay ≤ 0", "partial.decay at key 30, string 2, partial 1", (t, m, g) -> t["partial.decay"][10, 2, 1, 1] = 0),
+    ("damped below free", "partial.damped_decay at key 30, string 2, partial 1", (t, m, g) -> t["partial.damped_decay"][10, 2, 1] = 0.1),
+    ("frequency at Nyquist", "partial.freq_hz at key 108, string 1, partial 1", (t, m, g) -> t["partial.freq_hz"][88, 1, 1, 1] = 24000),
+    ("non-zero invalid partial", "invalid partial at key 108, string 1, partial 4", (t, m, g) -> t["partial.excite_db"][1, 88, 1, 1, 4] = -3),
+    ("layers not increasing", "velocity.layers", (t, m, g) -> t["velocity.layers"] .= Float32[100, 40]),
+    ("layer above 127", "velocity.layers", (t, m, g) -> t["velocity.layers"] .= Float32[40, 128]),
+    ("has_damper 2", "key.has_damper", (t, m, g) -> t["key.has_damper"][1] = 2),
+    ("golden kind", "has kind 5", (t, m, g) -> g["events.kind"][2] = 5),
+    ("golden key", "has key 10", (t, m, g) -> g["events.key"][2] = 10),
+    ("golden velocity", "note-on 2 has velocity", (t, m, g) -> g["events.velocity"][2] = 0),
+    ("golden order", "time order", (t, m, g) -> g["events.sample"] .= UInt32[0, 300, 100, 200]),
+    ("golden old dtype", "`events.sample` must be U32", (t, m, g) -> g["events.sample"] = Float32.(g["events.sample"])),
+    ("golden output shape", "output must be [480, 2]", (t, m, g) -> g["output"] = zeros(Float32, 479, 2)),
+    ("golden without table", "without a [golden] table", (t, m, g) -> delete!(m, "golden")),
+]
+
+@testset "PianoModelFile v1" begin
+    t, m, g = small_piano()
+    @testset "valid model round-trips" begin
+        mktempdir() do dir
+            write_piano_model(dir; tensors = t, manifest = m, golden = g)
+            r = validate_piano_model(dir)
+            @test r.manifest["format_version"] == 1
+            @test r.manifest["tensors"]["partial.out_gain"]["shape"] == [C_, K_, S_, Q_, P_, 2]
+            for (k, v) in t
+                @test r.tensors[k] == v && eltype(r.tensors[k]) == eltype(v)
+            end
+            for (k, v) in g
+                @test r.golden[k] == v && eltype(r.golden[k]) == eltype(v)
+            end
+        end
+        mktempdir() do dir                       # without golden file and table
+            m2 = dcopy(m); delete!(m2, "golden")
+            write_piano_model(dir; tensors = t, manifest = m2)
+            @test validate_piano_model(dir).golden === nothing
+        end
+    end
+
+    @testset "refused: $what" for (what, why, mutate!) in BROKEN
+        t2, m2, g2 = dcopy(t), dcopy(m), dcopy(g)
+        mutate!(t2, m2, g2)
+        mktempdir() do dir
+            err = try
+                write_piano_model(dir; tensors = t2, manifest = m2, golden = g2); nothing
+            catch e
+                e
+            end
+            @test err isa ArgumentError
+            err isa ArgumentError && (occursin(why, err.msg) || @warn "$what refused for another reason" err.msg)
+            @test err isa ArgumentError && occursin(why, err.msg)
+            @test isempty(readdir(dir))
+        end
+    end
+
+    @testset "refused on disk: manifest [tensors] table differs from the file" begin
+        mktempdir() do dir
+            write_piano_model(dir; tensors = t, manifest = m, golden = g)
+            path = joinpath(dir, "manifest.toml")
+            man = TOML.parsefile(path)
+            man["tensors"]["velocity.layers"]["shape"] = [3]
+            open(io -> TOML.print(io, man; sorted = true), path, "w")
+            @test_throws ArgumentError validate_piano_model(dir)
+        end
+    end
+end

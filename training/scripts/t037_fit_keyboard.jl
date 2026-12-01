@@ -3,22 +3,26 @@
 #   julia --project=training -t 4 training/scripts/t037_fit_keyboard.jl            # stages A and B
 #   julia --project=training -t 4 training/scripts/t037_fit_keyboard.jl A          # stage A only
 #   julia --project=training -t 4 training/scripts/t037_fit_keyboard.jl B          # B from A's checkpoint
+#   julia --project=training -t 4 training/scripts/t037_fit_keyboard.jl B0B        # B from B0's checkpoint
+#   julia --project=training -t 4 training/scripts/t037_fit_keyboard.jl BR         # resume B (saved every 25 steps)
 #   julia --project=training -t 4 training/scripts/t037_fit_keyboard.jl time       # cost per register
 #
 # Each sample's model has every partial up to the highest T-006 fitted at either mic (gaps
 # start 6 dB above the floor). Samples: all 30 keys × layers 4, 8, 12, 16 (E3), both mics jointly (E2), each key decimated
 # to the lowest of 8/12/16/24/48 kHz that puts its highest fitted partial below 0.35 fs, window
 # as long as the sample allows up to 6 s (E4); STFT frames long enough to resolve the partials. Stage A fits every sample alone with its own
-# decay laws; stage B makes the laws curves over the key (E1, E5) and fits all samples at once.
+# decay laws; stage B makes the laws curves over the key (E1, E5): B0 re-fits each sample with
+# its laws held at the initial curves, then all samples are fitted at once.
 # Checkpoints go to data/t037/ (not committed), results to training/results/salamander/
 # (t037_samples.csv, t037_partials.csv, t037_curves.toml; CC BY 4.0). The loss only judges the
 # band up to half a partial spacing above the highest partial in the model.
 
 include(joinpath(@__DIR__, "t036_fit_real_note.jl"))       # T-006 tables, start_values (PairFit)
 
-using InstrumentsTraining.NoteAnalysis: median, decay_law, fit_piecewise, eval_piecewise, et_frequency, partial_envelopes
+using InstrumentsTraining.NoteAnalysis: median, decay_model_db, decay_law, fit_piecewise, eval_piecewise, et_frequency, partial_envelopes
 using InstrumentsTraining.KeyboardFit
 using InstrumentsTraining.KeyboardFit: KeyboardFit, coef_index, NCURVE
+using InstrumentsTraining.TailFit: fade_start
 using TOML: TOML
 
 const NAMES37 = [n * string(o) for o in 0:8 for n in ("C", "D#", "F#", "A")
@@ -29,7 +33,8 @@ const RATES = (8_000, 12_000, 16_000, 24_000, 48_000)
 const MAXDUR = 6.0
 const FIX_B_ABOVE = 84          # E1: B from T-006's curve in the top two octaves
 const ITERS_A = 400
-const ITERS_B = 400
+const ITERS_B0 = 150           # per note, laws held at the initial curves
+const ITERS_B = 250
 
 struct Sample
     note::String
@@ -42,6 +47,8 @@ struct Sample
     t006::Vector{Float64}        # T-006's per-partial fits, STFT loss per channel
     ns_ch::Vector{Vector{Int}}   # partials T-006 fitted, per channel
     targets::Vector{Vector{Float64}}   # decimated, per channel
+    repaired::Bool               # a mic ignored or a degenerate T-006 fit rebuilt (stage A reruns)
+    ndegenerate::Int
 end
 
 curve_B(k) = 10^(TOML.parsefile(joinpath(T006, "curves.toml"))["log10_B"]["values"][k-20])
@@ -67,28 +74,71 @@ function pooled_laws(rows, f0, B, kr)
     return [log(max(αs, 1e-3)), log(max(βs, 1e-12)), log(max(αd, 1e-2)), log(max(βd, 1e-12))]
 end
 
-function prepare(note, vel)
+"""
+Start amplitudes and phases of one channel's partial from its T-006 row. T-006's envelope fit
+has degenerate solutions that are harmless as envelopes but not as starts: two loud components
+of one rate in antiphase whose small difference is the partial (they stop cancelling once the
+rates come from a law), or a prompt component of +500 dB decaying in a nanosecond. A row is
+**degenerate** if a component is above full scale, the prompt rate above 100/s, or the loudest
+component more than 20 dB above the row's own level at the onset (they cancel); it then starts
+from that level (slow and prompt components equal, no partner, phases 0).
+"""
+function row_start(r, kind)
+    g(k) = (v = num(r, k); isfinite(v) ? v : NaN)
+    db(k) = (v = g(k); isfinite(v) ? 10^(v / 20) : 0.0)
+    as = db("a_s_db"); σs = g("sigma_s")
+    ap = kind >= 2 ? db("a_p_db") : 0.0; σp = kind >= 2 ? g("sigma_p") : 0.0
+    ab = kind == 3 ? db("a_b_db") : 0.0
+    φp = kind >= 2 ? g("phase") : 0.0
+    φb = kind == 3 ? g("phase_b") : 0.0
+    fb = kind == 3 ? g("beat_hz") : 0.0
+    z(x) = isfinite(x) ? x : 0.0
+    L = decay_model_db(0.0, ap, z(σp), z(φp), as, z(σs), ab, z(fb), z(φb), 0.0)
+    loud = 20log10(max(ap, as, ab, 1e-30))
+    if loud > 0 || (kind >= 2 && z(σp) > 100) || loud - L > 20
+        a = 0.5 * 10^(min(L, -10.0) / 20)
+        return a, a, 0.01a, 0.0, 0.0, true
+    end
+    return (kind >= 2 ? ap : 0.01as), as, (kind == 3 ? max(ab, 1e-3as) : 0.01as), z(φp), z(φb), false
+end
+
+# `maxdur`: window length (s, up to the fade); `span_edges`: G2's time weighting of the STFT
+# frames (T-038's audio-domain check), times from the onset; `fade`: stop where the sample's
+# measured fade-out begins if that is earlier (T-038, G7; `TailFit.fade_start`)
+function prepare(note, vel; maxdur = MAXDUR, span_edges = (), fade = false)
     x, fs48 = read_wav(joinpath(SAMPLES, "$(note)v$(vel).wav"))
     k = note_midi(note)
     L = size(x, 1)
     ons = [find_onset(view(x, :, c), fs48) for c in 1:2]
     s0 = max(1, minimum(ons) - round(Int, PRE * fs48))
     stop = L - round(Int, min(2fs48, 0.3L))
-    n48 = min(round(Int, MAXDUR * fs48), stop - s0 + 1)
+    if fade
+        f = fade_start(x, fs48)
+        f === nothing || (stop = min(stop, f))
+    end
+    n48 = min(round(Int, min(maxdur, 1e4) * fs48), stop - s0 + 1)
     T = tables()
     sel(r, c) = r["note"] == note && r["velocity"] == string(vel) && r["channel"] == string(c)
     rows = [filter(r -> sel(r, c), T.partials) for c in 1:2]
     nrs = [only(filter(r -> sel(r, c), T.notes)) for c in 1:2]
     kr = only(filter(r -> r["note"] == note, T.keys))
+    floors = [median([num(r, "floor_db") for r in rows[c]]) for c in 1:2]
+    # a mic whose T-006 f0 is > 20 cent off its key's median was mis-tracked (its partial
+    # numbers are shifted): its rows are not used; both mis-tracked: the sample is left out
+    tracked = [abs(cents(num(nrs[c], "f0_hz"), num(kr, "f0_hz"))) <= 20 for c in 1:2]
+    any(tracked) || return nothing
+    rows = [tracked[c] ? rows[c] : empty(rows[c]) for c in 1:2]
     fitted = [[parse(Int, r["n"]) for r in rows[c] if r["kind"] != "0"] for c in 1:2]
     ns = collect(1:maximum(union(fitted...)))     # every partial up to the highest T-006 fitted
-    floors = [median([num(r, "floor_db") for r in rows[c]]) for c in 1:2]
-    f0 = sum(num(r, "f0_hz") for r in nrs) / 2
-    Bs = [num(r, "B") for r in nrs if num(r, "B") > 0]
+    f0 = sum(num(nrs[c], "f0_hz") for c in 1:2 if tracked[c]) / count(tracked)
+    Bs = [num(nrs[c], "B") for c in 1:2 if tracked[c] && num(nrs[c], "B") > 0]
     fix_B = k > FIX_B_ABOVE || isempty(Bs)
     B = fix_B ? curve_B(k) : sum(Bs) / length(Bs)
+    # at 48 kHz nothing is decimated: there only Nyquist limits (C8's 4th partial is at 17.7 kHz)
+    ns = filter(n -> n * f0 * sqrt(1 + B * n^2) < 0.45 * fs48, ns)
     fmax = maximum(n * f0 * sqrt(1 + B * n^2) for n in ns) + 10
-    rate = first(r for r in RATES if fmax < 0.35r)
+    rate = something(findfirst(r -> fmax < 0.35r, RATES[1:end-1]), length(RATES))
+    rate = RATES[rate]
     D = round(Int, fs48 / rate)
     targets = [decimate(Float64.(x[s0:s0+n48-1, c]), D) for c in 1:2]
     cfg = JointConfig(Float64(rate), ns, 2)
@@ -100,6 +150,7 @@ function prepare(note, vel)
         θ[joint_index(cfg, 0, :tau; ch = c)] = log(1.0)
     end
     peak_n = Int[]; peak_f = Float64[]
+    ndeg = 0
     for (i, n) in enumerate(ns)
         rs = [findfirst(r -> r["n"] == string(n), rows[c]) for c in 1:2]
         beats = [num(rows[c][rs[c]], "beat_hz") for c in 1:2 if rs[c] !== nothing && rows[c][rs[c]]["kind"] == "3"]
@@ -113,11 +164,8 @@ function prepare(note, vel)
                 a = 2 * 10^((r === nothing ? floors[c] : num(r, "floor_db")) / 20)   # 6 dB above the floor
                 ap, as, ab, φp, φb = a, a, a, 0.0, 0.0
             else
-                as = 10^(num(r, "a_s_db") / 20)
-                ap = kind >= 2 ? 10^(num(r, "a_p_db") / 20) : 0.01as
-                ab = kind == 3 ? max(10^(num(r, "a_b_db") / 20), 1e-3as) : 0.01as
-                φp = kind >= 2 ? num(r, "phase") : 0.0
-                φb = kind == 3 ? num(r, "phase_b") : 0.0
+                ap, as, ab, φp, φb, degenerate = row_start(r, kind)
+                ndeg += degenerate
                 fsum += num(r, "f_hz"); fn += 1
             end
             θ[joint_index(cfg, i, :ap; ch = c)] = log(ap)
@@ -134,7 +182,7 @@ function prepare(note, vel)
     nffts = (Nmax ÷ 8, Nmax ÷ 4, Nmax ÷ 2, Nmax)
     P = NoteProblem(targets, cfg; nffts, peaks = (peak_n, peak_f), fs = Float64(rate),
                     noise_halfwidth = 0.5 * f0, max_hz = fmax + 0.5 * f0, mask = law_mask_joint(cfg; fix_B),
-                    freq_weight = fix_B ? 0.0 : 1e-2)
+                    freq_weight = fix_B ? 0.0 : 1e-2, span_edges, span_t0 = (sum(ons) / 2 - s0) / fs48)
     # baseline: T-006's per-partial fits of each channel rendered as they are
     t006 = zeros(2)
     for c in 1:2
@@ -143,7 +191,8 @@ function prepare(note, vel)
         PairFit.render_recurrence!(y, pack(st.t006), st.cfg)
         t006[c] = NoteFit.stft_loss(P.stfts[c], y)
     end
-    return Sample(note, k, vel, Float64(rate), n48 / fs48, P, θ, t006, fitted, targets)
+    return Sample(note, k, vel, Float64(rate), n48 / fs48, P, θ, t006, fitted, targets,
+                  !all(tracked) || ndeg > 0, ndeg)
 end
 
 # ---------------------------------------------------------------------------------------
@@ -200,14 +249,69 @@ function initial_curves(samples, θs)
     return Θc
 end
 
-function stage_b(samples, θA; iters = ITERS_B)
+"""
+B0: every note re-fitted with its laws held at the initial curves, from whichever start is
+better at those laws: its stage A values or its T-006 start (a stage A fit whose laws
+collapsed has amplitudes that do not fit sane laws at all).
+"""
+function stage_b0(samples, θA, Θc; iters = ITERS_B0)
+    θs = Vector{Vector{Float64}}(undef, length(samples))
+    fromA = falses(length(samples))
+    done = Threads.Atomic{Int}(0)
+    t0 = time()
+    Threads.@threads :greedy for j in sortperm([-cost(s) for s in samples])
+        s = samples[j]
+        cl = curve_laws(Θc, s.key)
+        a = copy(θA[j]); a[3:6] .= cl
+        b = copy(s.θ0); b[3:6] .= cl
+        fromA[j] = NoteFit.loss(s.P, a) <= NoteFit.loss(s.P, b)
+        θ = fromA[j] ? a : b
+        keep = copy(s.P.mask)
+        s.P.mask[3:6] .= 0
+        fit!(θ, s.P; iters, lr = 0.03)
+        s.P.mask .= keep
+        θs[j] = θ
+        Threads.atomic_add!(done, 1)
+        done[] % 20 == 0 && (@printf("stage B0: %d/%d (%.0f s)\n", done[], length(samples), time() - t0); flush(stdout))
+    end
+    return θs, fromA
+end
+
+const PROGRESS = joinpath(OUT37, "stage_b_progress.txt")   # Θ every 25 steps (restarts)
+
+"""
+Stage B. `start`: `:b0` runs B0 first; `:b0_checkpoint` takes B0 from `stage_b0.csv`;
+`:progress` resumes from the last saved Θ (`stage_b_progress.txt`; Adam's state and the
+learning-rate schedule start afresh for the remaining steps).
+"""
+function stage_b(samples, θA; iters = ITERS_B, start = :b0)
     C = CurveProblem([s.P for s in samples], [s.key for s in samples])
-    Θ = vcat(initial_curves(samples, θA), θA...)
+    Θc = initial_curves(samples, θA)
+    done = 0
+    if start == :progress
+        lines = readlines(PROGRESS)
+        done = parse(Int, lines[1])
+        Θ = parse.(Float64, split(lines[2], ','))
+        @printf("stage B: resuming after step %d\n", done)
+    else
+        if start == :b0
+            θ0, fromA = stage_b0(samples, θA, Θc)
+            save_thetas(joinpath(OUT37, "stage_b0.csv"), samples, θ0)
+            @printf("stage B0: %d of %d notes started from stage A, the rest from T-006\n", count(fromA), length(fromA))
+        else
+            d = load_thetas(joinpath(OUT37, "stage_b0.csv"))
+            θ0 = [d[(s.note, s.vel)] for s in samples]
+        end
+        Θ = vcat(Θc, θ0...)
+    end
     l0 = NoteFit.loss(C, Θ)
     t0 = time()
-    cb(i, Θ, ls) = (i == 1 || i % 25 == 0) &&
-        (@printf("stage B: step %d, loss %.5f (%.0f s)\n", i, ls[1], time() - t0); flush(stdout))
-    fit!(Θ, C; iters, lr = 0.02, callback = cb)
+    function cb(i, Θ, ls)
+        (i == 1 || i % 25 == 0) || return
+        @printf("stage B: step %d, loss %.5f (%.0f s)\n", done + i, ls[1], time() - t0); flush(stdout)
+        i % 25 == 0 && open(io -> (println(io, done + i - 1); println(io, join(Θ, ","))), PROGRESS, "w")
+    end
+    iters - done > 0 && fit!(Θ, C; iters = iters - done, lr = 0.02, callback = cb)
     θB = [note_view(C, Θ, j) for j in eachindex(samples)]
     return Θ, θB, l0, time() - t0
 end
@@ -367,19 +471,32 @@ function main37(args)
     isdir(SAMPLES) || error("Salamander not found in $SAMPLES; run training/scripts/download.jl salamander")
     mode = isempty(args) ? "AB" : args[1]
     mode == "time" && return timing()
-    t = @elapsed samples = [prepare(n, v) for n in NAMES37 for v in LAYERS]
-    @printf("prepared %d samples in %.0f s\n", length(samples), t); flush(stdout)
+    t = @elapsed all_ = [(n, v, prepare(n, v)) for n in NAMES37 for v in LAYERS]
+    left = [(n, v) for (n, v, s) in all_ if s === nothing]
+    samples = Sample[s for (_, _, s) in all_ if s !== nothing]
+    @printf("prepared %d samples in %.0f s; left out (T-006 mis-tracked both mics): %s\n", length(samples), t,
+            join(["$(n)v$v" for (n, v) in left], ", "))
+    @printf("repaired starts: %s (%d degenerate T-006 rows)\n",
+            join(["$(s.note)v$(s.vel)" for s in samples if s.repaired], ", "), sum(s.ndegenerate for s in samples))
+    flush(stdout)
     ckA = joinpath(OUT37, "stage_a.csv")
-    if occursin('A', mode)
+    if mode == "AB" || mode == "A"
         θA, tA = stage_a(samples)
         save_thetas(ckA, samples, θA)
-    else
+    else      # "B": from stage A's checkpoint; "RB": rerun the repaired first; "B0B", "BR": restarts
         d = load_thetas(ckA)
         θA = [d[(s.note, s.vel)] for s in samples]
         tA = [NaN]
+        if mode == "RB"
+            js = findall(s -> s.repaired, samples)
+            θr, _ = stage_a(samples[js])
+            θA[js] .= θr
+            save_thetas(ckA, samples, θA)
+        end
     end
     occursin('B', mode) || return
-    Θ, θB, l0, tB = stage_b(samples, θA)
+    start = mode == "B0B" ? :b0_checkpoint : mode == "BR" ? :progress : :b0
+    Θ, θB, l0, tB = stage_b(samples, θA; start)
     save_thetas(joinpath(OUT37, "stage_b.csv"), samples, θB)
     rows = report(samples, θA, θB, Θ, tA, tB)
     curve_table(Θ)

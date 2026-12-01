@@ -1,0 +1,255 @@
+"""
+    PianoModelFile
+
+The piano model file, `format = "piano-modal"`, `format_version = 1`, `model = "measured-modal"`
+(T-015; spec on docs/architecture/piano-model-file.md). [`write_piano_model`](@ref) validates and
+writes a directory through `write_model`; [`validate_piano_model`](@ref) checks one on disk. The
+Rust reader (`crates/model-format`) applies the same rules; keep the two lists equal.
+
+Dimensions: K = 88 keys, S = `max_strings` (the fitted components), Q = `polarisations`,
+P = `max_partials`, V = `velocity_layers`, C = `channels`. Shapes are Julia shapes
+(row-major on disk, see the package docs).
+"""
+module PianoModelFile
+
+using ..InstrumentsTraining: write_model, read_model, tensor_list, DTYPE_NAMES
+
+export write_piano_model, validate_piano_model, validate_piano, PIANO_FORMAT_VERSION
+
+const PIANO_FORMAT = "piano-modal"
+const PIANO_FORMAT_VERSION = 1
+const PIANO_MODEL_KIND = "measured-modal"
+const FIRST_MIDI = 21
+const NKEYS = 88
+
+# Manifest fields: name => required. Unknown fields are refused (as Rust's deny_unknown_fields).
+const TOP_FIELDS = Dict(
+    "format" => true, "format_version" => true, "model" => true, "name" => true,
+    "model_version" => true, "units" => true, "reference_rate_hz" => true, "keys" => true,
+    "max_strings" => true, "polarisations" => true, "max_partials" => true,
+    "velocity_layers" => true, "channels" => true, "channel_names" => true,
+    "components" => true, "excitation" => true, "output" => true, "damper" => true,
+    "license" => true, "sources" => true, "fit" => true, "golden" => false, "tensors" => true)
+const SUB_FIELDS = Dict(
+    "keys" => Dict("first_midi" => true, "count" => true),
+    "excitation" => Dict("kind" => true, "below_first_layer_db_per_decade" => true),
+    "output" => Dict("kind" => true),
+    "damper" => Dict("placeholder" => true, "damped_t60_s" => false),
+    "fit" => Dict("commit" => true, "julia_manifest_sha256" => true, "tasks" => true, "loss" => false),
+    "golden" => Dict("rate_hz" => true, "seconds" => true, "max_abs_error_rel_peak" => true,
+                     "block_sizes" => true))
+const SOURCE_FIELDS = Dict("name" => true, "license" => true, "author" => false, "url" => false,
+                           "sha256" => false, "attribution" => false)
+
+const ON, OFF, PEDAL_DOWN, PEDAL_UP = 1, 2, 3, 4
+
+invalid(msg) = throw(ArgumentError("piano model v1: " * msg))
+
+function check_fields(d, spec, where)
+    d isa AbstractDict || invalid("`$where` must be a table")
+    for k in keys(d)
+        haskey(spec, k) || invalid("unknown field `$where.$k`")
+    end
+    for (k, req) in spec
+        req && !haskey(d, k) && invalid("missing field `$where.$k`")
+    end
+end
+
+num(x) = x isa Real && !(x isa Bool)
+posint(x) = x isa Integer && num(x) && x > 0
+posreal(x) = num(x) && isfinite(x) && x > 0
+str(x) = x isa AbstractString && !isempty(strip(x))
+strings(x, n) = x isa AbstractVector && length(x) == n && all(str, x)
+
+function check_manifest_v1(m)
+    check_fields(m, TOP_FIELDS, "manifest")
+    for (k, spec) in SUB_FIELDS
+        haskey(m, k) && check_fields(m[k], spec, k)
+    end
+    m["format"] == PIANO_FORMAT || invalid("format must be \"$PIANO_FORMAT\", got $(repr(m["format"]))")
+    m["format_version"] == PIANO_FORMAT_VERSION ||
+        invalid("format_version must be $PIANO_FORMAT_VERSION, got $(repr(m["format_version"]))")
+    m["model"] == PIANO_MODEL_KIND || invalid("model must be \"$PIANO_MODEL_KIND\", got $(repr(m["model"]))")
+    str(m["name"]) && str(m["model_version"]) || invalid("name and model_version must be non-empty strings")
+    m["units"] == "SI" || invalid("units must be \"SI\"")
+    posint(m["reference_rate_hz"]) || invalid("reference_rate_hz must be a positive integer")
+    m["keys"]["first_midi"] == FIRST_MIDI && m["keys"]["count"] == NKEYS ||
+        invalid("keys must be first_midi = $FIRST_MIDI, count = $NKEYS")
+    for k in ("max_strings", "polarisations", "max_partials", "velocity_layers", "channels")
+        posint(m[k]) || invalid("$k must be a positive integer")
+    end
+    strings(m["channel_names"], m["channels"]) || invalid("channel_names must name each of the `channels`")
+    strings(m["components"], m["max_strings"]) || invalid("components must name each of the `max_strings`")
+    m["excitation"]["kind"] == "impulse" || invalid("excitation.kind must be \"impulse\"")
+    x = m["excitation"]["below_first_layer_db_per_decade"]
+    num(x) && isfinite(x) && x >= 0 || invalid("excitation.below_first_layer_db_per_decade must be finite and ≥ 0")
+    m["output"]["kind"] == "re_complex_gain" || invalid("output.kind must be \"re_complex_gain\"")
+    m["damper"]["placeholder"] isa Bool || invalid("damper.placeholder must be a boolean")
+    haskey(m["damper"], "damped_t60_s") && !posreal(m["damper"]["damped_t60_s"]) &&
+        invalid("damper.damped_t60_s must be positive")
+    str(m["license"]) || invalid("license must be a non-empty string")
+    (m["sources"] isa AbstractVector && !isempty(m["sources"])) || invalid("sources must be a non-empty list")
+    for s in m["sources"]
+        check_fields(s, SOURCE_FIELDS, "sources[]")
+        str(s["name"]) && str(s["license"]) || invalid("every source needs a name and a licence")
+    end
+    f = m["fit"]
+    str(f["commit"]) && str(f["julia_manifest_sha256"]) || invalid("fit.commit and fit.julia_manifest_sha256 must be strings")
+    f["tasks"] isa AbstractVector && all(str, f["tasks"]) || invalid("fit.tasks must be a list of strings")
+    if haskey(m, "golden")
+        g = m["golden"]
+        posint(g["rate_hz"]) || invalid("golden.rate_hz must be a positive integer")
+        posreal(g["seconds"]) || invalid("golden.seconds must be positive")
+        posreal(g["max_abs_error_rel_peak"]) || invalid("golden.max_abs_error_rel_peak must be positive")
+        g["block_sizes"] isa AbstractVector && !isempty(g["block_sizes"]) && all(posint, g["block_sizes"]) ||
+            invalid("golden.block_sizes must be a non-empty list of positive integers")
+    end
+end
+
+"The tensors v1 expects (besides `curve.*`): name => (eltype, Julia shape)."
+function expected_tensors(m)
+    K, S, Q, P = NKEYS, m["max_strings"], m["polarisations"], m["max_partials"]
+    V, C = m["velocity_layers"], m["channels"]
+    return Dict(
+        "key.has_damper" => (UInt8, (K,)),
+        "string.n_partials" => (UInt16, (K, S)),
+        "partial.freq_hz" => (Float32, (K, S, Q, P)),
+        "partial.decay" => (Float32, (K, S, Q, P)),
+        "partial.damped_decay" => (Float32, (K, S, P)),
+        "partial.excite_db" => (Float32, (V, K, S, Q, P)),
+        "partial.out_gain" => (Float32, (C, K, S, Q, P, 2)),
+        "velocity.layers" => (Float32, (V,)))
+end
+
+curve_part(name) = (m = match(r"^curve\.([A-Za-z0-9_]+)\.(knots|values)$", name); m === nothing ? nothing : (m[1], m[2]))
+
+function check_structure(m, tensors)
+    exp = expected_tensors(m)
+    for (name, (T, shape)) in exp
+        haskey(tensors, name) || invalid("missing tensor `$name`")
+        A = tensors[name]
+        eltype(A) == T || invalid("tensor `$name` has dtype $(DTYPE_NAMES[eltype(A)]), expected $(DTYPE_NAMES[T])")
+        size(A) == shape || invalid("tensor `$name` has shape $(collect(size(A))), expected $(collect(shape))")
+    end
+    curves = Dict{String,Dict{String,Any}}()
+    for (name, A) in tensors
+        haskey(exp, name) && continue
+        c = curve_part(name)
+        c === nothing && invalid("unexpected tensor `$name`")
+        get!(curves, c[1], Dict{String,Any}())[c[2]] = A
+    end
+    for (c, d) in curves
+        haskey(d, "knots") && haskey(d, "values") || invalid("curve `$c` needs both knots and values")
+        kn, va = d["knots"], d["values"]
+        eltype(kn) == Float32 && eltype(va) == Float32 || invalid("curve `$c` must be F32")
+        ndims(kn) == 1 && size(kn) == size(va) && length(kn) >= 2 || invalid("curve `$c`: knots and values must be equal-length vectors (≥ 2)")
+        all(isfinite, kn) && all(isfinite, va) && issorted(kn; lt = <=) || invalid("curve `$c`: knots strictly increasing, all finite")
+    end
+    tensor_list(tensors) == m["tensors"] || invalid("the manifest's [tensors] table does not match model.safetensors")
+end
+
+function check_values(m, t)
+    S, Q, P = m["max_strings"], m["polarisations"], m["max_partials"]
+    nyq = m["reference_rate_hz"] / 2
+    all(x -> x in (0x00, 0x01), t["key.has_damper"]) || invalid("key.has_damper must be 0 or 1")
+    np = t["string.n_partials"]
+    all(n -> 1 <= n <= P, np) || invalid("string.n_partials must be in 1…$P")
+    f, d, dd = t["partial.freq_hz"], t["partial.decay"], t["partial.damped_decay"]
+    E, G = t["partial.excite_db"], t["partial.out_gain"]
+    for k in 1:NKEYS, s in 1:S
+        n = np[k, s]
+        for p in 1:P
+            valid = p <= n
+            where = "key $(FIRST_MIDI + k - 1), string $s, partial $p"
+            if valid
+                for q in 1:Q
+                    0 < f[k, s, q, p] < nyq || invalid("partial.freq_hz at $where is $(f[k, s, q, p]); must be in (0, $nyq)")
+                    d[k, s, q, p] > 0 && isfinite(d[k, s, q, p]) || invalid("partial.decay at $where must be positive")
+                    dd[k, s, p] >= d[k, s, q, p] || invalid("partial.damped_decay at $where is below the free decay")
+                end
+                isfinite(dd[k, s, p]) || invalid("partial.damped_decay at $where must be finite")
+                all(isfinite, view(E, :, k, s, :, p)) || invalid("partial.excite_db at $where must be finite")
+                all(isfinite, view(G, :, k, s, :, p, :)) || invalid("partial.out_gain at $where must be finite")
+            else
+                (all(iszero, view(f, k, s, :, p)) && all(iszero, view(d, k, s, :, p)) && iszero(dd[k, s, p]) &&
+                 all(iszero, view(E, :, k, s, :, p)) && all(iszero, view(G, :, k, s, :, p, :))) ||
+                    invalid("invalid partial at $where (beyond n_partials) must be zero in every table")
+            end
+        end
+    end
+    L = t["velocity.layers"]
+    all(v -> 0 < v <= 127, L) && all(diff(L) .> 0) || invalid("velocity.layers must increase strictly within (0, 127]")
+end
+
+function check_golden(m, g)
+    haskey(m, "golden") || invalid("golden.safetensors without a [golden] table in the manifest")
+    spec = Dict("events.sample" => UInt32, "events.kind" => UInt8, "events.key" => UInt8,
+                "events.velocity" => Float32, "output" => Float32)
+    for (name, T) in spec
+        haskey(g, name) || invalid("golden: missing tensor `$name`")
+        eltype(g[name]) == T || invalid("golden: `$name` must be $(DTYPE_NAMES[T])")
+    end
+    for name in keys(g)
+        haskey(spec, name) || invalid("golden: unexpected tensor `$name`")
+    end
+    ns, kind, key, vel = g["events.sample"], g["events.kind"], g["events.key"], g["events.velocity"]
+    E = length(ns)
+    all(x -> ndims(x) == 1 && length(x) == E, (ns, kind, key, vel)) || invalid("golden: event columns must be vectors of one length")
+    N = round(Int, m["golden"]["rate_hz"] * m["golden"]["seconds"])
+    size(g["output"]) == (N, m["channels"]) || invalid("golden: output must be [$N, $(m["channels"])], got $(collect(size(g["output"])))")
+    all(isfinite, g["output"]) || invalid("golden: output must be finite")
+    issorted(ns) || invalid("golden: events must be in time order")
+    all(<(N), ns) || invalid("golden: event beyond the output")
+    for i in 1:E
+        kind[i] in (ON, OFF, PEDAL_DOWN, PEDAL_UP) || invalid("golden: event $i has kind $(kind[i])")
+        if kind[i] in (ON, OFF)
+            FIRST_MIDI <= key[i] < FIRST_MIDI + NKEYS || invalid("golden: event $i has key $(key[i])")
+        end
+        kind[i] == ON && !(0 < vel[i] <= 127) && invalid("golden: note-on $i has velocity $(vel[i])")
+    end
+end
+
+"""
+    validate_piano(manifest, tensors, golden = nothing)
+
+Check a v1 piano model (manifest with its `[tensors]` table, model tensors, optional golden
+tensors) against the format; throws `ArgumentError` on the first violation.
+"""
+function validate_piano(manifest, tensors, golden = nothing)
+    check_manifest_v1(manifest)
+    check_structure(manifest, tensors)
+    check_values(manifest, tensors)
+    golden === nothing ? (haskey(manifest, "golden") && invalid("[golden] table without golden.safetensors")) :
+        check_golden(manifest, golden)
+    return nothing
+end
+
+"""
+    write_piano_model(dir; tensors, manifest, golden = nothing)
+
+Validate and write a v1 piano model directory. `manifest` is without `[tensors]`
+(generated); `golden` holds `events.sample` (U32, 0-based), `events.kind` (U8: 1 note-on,
+2 note-off, 3 pedal down, 4 pedal up), `events.key` (U8, MIDI; 0 for pedal events),
+`events.velocity` (F32) and `output` [N, C] (F32). Nothing is written if a check fails.
+"""
+function write_piano_model(dir::AbstractString; tensors, manifest, golden = nothing)
+    full = Dict{String,Any}(String(k) => v for (k, v) in manifest)
+    haskey(full, "tensors") && invalid("`tensors` is generated; leave it out of the manifest")
+    full["tensors"] = tensor_list(tensors)
+    validate_piano(full, tensors, golden)
+    return write_model(dir; tensors, manifest, golden)
+end
+
+"""
+    validate_piano_model(dir) -> (; tensors, manifest, golden)
+
+Read a model directory and validate it as a v1 piano model (also that the manifest's
+`[tensors]` table equals the file's header); throws `ArgumentError` if it fails.
+"""
+function validate_piano_model(dir::AbstractString)
+    r = read_model(dir)
+    validate_piano(r.manifest, r.tensors, r.golden)
+    return r
+end
+
+end # module

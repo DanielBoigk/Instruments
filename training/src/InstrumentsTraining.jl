@@ -154,11 +154,14 @@ function read_model(dir::AbstractString)
     return (; tensors, manifest, golden)
 end
 
+include("PianoModelFile.jl")
 include("NoteFit.jl")
 include("PairFit.jl")
 include("KeyboardFit.jl")
 include("Wav.jl")
 include("NoteAnalysis.jl")
+include("TailFit.jl")
+include("ReferencePiano.jl")
 include("Datasets.jl")
 
 end # module

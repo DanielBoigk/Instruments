@@ -1,0 +1,588 @@
+"""
+    ReferencePiano
+
+T-007: the modal reference piano. The fitted curves and per-sample parameters of Piano 12
+step 3 expanded to an instrument with 88 keys, rendered offline from an event list; the
+target the Rust engine (T-008) must reproduce (decisions H1–H7 on the T-007 page).
+
+**Modes.** Every key has `npart[k]` partials, each with three components on the model file's
+"string" axis (H2): `1` prompt (at ``f_n``, rate ``σ_p``), `2` slow (at ``f_n``, ``σ_s``),
+`3` the slow partner (at ``f_n + f_b``, ``σ_s``); one polarisation. Each mode is a complex
+one-pole in delta form (as `NoteFit.resonate!`, Piano 13) with one state shared by both
+output channels.
+
+**Excitation and output.** A note-on adds the real excitation ``E(v)`` of each mode to its
+state (an impulse: nothing else of the key changes, so a struck key that still rings keeps
+ringing underneath); channel `c` hears ``\\operatorname{Re}(G_c z)``. ``E`` depends on the
+velocity, ``G_c`` (a complex gain per mic, `out_gain`) does not: with one state per mode, the
+mic ratio cannot depend on how the mode was struck. The fitted per-mic amplitudes
+``A_{L,c}`` of velocity layer ``L`` are factored as ``E_L |G_c|`` in dB (least squares, ``\\sum_c
+\\log|G_c| = 0``); the phase of ``G_c`` is the one of the reference layer (v8).
+
+**Velocity** (H3): ``E`` in dB linear in the MIDI velocity between the layers (`layer_vel`),
+held above the loudest, and the quietest layer times ``(v/v_1)^2`` in amplitude below it.
+
+**Dampers** (H5, placeholder): a released key with a damper, with the pedal up, switches its
+modes to `damped` (T60 `DAMPED_T60` s, or the free rate if that is faster).
+
+Build the tables with [`expand`](@ref), render with [`render_events`](@ref).
+"""
+module ReferencePiano
+
+using ..KeyboardFit: KeyboardFit, JointConfig, nglobal, nper, joint_index
+
+export SampleFit, PianoTables, Event, expand, render_events, excitation_db, onset_s, joint_theta,
+       sample_amplitudes, mode_freq, ON, OFF, PEDAL_DOWN, PEDAL_UP, piano_tensors, golden_events,
+       DAMPED_T60, FIRST_KEY, NKEYS, piano_manifest, golden_tensors
+
+const FIRST_KEY = 21
+const NKEYS = 88
+const NCOMP = 3
+const DAMPED_T60 = 0.3                       # H5 placeholder (s)
+const BELOW_FIRST_DB_PER_DECADE = 40.0       # H3: E(first) + 40 log10(vel / first) below the first layer
+const COMPONENTS = ["prompt", "slow", "slow_partner"]
+const FIRST_UNDAMPED = 90                    # F#6: Yamaha C5, no dampers from here up
+const DB_FLOOR = -200.0
+const REF_ORDER = (8, 12, 16, 4)             # reference layer for phases and beat rates
+const NDEV = 8
+
+"""
+    SampleFit(key, layer, A, fb)
+    SampleFit(key, layer, θ)
+
+One fitted sample: MIDI key, Salamander velocity layer, the complex amplitudes `A[c, s, n]`
+of its components at its onset and its beat rates `fb[n]` ([`sample_amplitudes`](@ref) of a
+T-037 joint θ with 2 channels).
+"""
+struct SampleFit
+    key::Int
+    layer::Int
+    A::Array{ComplexF64,3}
+    fb::Vector{Float64}
+end
+SampleFit(key, layer, θ::AbstractVector{<:Real}) = SampleFit(key, layer, sample_amplitudes(θ)...)
+
+npartials(θ, nch = 2) = (length(θ) - nglobal(nch)) ÷ nper(nch)
+
+"Onset of a fitted sample: the earlier channel's `t0` (s from the window start)."
+onset_s(θ; nch = 2) = minimum(θ[6+2(c-1)+1] for c in 1:nch) / 1000
+
+"""
+    sample_amplitudes(θ; nch = 2, t = onset_s(θ)) -> (A, fb)
+
+Complex amplitudes `A[c, s, n]` of component `s` of partial `n` in channel `c` at time `t` of
+the fit's window (the state a note-on at `t` must produce), and the beat rates `fb[n]`.
+"""
+function sample_amplitudes(θ; nch = 2, t = onset_s(θ))
+    m = npartials(θ, nch)
+    A = zeros(ComplexF64, nch, NCOMP, m)
+    fb = zeros(m)
+    for n in 1:m, c in 1:nch
+        fn, σp, σs, ap, as, ab, φp, φs, φb, b = KeyboardFit.joint_partial(θ, nch, n, n, c)
+        A[c, 1, n] = ap * cis(φp) * exp((-σp + 2π * im * fn) * t)
+        A[c, 2, n] = as * cis(φs) * exp((-σs + 2π * im * fn) * t)
+        A[c, 3, n] = ab * cis(φb) * exp((-σs + 2π * im * (fn + b)) * t)
+        fb[n] = b
+    end
+    return A, fb
+end
+
+# ---------------------------------------------------------------------------------------
+# Curves (TOML tables of `curves.toml` and `t038_curves.toml`)
+
+evalseg(segs, k) = (s = only(filter(s -> s["lo"] <= k < s["hi"], segs)); x = (k - 60) / 12;
+                    sum(c * x^(p - 1) for (p, c) in enumerate(s["coeffs"])))
+
+"""
+    Curves(tuning, laws)
+
+`tuning`: T-006's `curves.toml` (`cents_et`, `log10_B`); `laws`: T-038's `t038_curves.toml`
+(`log_alpha_s` … `log_beta_d`, `dev_slow`, `dev_prompt`). Evaluated from the segments (full
+precision), not from the rounded `values`.
+"""
+struct Curves
+    tuning::Dict{String,Any}
+    laws::Dict{String,Any}
+end
+
+f0_of(C::Curves, k) = 440 * exp2((k - 69) / 12 + evalseg(C.tuning["cents_et"]["segments"], k) / 1200)
+B_of(C::Curves, k) = exp10(evalseg(C.tuning["log10_B"]["segments"], k))
+"log α_s, log β_s, log α_d, log β_d at key `k`."
+loglaws(C::Curves, k) = [evalseg(C.laws[n]["segments"], k) for n in ("log_alpha_s", "log_beta_s", "log_alpha_d", "log_beta_d")]
+"Log deviations (slow, prompt) of partial `n` at key `k` (0 above `NDEV`)."
+function logdevs(C::Curves, k, n)
+    n <= NDEV || return (0.0, 0.0)
+    return (evalseg(C.laws["dev_slow"]["segments"][n], k), evalseg(C.laws["dev_prompt"]["segments"][n], k))
+end
+
+mode_freq(f0, B, n) = n * f0 * sqrt(1 + B * n * n)
+
+"Prompt and slow rate of partial `n` at key `k` (1/s)."
+function rates(C::Curves, k, n)
+    la = loglaws(C, k)
+    f = mode_freq(f0_of(C, k), B_of(C, k), n)
+    ds, dp = logdevs(C, k, n)
+    σs = (exp(la[1]) + exp(la[2]) * f^2) * exp(ds)
+    return σs + (exp(la[3]) + exp(la[4]) * f^2) * exp(dp), σs
+end
+
+# ---------------------------------------------------------------------------------------
+# Tables
+
+"""
+The expanded instrument. Arrays over keys `k = 1 … 88` (MIDI `20 + k`), components
+`s = 1 … 3`, partials `n = 1 … pmax`, velocity layers `v`, channels `c`; entries beyond
+`npart[k]` are zero.
+"""
+struct PianoTables
+    fs_ref::Float64
+    layer_vel::Vector{Float64}          # [V] MIDI velocity of each layer
+    layers::Vector{Int}                 # [V] Salamander layer numbers
+    npart::Vector{Int}                  # [K]
+    has_damper::Vector{Bool}            # [K]
+    freq::Array{Float64,3}              # [K, S, P] Hz
+    decay::Array{Float64,3}             # [K, S, P] free rate σ (1/s)
+    damped::Array{Float64,3}            # [K, S, P] rate with the damper down
+    excite_db::Array{Float64,4}         # [V, K, S, P] excitation E in dB
+    out_gain::Array{ComplexF64,4}       # [C, K, S, P] G_c
+end
+
+nchannels(T::PianoTables) = size(T.out_gain, 1)
+pmax(T::PianoTables) = size(T.freq, 3)
+
+# per sampled key: layer → (Edb[s, n], fb[n], A[c, s, n])
+struct KeyFit
+    key::Int
+    Edb::Dict{Int,Matrix{Float64}}      # layer → [S, m_L]
+    Gdb::Array{Float64,3}               # [C, S, m]
+    Gph::Array{Float64,3}               # [C, S, m]
+    fb::Vector{Float64}                 # [m]
+    m::Int
+    resid::Vector{NTuple{2,Float64}}    # factorisation residual (dB) and level below the sample's peak (dB), components above DB_FLOOR + 100
+end
+
+db(x) = max(20log10(abs(x)), DB_FLOOR)
+
+function keyfit(samples::Vector{SampleFit}; nch = 2, factor = :partial)
+    key = samples[1].key
+    amps = Dict(s.layer => (s.A, s.fb) for s in samples)
+    m = maximum(size(a[1], 3) for a in values(amps))
+    factor === :partial && return keyfit_partial(key, amps, m, nch)
+    Edb = Dict(L => [sum(db(A[c, s, n]) for c in 1:nch) / nch for s in 1:NCOMP, n in 1:size(A, 3)]
+               for (L, (A, _)) in amps)
+    Gdb = zeros(nch, NCOMP, m); Gph = zeros(nch, NCOMP, m); fb = zeros(m)
+    resid = NTuple{2,Float64}[]
+    peak = Dict(L => maximum(db, A) for (L, (A, _)) in amps)
+    for n in 1:m
+        Ls = [L for L in keys(amps) if size(amps[L][1], 3) >= n]
+        ref = first(L for L in (REF_ORDER..., sort(Ls)...) if L in Ls)
+        fb[n] = amps[ref][2][n]
+        for s in 1:NCOMP, c in 1:nch
+            Gdb[c, s, n] = sum(db(amps[L][1][c, s, n]) - Edb[L][s, n] for L in Ls) / length(Ls)
+            Gph[c, s, n] = angle(amps[ref][1][c, s, n])
+        end
+        for L in Ls, s in 1:NCOMP, c in 1:nch
+            d = db(amps[L][1][c, s, n])
+            d > DB_FLOOR + 100 && push!(resid, (d - Edb[L][s, n] - Gdb[c, s, n], d - peak[L]))
+        end
+    end
+    return KeyFit(key, Edb, Gdb, Gph, fb, m, resid)
+end
+
+# `factor = :partial`: one excitation per partial and layer, E = the norm of the partial's
+# amplitudes over mics and components; G[c, s] = the reference layer's amplitudes / their norm.
+# Keeps each layer's balance of components (and their cancellations) as the reference layer has it.
+function keyfit_partial(key, amps, m, nch)
+    nrm(A, n) = sqrt(sum(abs2, view(A, :, :, n)))
+    Edb = Dict(L => [db(nrm(A, n)) for s in 1:NCOMP, n in 1:size(A, 3)] for (L, (A, _)) in amps)
+    Gdb = zeros(nch, NCOMP, m); Gph = zeros(nch, NCOMP, m); fb = zeros(m)
+    resid = NTuple{2,Float64}[]
+    peak = Dict(L => maximum(db, A) for (L, (A, _)) in amps)
+    for n in 1:m
+        Ls = [L for L in keys(amps) if size(amps[L][1], 3) >= n]
+        ref = first(L for L in (REF_ORDER..., sort(Ls)...) if L in Ls)
+        fb[n] = amps[ref][2][n]
+        Ar = amps[ref][1]
+        for s in 1:NCOMP, c in 1:nch
+            g = Ar[c, s, n] / nrm(Ar, n)
+            Gdb[c, s, n] = db(g); Gph[c, s, n] = angle(g)
+        end
+        for L in Ls, s in 1:NCOMP, c in 1:nch
+            d = db(amps[L][1][c, s, n])
+            d > DB_FLOOR + 100 && push!(resid, (d - Edb[L][s, n] - Gdb[c, s, n], d - peak[L]))
+        end
+    end
+    return KeyFit(key, Edb, Gdb, Gph, fb, m, resid)
+end
+
+"Layer `L`'s excitation at a key, length `m`: partials the layer lacks follow the nearest louder layer, shifted by the mean difference on the top common partials."
+function fill_partials(Edb::Dict{Int,Matrix{Float64}}, L, m, layers)
+    E = Edb[L]
+    size(E, 2) >= m && return E[:, 1:m]
+    out = zeros(NCOMP, m)
+    out[:, 1:size(E, 2)] .= E
+    louder = [L2 for L2 in sort(collect(keys(Edb))) if L2 > L && size(Edb[L2], 2) > size(E, 2)]
+    src = isempty(louder) ? argmax(L2 -> size(Edb[L2], 2), collect(keys(Edb))) : first(louder)
+    full = fill_partials(Edb, src, m, layers)
+    mc = size(E, 2)
+    top = max(1, mc - 4):mc
+    for s in 1:NCOMP
+        shift = sum(E[s, top] .- full[s, top]) / length(top)
+        out[s, mc+1:m] .= full[s, mc+1:m] .+ shift
+    end
+    return out
+end
+
+"""
+    expand(samples, curves; layers = [4, 8, 12, 16], layer_vel = [40, 60.5, 92.5, 124], fs_ref = 48000)
+
+The 88-key tables from the fitted samples (H3/H4). At sampled keys: `E` per layer and `G` per
+mic by the factorisation above; a missing layer is the reference layer plus the difference
+between the two at the nearest key that has both. Between sampled keys: `E` and `|G|` in dB
+linear over the key per partial number and component, phases and beat rates from the nearer
+key, partial count of the nearer key (partials only the nearer key has keep its values).
+Frequencies from the tuning and ``B`` curves, rates from the laws and deviations; partials at
+or above `fs_ref/2` are dropped, a partner at or above it is silenced. Also returns the
+per-key factorisation residuals (dB).
+"""
+function expand(samples::Vector{SampleFit}, C::Curves; layers = [4, 8, 12, 16],
+                layer_vel = [40.0, 60.5, 92.5, 124.0], fs_ref = 48000.0, nch = 2, factor = :partial)
+    skeys = sort(unique(s.key for s in samples))
+    kf = Dict(k => keyfit(filter(s -> s.key == k, samples); nch, factor) for k in skeys)
+    # per sampled key, full excitation tables for every layer: [V][S, m]
+    Efull = Dict{Int,Vector{Matrix{Float64}}}()
+    for k in skeys
+        f = kf[k]
+        Efull[k] = Vector{Matrix{Float64}}(undef, length(layers))
+        for (v, L) in enumerate(layers)
+            haskey(f.Edb, L) && (Efull[k][v] = fill_partials(f.Edb, L, f.m, layers))
+        end
+    end
+    for k in skeys, (v, L) in enumerate(layers)
+        isassigned(Efull[k], v) && continue
+        f = kf[k]
+        ref = first(L2 for L2 in (REF_ORDER..., layers...) if haskey(f.Edb, L2))
+        vr = findfirst(==(ref), layers)
+        near = argmin(k2 -> (abs(k2 - k), k2), [k2 for k2 in skeys if haskey(kf[k2].Edb, L) && haskey(kf[k2].Edb, ref)])
+        base = Efull[k][vr]
+        out = copy(base)
+        d = Efull[near][v] .- Efull[near][vr]
+        for n in axes(out, 2)
+            out[:, n] .+= n <= size(d, 2) ? d[:, n] : vec(sum(d; dims = 2)) ./ size(d, 2)
+        end
+        Efull[k][v] = out
+    end
+
+    K, V = NKEYS, length(layers)
+    P = maximum(kf[k].m for k in skeys)
+    npart = zeros(Int, K)
+    freq = zeros(K, NCOMP, P); decay = zeros(K, NCOMP, P); damped = zeros(K, NCOMP, P)
+    excite = fill(DB_FLOOR, V, K, NCOMP, P)
+    gain = zeros(ComplexF64, nch, K, NCOMP, P)
+    has_damper = [FIRST_KEY + i - 1 < FIRST_UNDAMPED for i in 1:K]
+    σd = log(1000) / DAMPED_T60
+    for i in 1:K
+        k = FIRST_KEY + i - 1
+        lo = something(findlast(<=(k), skeys), 1)
+        hi = something(findfirst(>=(k), skeys), length(skeys))
+        k1, k2 = skeys[lo], skeys[hi]
+        w = k1 == k2 ? 0.0 : (k - k1) / (k2 - k1)
+        near = w <= 0.5 ? k1 : k2
+        far = near == k1 ? k2 : k1
+        m = kf[near].m
+        f0 = f0_of(C, k); B = B_of(C, k)
+        for n in 1:m
+            fn = mode_freq(f0, B, n)
+            fn < fs_ref / 2 || break
+            npart[i] = n
+            σp, σs = rates(C, k, n)
+            fb = kf[near].fb[n]
+            both = n <= kf[far].m
+            lerp(a1, a2) = both ? (k == k1 ? a1 : k == k2 ? a2 : (1 - w) * a1 + w * a2) : (near == k1 ? a1 : a2)
+            for s in 1:NCOMP
+                f = s == 3 ? fn + fb : fn
+                σ = s == 1 ? σp : σs
+                freq[i, s, n] = f
+                decay[i, s, n] = σ
+                damped[i, s, n] = has_damper[i] ? max(σ, σd) : σ
+                for v in 1:V
+                    e1 = n <= kf[k1].m ? Efull[k1][v][s, n] : NaN
+                    e2 = n <= kf[k2].m ? Efull[k2][v][s, n] : NaN
+                    excite[v, i, s, n] = lerp(e1, e2)
+                end
+                for c in 1:nch
+                    gd = factor === :partial ? kf[near].Gdb[c, s, n] :
+                         lerp(n <= kf[k1].m ? kf[k1].Gdb[c, s, n] : NaN, n <= kf[k2].m ? kf[k2].Gdb[c, s, n] : NaN)
+                    gain[c, i, s, n] = s == 3 && f >= fs_ref / 2 ? 0.0im : exp10(gd / 20) * cis(kf[near].Gph[c, s, n])
+                end
+            end
+        end
+    end
+    T = PianoTables(fs_ref, collect(Float64, layer_vel), collect(Int, layers), npart, has_damper, freq, decay, damped,
+                    excite, gain)
+    return T, Dict(k => kf[k].resid for k in skeys)
+end
+
+"""
+    excitation_db(T, key, vel) -> [S, P]
+
+`E` in dB of every mode of MIDI `key` struck at MIDI velocity `vel` (H3): linear in dB between
+the layers, held above the loudest, ``+ 40 \\log_{10}(v / v_1)`` below the quietest.
+"""
+function excitation_db(T::PianoTables, key, vel)
+    i = key - FIRST_KEY + 1
+    E = T.excite_db
+    lv = T.layer_vel
+    if vel <= lv[1]
+        return E[1, i, :, :] .+ BELOW_FIRST_DB_PER_DECADE * log10(max(vel, 1e-3) / lv[1])
+    elseif vel >= lv[end]
+        return E[end, i, :, :]
+    end
+    j = findlast(<=(vel), lv)
+    w = (vel - lv[j]) / (lv[j+1] - lv[j])
+    return (1 - w) .* E[j, i, :, :] .+ w .* E[j+1, i, :, :]
+end
+
+# ---------------------------------------------------------------------------------------
+# Rendering
+
+const ON, OFF, PEDAL_DOWN, PEDAL_UP = 1, 2, 3, 4
+
+"An event at sample `t` (0-based): `kind` ∈ `ON, OFF, PEDAL_DOWN, PEDAL_UP`; `key` MIDI; `vel` MIDI velocity."
+struct Event
+    t::Int
+    kind::Int
+    key::Int
+    vel::Float64
+end
+Event(t, kind, key = 0) = Event(t, kind, key, 0.0)
+
+mutable struct KeyState
+    zr::Matrix{Float64}      # [S, P]
+    zi::Matrix{Float64}
+    struck::Bool
+    held::Bool
+    damped::Bool
+end
+
+# delta-form coefficient c = e^{(−σ + iω)/fs} − 1, without cancellation (as NoteFit.resonate!)
+@inline function coeff(σ, f, fs)
+    ω = 2π * f / fs
+    e1 = expm1(-σ / fs)
+    return e1 * cos(ω) - 2 * sin(ω / 2)^2, (1 + e1) * sin(ω)
+end
+
+function advance!(y, ks::KeyState, T::PianoTables, i, a, b, fs)
+    nch = nchannels(T)
+    rate = ks.damped ? T.damped : T.decay
+    @inbounds for n in 1:T.npart[i], s in 1:NCOMP
+        f = T.freq[i, s, n]
+        f < fs / 2 || continue
+        cr, ci = coeff(rate[i, s, n], f, fs)
+        zr = ks.zr[s, n]; zi = ks.zi[s, n]
+        g = ntuple(c -> T.out_gain[min(c, nch), i, s, n], 2)
+        for t in a:b
+            for c in 1:nch
+                y[t, c] += real(g[c]) * zr - imag(g[c]) * zi
+            end
+            dr = cr * zr - ci * zi
+            di = cr * zi + ci * zr
+            zr += dr; zi += di
+        end
+        ks.zr[s, n] = zr; ks.zi[s, n] = zi
+    end
+    return nothing
+end
+
+"""
+    render_events(T, events, nsamples; fs = T.fs_ref) -> y [nsamples, C]
+
+The reference piano: 88 key states, events applied at their sample (before its output), the
+states advanced in delta form between events. A note-on adds the excitation; a key is damped
+while it has a damper, is not held and the pedal is up.
+"""
+function render_events(T::PianoTables, events::AbstractVector{Event}, nsamples::Integer; fs = T.fs_ref)
+    nch = nchannels(T)
+    y = zeros(nsamples, nch)
+    P = pmax(T)
+    st = [KeyState(zeros(NCOMP, P), zeros(NCOMP, P), false, false, false) for _ in 1:NKEYS]
+    pedal = false
+    ev = sort(collect(events); by = e -> e.t, alg = Base.Sort.DEFAULT_STABLE)
+    t = 0
+    j = 1
+    while t < nsamples
+        while j <= length(ev) && ev[j].t <= t
+            e = ev[j]
+            if e.kind == ON
+                i = e.key - FIRST_KEY + 1
+                E = excitation_db(T, e.key, e.vel)
+                ks = st[i]
+                for n in 1:T.npart[i], s in 1:NCOMP
+                    ks.zr[s, n] += exp10(E[s, n] / 20)
+                end
+                ks.struck = true; ks.held = true
+            elseif e.kind == OFF
+                st[e.key-FIRST_KEY+1].held = false
+            elseif e.kind == PEDAL_DOWN
+                pedal = true
+            elseif e.kind == PEDAL_UP
+                pedal = false
+            end
+            j += 1
+        end
+        for (i, ks) in enumerate(st)
+            ks.damped = T.has_damper[i] && !ks.held && !pedal
+        end
+        stop = j <= length(ev) ? min(nsamples, ev[j].t) : nsamples
+        for (i, ks) in enumerate(st)
+            ks.struck && advance!(y, ks, T, i, t + 1, stop, fs)
+        end
+        t = stop
+    end
+    return y
+end
+
+"""
+    joint_theta(T, C, key, vel, t_on; fs, m = npart) -> (θ, cfg)
+
+One note of the reference as a T-037 joint θ (2 channels, partials `1:m`; those beyond `npart` silent): the same
+modes struck at `t_on` (s) of the window, the onset gate a step there. With
+`KeyboardFit.render_joint_closed!` it is the test oracle of [`render_events`](@ref), and with
+`TailFit`/`KeyboardFit` problems it scores the reference against a recording. Needs the
+curves, since θ carries the laws rather than the rates.
+"""
+function joint_theta(T::PianoTables, C::Curves, key, vel, t_on; fs = T.fs_ref, m = T.npart[key-FIRST_KEY+1])
+    i = key - FIRST_KEY + 1
+    nch = nchannels(T)
+    cfg = JointConfig(fs, collect(1:m), nch)
+    θ = zeros(nglobal(nch) + nper(nch) * m)
+    f0 = f0_of(C, key); B = B_of(C, key)
+    θ[1] = 12log2(f0); θ[2] = log(B); θ[3:6] .= loglaws(C, key)
+    for c in 1:nch
+        θ[6+2(c-1)+1] = 1000 * t_on - 1e-6
+        θ[6+2(c-1)+2] = log(1e-9)
+    end
+    E = excitation_db(T, key, vel)
+    for n in 1:m
+        ds, dp = logdevs(C, key, n)
+        θ[joint_index(cfg, n, :ds)] = ds; θ[joint_index(cfg, n, :dp)] = dp
+        if n > T.npart[i]                       # partials the tables do not have: silent
+            θ[joint_index(cfg, n, :fb)] = 0.0
+            for c in 1:nch, a in (:ap, :as, :ab)
+                θ[joint_index(cfg, n, a; ch = c)] = -700.0
+            end
+            continue
+        end
+        fb = T.freq[i, 3, n] - T.freq[i, 1, n]
+        θ[joint_index(cfg, n, :fb)] = log(fb)
+        for c in 1:nch, (s, a, φ) in ((1, :ap, :phip), (2, :as, :phis), (3, :ab, :phib))
+            g = T.out_gain[c, i, s, n]
+            z = exp10(E[s, n] / 20) * g * exp((T.decay[i, s, n] - 2π * im * T.freq[i, s, n]) * t_on)
+            θ[joint_index(cfg, n, a; ch = c)] = abs(z) > 0 ? log(abs(z)) : -700.0
+            θ[joint_index(cfg, n, φ; ch = c)] = angle(z)
+        end
+    end
+    return θ, cfg
+end
+
+# ---------------------------------------------------------------------------------------
+# Export (H6): tensors of the model directory, format_version 0
+
+"""
+    piano_tensors(T, C) -> Dict of tensors
+
+The tables in the model file's layout (Piano model file page; K = 88, S = 3 components, Q = 1,
+P = `pmax`, C = channels, V = layers): `string.n_partials` [K, S] `u16`, `key.has_damper` [K]
+`u8`, `partial.freq_hz`, `partial.decay` [K, S, Q, P], `partial.damped_decay` [K, S, P],
+`partial.excite_db` [V, K, S, Q, P], `partial.out_gain` [C, K, S, Q, P, 2] (re, im),
+`velocity.layers` [V], and the curves at the 88 keys (`curve.<name>.knots`, `.values`).
+"""
+function piano_tensors(T::PianoTables, C::Curves)
+    K, S, P = size(T.freq)
+    q(A) = Float32.(reshape(A, size(A)[1:end-1]..., 1, size(A)[end]))
+    G = zeros(Float32, nchannels(T), K, S, 1, P, 2)
+    G[:, :, :, 1, :, 1] .= real.(T.out_gain); G[:, :, :, 1, :, 2] .= imag.(T.out_gain)
+    E = q(T.excite_db)
+    for i in 1:K
+        E[:, i, :, :, T.npart[i]+1:end] .= 0      # invalid partials are zero in every table (v1)
+    end
+    keys_ = collect(FIRST_KEY:FIRST_KEY+NKEYS-1)
+    d = Dict{String,Array}(
+        "string.n_partials" => UInt16[T.npart[i] for i in 1:K, _ in 1:S],
+        "key.has_damper" => UInt8.(T.has_damper),
+        "partial.freq_hz" => q(T.freq),
+        "partial.decay" => q(T.decay),
+        "partial.damped_decay" => Float32.(T.damped),
+        "partial.excite_db" => E,
+        "partial.out_gain" => G,
+        "velocity.layers" => Float32.(T.layer_vel),
+    )
+    curves = Dict("cents_et" => k -> evalseg(C.tuning["cents_et"]["segments"], k),
+                  "log10_B" => k -> evalseg(C.tuning["log10_B"]["segments"], k))
+    for (j, n) in enumerate(("log_alpha_s", "log_beta_s", "log_alpha_d", "log_beta_d"))
+        curves[n] = k -> loglaws(C, k)[j]
+    end
+    for (name, f) in curves
+        d["curve.$name.knots"] = Float32.(keys_)
+        d["curve.$name.values"] = Float32.(f.(keys_))
+    end
+    return d
+end
+
+"""
+    piano_manifest(T; name, model_version, channel_names, license, sources, fit, golden = nothing)
+
+The manifest of a v1 piano model file (T-015, `InstrumentsTraining.PianoModelFile`) for the
+tables `T`; `golden` is the `[golden]` table when a golden file is written.
+"""
+function piano_manifest(T::PianoTables; name, model_version, channel_names, license, sources, fit,
+        golden = nothing)
+    m = Dict{String,Any}(
+        "format" => "piano-modal", "format_version" => 1, "model" => "measured-modal",
+        "name" => name, "model_version" => model_version, "units" => "SI",
+        "reference_rate_hz" => round(Int, T.fs_ref),
+        "keys" => Dict("first_midi" => FIRST_KEY, "count" => NKEYS),
+        "max_strings" => NCOMP, "polarisations" => 1, "max_partials" => pmax(T),
+        "velocity_layers" => length(T.layer_vel),
+        "channels" => nchannels(T), "channel_names" => channel_names, "components" => COMPONENTS,
+        "excitation" => Dict("kind" => "impulse", "below_first_layer_db_per_decade" => BELOW_FIRST_DB_PER_DECADE),
+        "output" => Dict("kind" => "re_complex_gain"),
+        "damper" => Dict("placeholder" => true, "damped_t60_s" => DAMPED_T60),
+        "license" => license, "sources" => sources, "fit" => fit)
+    golden === nothing || (m["golden"] = golden)
+    return m
+end
+
+"The golden tensors of a v1 piano model file: the events in columns and the output [N, C]."
+golden_tensors(events::AbstractVector{Event}, y::AbstractMatrix) = Dict{String,Array}(
+    "events.sample" => UInt32[e.t for e in events], "events.kind" => UInt8[e.kind for e in events],
+    "events.key" => UInt8[e.key for e in events], "events.velocity" => Float32[e.vel for e in events],
+    "output" => Float32.(y))
+
+"The golden event list of H7 (48 kHz, 2 s)."
+function golden_events(fs = 48000)
+    s(t) = round(Int, t * fs)
+    return [
+        Event(s(0.0), ON, 21, 60.0),            # A0 v8
+        Event(s(0.0), PEDAL_DOWN),
+        Event(s(0.05), ON, 60, 40.0),           # C4 at v4 …
+        Event(s(0.10), ON, 72, 124.0),          # … and C5 at v16
+        Event(s(0.20), ON, 48, 80.0),           # C-major chord, between layers
+        Event(s(0.20), ON, 52, 80.0),
+        Event(s(0.20), ON, 55, 80.0),
+        Event(s(0.30), OFF, 48),                # released under the pedal: rings on
+        Event(s(0.50), ON, 60, 100.0),          # C4 struck again while ringing
+        Event(s(0.60), OFF, 21),                # A0 released under the pedal
+        Event(s(0.70), PEDAL_UP),               # C3 and A0 damp
+        Event(s(0.80), ON, 96, 20.0),           # C7 very soft, below the quietest layer
+        Event(s(0.90), ON, 100, 90.0),          # E7: no damper
+        Event(s(1.00), OFF, 60),                # release with the pedal up
+        Event(s(1.10), OFF, 100),               # no damper: rings on
+        Event(s(1.20), ON, 33, 64.0),           # A1
+        Event(s(1.50), PEDAL_DOWN),
+        Event(s(1.60), OFF, 33),                # held by the pedal
+        Event(s(1.80), PEDAL_UP),               # A1 damps
+    ]
+end
+
+end # module

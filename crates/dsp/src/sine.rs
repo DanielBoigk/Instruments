@@ -79,6 +79,13 @@ impl Processor for SineVoices {
         match event {
             Event::NoteOn { key, velocity } => {
                 let k = &mut self.keys[(key as usize).min(KEYS - 1)];
+                // A note-on without velocity is a note-off, as in MIDI (a host converting
+                // MIDI sends 0x90 with data2 0); it must not keep the key active forever.
+                if velocity <= 0.0 {
+                    k.held = false;
+                    k.target = 0.0;
+                    return;
+                }
                 // Restrike continues from the current phase and level (one state per key).
                 k.phase_inc = key_to_hz(key) / self.sample_rate;
                 k.target = velocity.clamp(0.0, 1.0) * VOICE_LEVEL;

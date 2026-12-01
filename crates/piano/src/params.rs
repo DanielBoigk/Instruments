@@ -126,10 +126,11 @@ pub mod state {
         [VERSION, g[0], g[1], g[2], g[3]]
     }
 
-    /// Decodes a saved state; `None` for an unknown version or truncated data.
+    /// Decodes a saved state; `None` for an unknown version or any other length than five
+    /// bytes, so a future longer format must bump the version, never extend version 1.
     pub fn decode(bytes: &[u8]) -> Option<f32> {
         match bytes {
-            [VERSION, a, b, c, d, ..] => Some(f32::from_le_bytes([*a, *b, *c, *d])),
+            [VERSION, a, b, c, d] => Some(f32::from_le_bytes([*a, *b, *c, *d])),
             _ => None,
         }
     }
@@ -144,6 +145,11 @@ mod tests {
         assert_eq!(state::decode(&state::encode(-12.5)), Some(-12.5));
         assert_eq!(state::decode(&[2, 0, 0, 0, 0]), None);
         assert_eq!(state::decode(&[1, 0]), None);
+        assert_eq!(
+            state::decode(&[1, 0, 0, 0, 0, 0]),
+            None,
+            "no trailing bytes"
+        );
     }
 
     #[test]
