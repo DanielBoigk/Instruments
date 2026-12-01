@@ -4,13 +4,14 @@
 # and the Julia training tests. The plugin bundling + clap-validator and the GUI
 # smoke test stay local for now: they need the Nix shell for the audio/GUI libraries.
 #
-# The Rust toolchain is not pinned here: rust-toolchain.toml is the single source,
-# read by dtolnay/rust-toolchain; rustup installs exactly 1.100.1 with the
-# components listed there.
+# The Rust toolchain is not pinned here: rust-toolchain.toml is the single source.
+# dtolnay/rust-toolchain@stable only provides rustup (plus a stable toolchain that goes
+# unused); rustup itself reads rust-toolchain.toml on the first cargo call in the checkout
+# and installs exactly that channel with the components listed there.
 #
 # Julia: the training code needs >= 1.11 (Threads.@threads :greedy in KeyboardFit) and the
 # committed Manifest.toml is resolved for 1.13.4, so 1.13 it is — the "1.10" in Project.toml
-# and flake.nix (minJulia) is stale; see the issue about the version claims.
+# and flake.nix (minJulia) is stale; see issue #11.
 
 name: CI
 
