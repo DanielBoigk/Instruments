@@ -1,11 +1,11 @@
 //! Loads the plugin through clack's host side, in-process, and plays it: the descriptor, the
-//! ports, notes, the gain parameter and the state, as a host would use them.
+//! ports, notes, the sustain pedal, the gain parameter and the state, as a host would use them.
 
 use clack_extensions::audio_ports::PluginAudioPorts;
 use clack_extensions::note_ports::PluginNotePorts;
 use clack_extensions::state::PluginState;
 use clack_host::events::Match;
-use clack_host::events::event_types::{NoteOffEvent, NoteOnEvent, ParamValueEvent};
+use clack_host::events::event_types::{MidiEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent};
 use clack_host::prelude::*;
 
 mod common;
@@ -14,13 +14,15 @@ use common::{Host, HostAudio, load};
 const BLOCK: usize = 64;
 const PARAM_GAIN: u32 = 1;
 
-/// Processes `blocks` blocks, sending `events` in the first one; returns the left and right output.
+/// Processes `blocks` blocks, sending `events` in the first one; returns the left and right
+/// output and the status of the last block.
 fn run(
     processor: &mut StartedPluginAudioProcessor<Host>,
     events: &EventBuffer,
     blocks: usize,
-) -> (Vec<f32>, Vec<f32>) {
+) -> (Vec<f32>, Vec<f32>, ProcessStatus) {
     let (mut left, mut right) = (Vec::new(), Vec::new());
+    let mut status = ProcessStatus::Continue;
     let empty = EventBuffer::new();
     for b in 0..blocks {
         let mut out = [vec![0f32; BLOCK], vec![0f32; BLOCK]];
@@ -34,7 +36,7 @@ fn run(
             latency: 0,
         }]);
         let input_events = if b == 0 { events } else { &empty };
-        processor
+        status = processor
             .process(
                 &inputs,
                 &mut outputs,
@@ -47,11 +49,54 @@ fn run(
         left.extend_from_slice(&out[0]);
         right.extend_from_slice(&out[1]);
     }
-    (left, right)
+    (left, right, status)
+}
+
+fn config(rate: f64) -> PluginAudioConfiguration {
+    PluginAudioConfiguration {
+        sample_rate: rate,
+        min_frames_count: 1,
+        max_frames_count: BLOCK as u32,
+    }
+}
+
+fn note_on(key: u16, velocity: f64) -> EventBuffer {
+    let mut e = EventBuffer::with_capacity(4);
+    e.push(&NoteOnEvent::new(
+        10,
+        Pckn::new(0u16, 0u16, key, Match::All),
+        velocity,
+    ));
+    e
+}
+
+fn note_off(key: u16) -> EventBuffer {
+    let mut e = EventBuffer::with_capacity(4);
+    e.push(&NoteOffEvent::new(
+        0,
+        Pckn::new(0u16, 0u16, key, Match::All),
+        0.0,
+    ));
+    e
+}
+
+fn midi(data: [u8; 3]) -> EventBuffer {
+    let mut e = EventBuffer::with_capacity(4);
+    e.push(&MidiEvent::new(10, 0, data));
+    e
 }
 
 fn peak(x: &[f32]) -> f32 {
     x.iter().fold(0.0, |m, s| m.max(s.abs()))
+}
+
+fn rms(x: &[f32]) -> f32 {
+    (x.iter().map(|s| s * s).sum::<f32>() / x.len() as f32).sqrt()
+}
+
+/// Number of blocks in `seconds` at 48 kHz.
+fn blocks(seconds: f64) -> usize {
+    (seconds * 48_000.0 / BLOCK as f64).ceil() as usize
 }
 
 #[test]
@@ -69,28 +114,19 @@ fn declares_ports() {
 #[test]
 fn plays_notes_and_follows_gain() {
     let (_entry, mut plugin) = load();
-    let config = PluginAudioConfiguration {
-        sample_rate: 48_000.0,
-        min_frames_count: 1,
-        max_frames_count: BLOCK as u32,
-    };
-    let processor = plugin.activate(|_, _| HostAudio, config).unwrap();
+    let processor = plugin.activate(|_, _| HostAudio, config(48_000.0)).unwrap();
     let mut processor = processor.start_processing().unwrap();
 
-    let silence = run(&mut processor, &EventBuffer::new(), 4);
-    assert_eq!(peak(&silence.0), 0.0, "no notes, no sound");
+    let (silence, _, status) = run(&mut processor, &EventBuffer::new(), 4);
+    assert_eq!(peak(&silence), 0.0, "no notes, no sound");
+    assert_eq!(status, ProcessStatus::Sleep, "nothing sounding: sleep");
 
-    let mut on = EventBuffer::with_capacity(4);
-    on.push(&NoteOnEvent::new(
-        10,
-        Pckn::new(0u16, 0u16, 60u16, Match::All),
-        0.8,
-    ));
-    let (left, right) = run(&mut processor, &on, 20);
+    let (left, right, status) = run(&mut processor, &note_on(60, 0.8), 20);
     let loud = peak(&left[BLOCK * 10..]);
-    assert!(loud > 0.05, "a held note must sound, peak {loud}");
-    assert!(left.iter().all(|s| s.is_finite()));
-    assert_eq!(left, right, "placeholder output is centred");
+    assert!(loud > 0.01, "a struck key must sound, peak {loud}");
+    assert!(left.iter().chain(&right).all(|s| s.is_finite()));
+    assert_ne!(left, right, "two mics, two different channels");
+    assert_eq!(status, ProcessStatus::Continue);
 
     let mut quiet = EventBuffer::with_capacity(4);
     quiet.push(&ParamValueEvent::new(
@@ -99,23 +135,118 @@ fn plays_notes_and_follows_gain() {
         Pckn::match_all(),
         -40.0,
     ));
-    let (left, _) = run(&mut processor, &quiet, 200); // 20 ms smoothing time constant
+    let (left, _, _) = run(&mut processor, &quiet, 200); // 20 ms smoothing time constant
     let soft = peak(&left[BLOCK * 150..]); // after 200 ms = 10 time constants
     assert!(soft < loud * 0.02, "-40 dB gain: {soft} vs {loud}");
 
-    let mut off = EventBuffer::with_capacity(4);
-    off.push(&NoteOffEvent::new(
-        0,
-        Pckn::new(0u16, 0u16, 60u16, Match::All),
-        0.0,
-    ));
-    let (left, _) = run(&mut processor, &off, 1000); // ~1.3 s, release time constant 150 ms
+    // The placeholder dampers have a T60 of 0.3 s: the key is quiet well within 1.5 s and the
+    // plugin goes back to sleep.
+    let (left, _, status) = run(&mut processor, &note_off(60), blocks(1.5));
     assert!(
-        peak(&left[BLOCK * 900..]) < 1e-6,
-        "released note must die away"
+        peak(&left[blocks(1.2) * BLOCK..]) < 1e-6,
+        "released key must die away"
     );
+    assert_eq!(status, ProcessStatus::Sleep, "released key: sleep again");
 
     plugin.deactivate(processor.stop_processing());
+}
+
+/// Strikes C4, releases it after 0.2 s and returns the RMS of the left channel between 0.5 s
+/// and 0.7 s after the release, with or without the sustain pedal (MIDI CC 64) held.
+fn tail_after_release(pedal: bool) -> f32 {
+    let (_entry, mut plugin) = load();
+    let processor = plugin.activate(|_, _| HostAudio, config(48_000.0)).unwrap();
+    let mut processor = processor.start_processing().unwrap();
+    if pedal {
+        run(&mut processor, &midi([0xB0, 64, 127]), 1);
+    }
+    run(&mut processor, &note_on(60, 0.8), blocks(0.2));
+    let (left, _, _) = run(&mut processor, &note_off(60), blocks(0.7));
+    let tail = rms(&left[blocks(0.5) * BLOCK..]);
+    plugin.deactivate(processor.stop_processing());
+    tail
+}
+
+#[test]
+fn sustain_pedal_keeps_released_keys_sounding() {
+    let with = tail_after_release(true);
+    let without = tail_after_release(false);
+    assert!(with > 1e-4, "pedal down: the key rings on ({with})");
+    assert!(
+        without < with * 0.01,
+        "the pedal keeps the tail more than 40 dB above the damped one: {with} vs {without}"
+    );
+}
+
+#[test]
+fn pedal_up_damps_again() {
+    let (_entry, mut plugin) = load();
+    let processor = plugin.activate(|_, _| HostAudio, config(48_000.0)).unwrap();
+    let mut processor = processor.start_processing().unwrap();
+    run(&mut processor, &midi([0xB0, 64, 127]), 1);
+    run(&mut processor, &note_on(60, 0.8), blocks(0.2));
+    run(&mut processor, &note_off(60), blocks(0.2));
+    let (left, _, status) = run(&mut processor, &midi([0xB0, 64, 0]), blocks(1.5));
+    assert!(peak(&left[blocks(1.2) * BLOCK..]) < 1e-6, "pedal up damps");
+    assert_eq!(status, ProcessStatus::Sleep);
+    plugin.deactivate(processor.stop_processing());
+}
+
+/// Renders 0.3 s after one note-on event.
+fn render_note(events: &EventBuffer) -> (Vec<f32>, Vec<f32>) {
+    let (_entry, mut plugin) = load();
+    let processor = plugin.activate(|_, _| HostAudio, config(48_000.0)).unwrap();
+    let mut processor = processor.start_processing().unwrap();
+    let (l, r, _) = run(&mut processor, events, blocks(0.3));
+    plugin.deactivate(processor.stop_processing());
+    (l, r)
+}
+
+#[test]
+fn midi_note_on_equals_clap_note_on() {
+    let (ml, mr) = render_note(&midi([0x90, 60, 102]));
+    let (cl, cr) = render_note(&note_on(60, 102.0 / 127.0));
+    assert!(peak(&ml) > 0.01);
+    let diff = ml
+        .iter()
+        .zip(&cl)
+        .chain(mr.iter().zip(&cr))
+        .fold(0f32, |m, (a, b)| m.max((a - b).abs()));
+    assert!(diff <= 1e-6 * peak(&ml), "MIDI vs CLAP note-on: {diff}");
+}
+
+#[test]
+fn all_sound_off_silences() {
+    let (_entry, mut plugin) = load();
+    let processor = plugin.activate(|_, _| HostAudio, config(48_000.0)).unwrap();
+    let mut processor = processor.start_processing().unwrap();
+    run(&mut processor, &note_on(48, 1.0), 10);
+    let (left, _, status) = run(&mut processor, &midi([0xB0, 120, 0]), 2);
+    assert_eq!(peak(&left[BLOCK..]), 0.0, "CC 120: silence at once");
+    assert_eq!(status, ProcessStatus::Sleep);
+    plugin.deactivate(processor.stop_processing());
+}
+
+#[test]
+fn plays_at_other_rates() {
+    for rate in [44_100.0, 96_000.0] {
+        let (_entry, mut plugin) = load();
+        let processor = plugin.activate(|_, _| HostAudio, config(rate)).unwrap();
+        let mut processor = processor.start_processing().unwrap();
+        let mut chord = note_on(21, 1.0);
+        chord.push(&NoteOnEvent::new(
+            20,
+            Pckn::new(0u16, 0u16, 108u16, Match::All),
+            1.0,
+        ));
+        let (left, right, _) = run(&mut processor, &chord, 100);
+        assert!(
+            left.iter().chain(&right).all(|s| s.is_finite()),
+            "{rate} Hz"
+        );
+        assert!(peak(&left) > 1e-3, "{rate} Hz: sounds");
+        plugin.deactivate(processor.stop_processing());
+    }
 }
 
 #[test]

@@ -29,7 +29,7 @@ cargo xtask bundle piano --release        # → target/bundled/Instruments Piano
 clap-validator validate "target/bundled/Instruments Piano.clap"
 ```
 
-Install by copying the bundle to `~/.clap` (Linux), `~/Library/Audio/Plug-Ins/CLAP` (macOS) or `%COMMONPROGRAMFILES%\CLAP` (Windows). The piano is work in progress: it plays a placeholder sine sound until the physical model lands.
+Install by copying the bundle to `~/.clap` (Linux), `~/Library/Audio/Plug-Ins/CLAP` (macOS) or `%COMMONPROGRAMFILES%\CLAP` (Windows). The piano is work in progress: it plays the stage-1 modal piano fitted to the Salamander Grand Piano (dampers are a placeholder until the release fit).
 
 ## Layout
 

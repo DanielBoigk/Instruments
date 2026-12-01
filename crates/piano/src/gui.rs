@@ -13,8 +13,8 @@ use crate::PianoMainThread;
 use crate::params::{GAIN_MAX_DB, GAIN_MIN_DB, SharedParams};
 
 /// Logical size of the editor window.
-const WIDTH: u32 = 420;
-const HEIGHT: u32 = 160;
+const WIDTH: u32 = 460;
+const HEIGHT: u32 = 200;
 
 /// An open editor window.
 pub struct PianoGui {
@@ -27,6 +27,7 @@ impl PianoGui {
     fn open(
         parent: Window<'_, '_>,
         params: &Arc<SharedParams>,
+        attribution: String,
         scale: f64,
     ) -> Result<Self, PluginError> {
         let repaint = RepaintNotifier::new();
@@ -39,6 +40,7 @@ impl PianoGui {
             .with_repaint_poll_interval(Duration::from_millis(30));
         let app = EditorApp {
             params: Arc::clone(params),
+            attribution,
         };
         // The host only sees a generic error; print the cause for its log (main thread, not
         // the audio thread, so writing to stderr is fine here).
@@ -82,13 +84,16 @@ impl Drop for PianoGui {
 /// The egui application: draws the controls every frame from the shared parameter values.
 struct EditorApp {
     params: Arc<SharedParams>,
+    /// The model's attribution line (CC BY; T-009 D4).
+    attribution: String,
 }
 
 impl egui_baseview::App for EditorApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut egui_baseview::Frame) {
         egui::CentralPanel::default().show(ui, |ui| {
             ui.heading(crate::PLUGIN_NAME);
-            ui.label("Work in progress: placeholder sine sound until the piano engine lands.");
+            ui.label("Work in progress: modal piano, stage 1.");
+            ui.small(&self.attribution);
             ui.add_space(8.0);
 
             let mut gain_db = self.params.gain_db();
@@ -161,7 +166,12 @@ impl PluginGuiImpl for PianoMainThread<'_> {
     }
 
     fn set_parent(&self, window: Window) -> Result<(), PluginError> {
-        let gui = PianoGui::open(window, &self.shared.params, self.gui_scale.get())?;
+        let gui = PianoGui::open(
+            window,
+            &self.shared.params,
+            crate::model::attribution(self.shared.model),
+            self.gui_scale.get(),
+        )?;
         self.gui.replace(Some(gui));
         Ok(())
     }

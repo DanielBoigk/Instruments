@@ -35,6 +35,7 @@ Out of scope: CI (T-021), the model file (T-015), the piano engine (T-008).
 - **GUI smoke test** on Xvfb + Mesa llvmpipe (`scripts/gui-smoke-test.sh` in `.#gui-test`): editor embeds as a child of the parent X11 window, renders (title, note, slider), and is removed by `destroy`.
 - **Findings**: egui 0.37 has no fonts unless the `default_fonts` feature is on (text rendered as boxes) — enabled in the workspace. Outside NixOS, Nix's Mesa needs `LIBGL_DRIVERS_PATH` and `__EGL_VENDOR_LIBRARY_FILENAMES` set (baseview tries EGL first) — done in the `gui-test` shell. Editor errors are printed to stderr for the host's log.
 - **Not done here**: the manual check in a DAW (no DAW in a cloud session).
+- **Since T-009** the plugin plays `PianoEngine` instead of the placeholder `SineVoices` ([[t-009-piano-clap-plugin|T-009]]); the plugin structure above is unchanged.
 
 ## Fixes after review (Dec 2026)
 

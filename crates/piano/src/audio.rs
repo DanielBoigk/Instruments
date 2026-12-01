@@ -7,17 +7,18 @@ use clack_plugin::events::event_types::{
 };
 use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::prelude::*;
-use instruments_dsp::{Event, Processor, SineVoices, db_to_gain};
+use instruments_dsp::{Event, PianoEngine, Processor, db_to_gain};
 
 use crate::params::{PARAM_GAIN, clamp_gain_db};
 use crate::{PianoMainThread, PianoShared};
 
 /// The audio processor of one plugin instance. Lives on the audio thread between `activate` and
-/// `deactivate`; everything it needs is allocated in `activate`.
+/// `deactivate`; everything it needs (the piano engine with its coefficients for the host's
+/// rate) is allocated in `activate`, on the main thread.
 pub struct PianoAudioProcessor<'a> {
     host: HostAudioProcessorHandle<'a>,
     shared: &'a PianoShared,
-    voices: SineVoices,
+    engine: PianoEngine,
     /// The gain the processor currently uses, in dB (to detect changes from other threads).
     gain_db: f32,
     /// Whether we told the host that a GUI gesture is in progress.
@@ -31,15 +32,18 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
         shared: &'a PianoShared,
         config: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
-        let mut voices = SineVoices::default();
-        voices.prepare(config.sample_rate, config.max_frames_count as usize);
+        let mut engine = PianoEngine::new(shared.model).map_err(|e| {
+            eprintln!("{}: cannot play the piano model: {e}", crate::PLUGIN_NAME);
+            PluginError::Message("Cannot play the piano model")
+        })?;
+        engine.prepare(config.sample_rate, config.max_frames_count as usize);
         let gain_db = shared.params.gain_db();
-        voices.event(Event::Gain(db_to_gain(gain_db)));
-        voices.reset(); // start at the target gain, no fade-in
+        engine.event(Event::Gain(db_to_gain(gain_db)));
+        engine.reset(); // start at the target gain, no fade-in
         Ok(Self {
             host,
             shared,
-            voices,
+            engine,
             gain_db,
             gesture_reported: false,
         })
@@ -89,8 +93,8 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
             }
             let range = batch.sample_bounds();
             match right.as_deref_mut() {
-                Some(right) => self.voices.render(&mut left[range], &mut right[range]),
-                None => render_mono(&mut self.voices, &mut left[range]),
+                Some(right) => self.engine.render(&mut left[range], &mut right[range]),
+                None => render_mono(&mut self.engine, &mut left[range]),
             }
         }
 
@@ -101,7 +105,7 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
         self.sync_gesture(events.output, frames.saturating_sub(1));
 
         Ok(
-            if self.voices.is_active() || self.shared.params.gui_open() {
+            if self.engine.is_active() || self.shared.params.gui_open() {
                 ProcessStatus::Continue
             } else {
                 ProcessStatus::Sleep
@@ -110,27 +114,28 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
     }
 
     fn stop_processing(&mut self) {
-        self.voices.event(Event::AllNotesOff);
+        self.engine.event(Event::AllNotesOff);
     }
 
     fn reset(&mut self) {
-        self.voices.reset();
+        self.engine.reset();
     }
 }
 
-/// Renders mono by rendering stereo in small stack chunks (no allocation).
-fn render_mono(voices: &mut SineVoices, out: &mut [f32]) {
+/// Renders mono — the first channel (mic 1) only, since summing two mics comb-filters (T-009
+/// D5) — by rendering stereo in small stack chunks (no allocation).
+fn render_mono(engine: &mut PianoEngine, out: &mut [f32]) {
     let mut scratch = [0.0f32; 64];
     for chunk in out.chunks_mut(64) {
         let n = chunk.len();
-        voices.render(chunk, &mut scratch[..n]);
+        engine.render(chunk, &mut scratch[..n]);
     }
 }
 
 impl PianoAudioProcessor<'_> {
     fn apply_gain(&mut self, db: f32) {
         self.gain_db = clamp_gain_db(db);
-        self.voices.event(Event::Gain(db_to_gain(self.gain_db)));
+        self.engine.event(Event::Gain(db_to_gain(self.gain_db)));
     }
 
     /// Reports the start and end of a GUI drag to the host, so automation records cleanly.
@@ -161,28 +166,31 @@ impl PianoAudioProcessor<'_> {
         match event.as_core_event() {
             Some(CoreEventSpace::NoteOn(e)) => {
                 if let Match::Specific(key) = e.key() {
-                    self.voices.event(Event::NoteOn {
+                    self.engine.event(Event::NoteOn {
                         key: key.min(127) as u8,
                         velocity: e.velocity() as f32,
                     });
                 }
             }
             Some(CoreEventSpace::NoteOff(e)) => match e.key() {
-                Match::Specific(key) => self.voices.event(Event::NoteOff {
+                Match::Specific(key) => self.engine.event(Event::NoteOff {
                     key: key.min(127) as u8,
                 }),
-                Match::All => self.voices.event(Event::AllNotesOff),
+                Match::All => self.engine.event(Event::AllNotesOff),
             },
-            Some(CoreEventSpace::NoteChoke(_)) => self.voices.event(Event::AllNotesOff),
+            Some(CoreEventSpace::NoteChoke(_)) => self.engine.event(Event::AllNotesOff),
             Some(CoreEventSpace::Midi(e)) => {
                 let [status, data1, data2] = e.data();
                 match status & 0xF0 {
-                    0x90 if data2 > 0 => self.voices.event(Event::NoteOn {
+                    0x90 if data2 > 0 => self.engine.event(Event::NoteOn {
                         key: data1 & 0x7F,
                         velocity: data2 as f32 / 127.0,
                     }),
-                    0x80 | 0x90 => self.voices.event(Event::NoteOff { key: data1 & 0x7F }),
-                    0xB0 if data1 == 123 => self.voices.event(Event::AllNotesOff),
+                    0x80 | 0x90 => self.engine.event(Event::NoteOff { key: data1 & 0x7F }),
+                    // sustain pedal: values 64..=127 mean down (T-009 D3)
+                    0xB0 if data1 == 64 => self.engine.event(Event::Sustain(data2 >= 64)),
+                    // all sound off, all notes off
+                    0xB0 if data1 == 120 || data1 == 123 => self.engine.event(Event::AllNotesOff),
                     _ => {}
                 }
             }

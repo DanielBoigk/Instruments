@@ -1,0 +1,75 @@
+//! The plugin's `process` allocates nothing (debug builds: `assert_no_alloc` aborts on any
+//! allocation inside the closure), with the piano engine playing, the pedal and the gain moving.
+
+use assert_no_alloc::{AllocDisabler, assert_no_alloc};
+use clack_host::events::Match;
+use clack_host::events::event_types::{MidiEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent};
+use clack_host::prelude::*;
+
+mod common;
+use common::{HostAudio, load};
+
+#[cfg(debug_assertions)]
+#[global_allocator]
+static ALLOC: AllocDisabler = AllocDisabler;
+
+const BLOCK: usize = 256;
+
+#[test]
+fn process_does_not_allocate() {
+    let (_entry, mut plugin) = load();
+    let config = PluginAudioConfiguration {
+        sample_rate: 48_000.0,
+        min_frames_count: 1,
+        max_frames_count: BLOCK as u32,
+    };
+    let processor = plugin.activate(|_, _| HostAudio, config).unwrap();
+    let mut processor = processor.start_processing().unwrap();
+
+    let mut events = EventBuffer::with_capacity(16);
+    events.push(&MidiEvent::new(0, 0, [0xB0, 64, 127]));
+    for (i, key) in [36u16, 48, 60, 64, 67, 72].into_iter().enumerate() {
+        events.push(&NoteOnEvent::new(
+            1 + i as u32 * 30,
+            Pckn::new(0u16, 0u16, key, Match::All),
+            0.7,
+        ));
+    }
+    events.push(&MidiEvent::new(200, 0, [0x90, 84, 90]));
+    events.push(&ParamValueEvent::new(
+        210,
+        ClapId::new(1),
+        Pckn::match_all(),
+        -6.0,
+    ));
+    events.push(&NoteOffEvent::new(
+        220,
+        Pckn::new(0u16, 0u16, 60u16, Match::All),
+        0.0,
+    ));
+    events.push(&MidiEvent::new(230, 0, [0xB0, 64, 0]));
+    let empty = EventBuffer::new();
+
+    let mut out = [vec![0f32; BLOCK], vec![0f32; BLOCK]];
+    let mut output_events = EventBuffer::with_capacity(16);
+    let mut out_ports = AudioPorts::with_capacity(2, 1);
+    let inputs = InputAudioBuffers::empty();
+    for b in 0..20 {
+        let mut outputs = out_ports.with_output_buffers([AudioPortBuffer {
+            channels: AudioPortBufferType::f32_output_only(
+                out.iter_mut().map(|b| b.as_mut_slice()),
+            ),
+            latency: 0,
+        }]);
+        let input = if b == 0 { &events } else { &empty };
+        let input = input.as_input();
+        let mut output = output_events.as_output();
+        assert_no_alloc(|| {
+            processor
+                .process(&inputs, &mut outputs, &input, &mut output, None, None)
+                .unwrap();
+        });
+    }
+    assert!(out[0].iter().any(|s| *s != 0.0), "the piano sounds");
+    plugin.deactivate(processor.stop_processing());
+}

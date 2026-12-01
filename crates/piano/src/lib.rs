@@ -1,12 +1,14 @@
-//! **Instruments Piano** — the CLAP plugin that will become the physical-model piano (Spec 001).
+//! **Instruments Piano** — the CLAP plugin of the physical-model piano (Spec 001).
 //!
-//! Until the piano engine exists (T-008) it plays the placeholder sine voices of
-//! `instruments_dsp`. What is real already: CLAP written directly with clack (ADR-0001), the
-//! framework-free DSP core (ADR-0002), the egui GUI embedded in the host's window (ADR-0006),
-//! sample-accurate note handling, a smoothed gain parameter with automation and state.
+//! It plays `instruments_dsp::PianoEngine` (stage 1: the measured modal model of format v1) with
+//! the committed `salamander-c5` model compiled in (T-009). CLAP is written directly with clack
+//! (ADR-0001), the DSP core is framework-free (ADR-0002), the egui GUI is embedded in the host's
+//! window (ADR-0006); notes are sample-accurate, the sustain pedal is MIDI CC 64, and a smoothed
+//! gain parameter has automation and state.
 
 mod audio;
 mod gui;
+mod model;
 mod params;
 
 use std::cell::{Cell, RefCell};
@@ -20,6 +22,7 @@ use clack_extensions::state::{PluginState, PluginStateImpl};
 use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::prelude::*;
 use clack_plugin::stream::{InputStream, OutputStream};
+use instruments_model_format::piano::PianoModelV1;
 use std::ffi::CStr;
 use std::fmt::Write as _;
 use std::io::{Read, Write as _};
@@ -58,13 +61,14 @@ impl DefaultPluginFactory for PianoPlugin {
             .with_vendor("Instruments")
             .with_url("https://github.com/DanielBoigk/Instruments")
             .with_version(env!("CARGO_PKG_VERSION"))
-            .with_description("Physical-model piano (work in progress: placeholder sound)")
+            .with_description("Modal piano fitted to the Salamander Grand Piano (work in progress)")
             .with_features([INSTRUMENT, SYNTHESIZER, STEREO])
     }
 
     fn new_shared(_host: HostSharedHandle<'_>) -> Result<Self::Shared<'_>, PluginError> {
         Ok(PianoShared {
             params: Arc::new(SharedParams::default()),
+            model: model::model()?,
         })
     }
 
@@ -84,6 +88,8 @@ impl DefaultPluginFactory for PianoPlugin {
 /// Data shared by all threads of one plugin instance.
 pub struct PianoShared {
     params: Arc<SharedParams>,
+    /// The built-in model, parsed once per process.
+    model: &'static PianoModelV1,
 }
 
 impl PluginShared<'_> for PianoShared {}
