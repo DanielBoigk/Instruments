@@ -40,9 +40,13 @@ impl AtomicF32 {
 pub struct SharedParams {
     /// Current gain in dB: the value the host, the GUI and the audio thread agree on.
     gain_db: AtomicF32,
-    /// Set by the GUI (or a state load) when it changed the gain; the audio thread takes it,
-    /// applies it and, for GUI edits, reports it to the host.
+    /// Set by the GUI when it changed the gain; the audio thread takes it, applies it and
+    /// reports it to the host.
     gui_changed: AtomicBool,
+    /// Set when the main thread changed the gain for the host (flush while inactive, state
+    /// load); the audio thread takes it and applies the new value. Automation reaching the
+    /// audio thread itself does not set it (see `publish_gain_db`).
+    host_changed: AtomicBool,
     /// Whether the user is currently dragging the gain control (for host gesture events).
     gui_gesture: AtomicBool,
     /// Whether the GUI is open (keeps processing alive so GUI edits reach the host).
@@ -54,6 +58,7 @@ impl Default for SharedParams {
         Self {
             gain_db: AtomicF32::new(GAIN_DEFAULT_DB),
             gui_changed: AtomicBool::new(false),
+            host_changed: AtomicBool::new(false),
             gui_gesture: AtomicBool::new(false),
             gui_open: AtomicBool::new(false),
         }
@@ -65,9 +70,23 @@ impl SharedParams {
         self.gain_db.load()
     }
 
-    /// Sets the gain from the host side (automation, flush, state): no report back to the host.
+    /// Sets the gain from the host side on the main thread (flush while inactive, state load):
+    /// no report back to the host; the audio thread applies it when it takes the flag.
     pub fn set_gain_db_from_host(&self, db: f32) {
         self.gain_db.store(clamp_gain_db(db));
+        self.host_changed.store(true, Ordering::Release);
+    }
+
+    /// Publishes the gain the audio thread has already applied (host automation in `process`
+    /// or the active `flush`), so the GUI and a state save see it. Sets no flag: the audio
+    /// thread would only re-apply its own value.
+    pub fn publish_gain_db(&self, db: f32) {
+        self.gain_db.store(clamp_gain_db(db));
+    }
+
+    /// Takes the "changed from the host side" flag.
+    pub fn take_host_change(&self) -> bool {
+        self.host_changed.swap(false, Ordering::Acquire)
     }
 
     /// Sets the gain from the GUI: the audio thread reports it to the host.
@@ -138,9 +157,23 @@ mod tests {
         let p = SharedParams::default();
         p.set_gain_db_from_host(100.0);
         assert_eq!(p.gain_db(), GAIN_MAX_DB);
+        assert!(p.take_host_change(), "a host-side set must set the flag");
+        assert!(!p.take_host_change(), "the flag must be taken once");
         p.set_gain_db_from_gui(-1000.0);
         assert_eq!(p.gain_db(), GAIN_MIN_DB);
         assert!(p.take_gui_change());
+        assert!(!p.take_gui_change());
+    }
+
+    #[test]
+    fn audio_thread_publish_sets_no_flag() {
+        let p = SharedParams::default();
+        p.publish_gain_db(-6.0);
+        assert_eq!(p.gain_db(), -6.0);
+        assert!(
+            !p.take_host_change(),
+            "the audio thread's own write-back must not ask it to re-apply the gain"
+        );
         assert!(!p.take_gui_change());
     }
 }
