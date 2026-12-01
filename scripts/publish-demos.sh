@@ -49,7 +49,7 @@ fi
     echo
     echo "What changed in the sound (the latest lines of \`demos/CHANGES.md\`):"
     echo
-    grep '^| [0-9]' "$OLDPWD/demos/CHANGES.md" | tail -3 | sed 's/^/- /; s/ |$//; s/ | / — /g; s/^- | /- /'
+    grep '^| [0-9]' "$OLDPWD/demos/CHANGES.md" | tail -3 | sed 's/^| //; s/ |$//; s/ | / — /g; s/^/- /'
     echo
     echo "## Previous"
     echo
