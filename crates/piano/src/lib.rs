@@ -98,7 +98,7 @@ impl PluginShared<'_> for PianoShared {}
 pub struct PianoMainThread<'a> {
     host: HostMainThreadHandle<'a>,
     shared: &'a PianoShared,
-    gui: RefCell<Option<PianoGui>>,
+    gui: RefCell<Option<PianoGui<'a>>>,
     /// Scale factor the host gave through `gui.set_scale` (1.0 until then).
     gui_scale: Cell<f64>,
 }
@@ -196,7 +196,8 @@ impl PluginMainThreadParams for PianoMainThread<'_> {
     }
 
     /// Parameter changes while the audio processor is not active.
-    fn flush(&self, input: &InputEvents, _output: &mut OutputEvents) {
+    fn flush(&self, input: &InputEvents, output: &mut OutputEvents) {
+        self.shared.params.emit_gui_change(output);
         for event in input {
             if let Some(CoreEventSpace::ParamValue(e)) = event.as_core_event()
                 && e.param_id() == PARAM_GAIN

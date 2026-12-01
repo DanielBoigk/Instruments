@@ -2,9 +2,6 @@
 
 use clack_extensions::params::PluginAudioProcessorParams;
 use clack_plugin::events::Match;
-use clack_plugin::events::event_types::{
-    ParamGestureBeginEvent, ParamGestureEndEvent, ParamValueEvent,
-};
 use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::prelude::*;
 use instruments_dsp::{Event, PianoEngine, Processor, db_to_gain};
@@ -22,7 +19,8 @@ pub struct PianoAudioProcessor<'a> {
     /// The gain the processor currently uses, in dB (to detect changes from other threads).
     gain_db: f32,
     /// Whether we told the host that a GUI gesture is in progress.
-    gesture_reported: bool,
+    /// Each physical key shares one resonator bank and uses its most recent strike address.
+    notes: [Option<Pckn>; 128],
 }
 
 impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAudioProcessor<'a> {
@@ -45,7 +43,7 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
             shared,
             engine,
             gain_db,
-            gesture_reported: false,
+            notes: [None; 128],
         })
     }
 
@@ -55,7 +53,6 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
         mut audio: Audio,
         events: Events,
     ) -> Result<ProcessStatus, PluginError> {
-        let frames = audio.frames_count();
         let mut port = audio
             .output_port(0)
             .ok_or(PluginError::Message("No output port"))?;
@@ -70,21 +67,7 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
             .ok_or(PluginError::Message("Expected at least one output channel"))?;
         let mut right = if stereo { rest.channel_mut(0) } else { None };
 
-        // Gain edited in the GUI: apply and report to the host.
-        let gui_edit = self.shared.params.take_gui_change();
-        self.sync_gesture(events.output, 0);
-        if gui_edit {
-            self.apply_gain(self.shared.params.gain_db());
-            let _ = events.output.try_push(ParamValueEvent::new(
-                0,
-                PARAM_GAIN,
-                Pckn::match_all(),
-                self.gain_db as f64,
-            ));
-        } else if self.shared.params.take_host_change() {
-            // Changed by a main-thread flush or a state load.
-            self.apply_gain(self.shared.params.gain_db());
-        }
+        self.sync_gain(events.output);
 
         let mut host_changed_params = false;
         for batch in events.input.batch() {
@@ -102,23 +85,22 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
             self.shared.params.publish_gain_db(self.gain_db);
             self.host.request_callback(); // → on_main_thread → GUI repaint
         }
-        self.sync_gesture(events.output, frames.saturating_sub(1));
 
-        Ok(
-            if self.engine.is_active() || self.shared.params.gui_open() {
-                ProcessStatus::Continue
-            } else {
-                ProcessStatus::Sleep
-            },
-        )
+        Ok(if self.engine.is_active() {
+            ProcessStatus::Continue
+        } else {
+            ProcessStatus::Sleep
+        })
     }
 
     fn stop_processing(&mut self) {
         self.engine.event(Event::AllNotesOff);
+        self.notes.fill(None);
     }
 
     fn reset(&mut self) {
         self.engine.reset();
+        self.notes.fill(None);
     }
 }
 
@@ -138,26 +120,34 @@ impl PianoAudioProcessor<'_> {
         self.engine.event(Event::Gain(db_to_gain(self.gain_db)));
     }
 
-    /// Reports the start and end of a GUI drag to the host, so automation records cleanly.
-    /// If the output buffer is full the event is retried on the next block: `gesture_reported`
-    /// is only updated once the host received the event, so a begin is never lost without
-    /// its end (and vice versa).
-    fn sync_gesture(&mut self, output: &mut OutputEvents, time: u32) {
-        let gesture = self.shared.params.gesture();
-        if gesture == self.gesture_reported {
-            return;
+    fn sync_gain(&mut self, output: &mut OutputEvents) {
+        let params = &self.shared.params;
+        if let Some(db) = params.emit_gui_change(output) {
+            self.apply_gain(db);
         }
-        let pushed = if gesture {
-            output
-                .try_push(ParamGestureBeginEvent::new(time, PARAM_GAIN))
-                .is_ok()
-        } else {
-            output
-                .try_push(ParamGestureEndEvent::new(time, PARAM_GAIN))
-                .is_ok()
-        };
-        if pushed {
-            self.gesture_reported = gesture;
+        if params.take_host_change() {
+            self.apply_gain(params.gain_db());
+        }
+    }
+
+    fn strike(&mut self, key: u8, velocity: f32, address: Pckn) {
+        self.notes[usize::from(key)] = Some(address);
+        self.engine.event(Event::NoteOn { key, velocity });
+    }
+
+    fn end_notes(&mut self, target: Pckn, choke: bool) {
+        for (key, address) in self.notes.iter_mut().enumerate() {
+            if let Some(note) = address
+                && target.matches(note)
+                && (target.note_id.is_all() || target.note_id == note.note_id)
+            {
+                if choke {
+                    self.engine.choke(key as u8);
+                    *address = None;
+                } else {
+                    self.engine.event(Event::NoteOff { key: key as u8 });
+                }
+            }
         }
     }
 
@@ -165,32 +155,32 @@ impl PianoAudioProcessor<'_> {
     fn handle_event(&mut self, event: &UnknownEvent) -> bool {
         match event.as_core_event() {
             Some(CoreEventSpace::NoteOn(e)) => {
-                if let Match::Specific(key) = e.key() {
-                    self.engine.event(Event::NoteOn {
-                        key: key.min(127) as u8,
-                        velocity: e.velocity() as f32,
-                    });
+                if let Match::Specific(key @ 0..=127) = e.key() {
+                    // CLAP allows velocity zero. Use the engine's lowest positive strike.
+                    self.strike(
+                        key as u8,
+                        (e.velocity() as f32).max(f32::MIN_POSITIVE),
+                        e.pckn(),
+                    );
                 }
             }
-            Some(CoreEventSpace::NoteOff(e)) => match e.key() {
-                Match::Specific(key) => self.engine.event(Event::NoteOff {
-                    key: key.min(127) as u8,
-                }),
-                Match::All => self.engine.event(Event::AllNotesOff),
-            },
-            Some(CoreEventSpace::NoteChoke(_)) => self.engine.event(Event::AllNotesOff),
+            Some(CoreEventSpace::NoteOff(e)) => self.end_notes(e.pckn(), false),
+            Some(CoreEventSpace::NoteChoke(e)) => self.end_notes(e.pckn(), true),
             Some(CoreEventSpace::Midi(e)) => {
                 let [status, data1, data2] = e.data();
+                let key = data1 & 0x7f;
+                let channel = u16::from(status & 0x0f);
+                let address = Pckn::new(e.port_index(), channel, u16::from(key), Match::All);
                 match status & 0xF0 {
-                    0x90 if data2 > 0 => self.engine.event(Event::NoteOn {
-                        key: data1 & 0x7F,
-                        velocity: data2 as f32 / 127.0,
-                    }),
-                    0x80 | 0x90 => self.engine.event(Event::NoteOff { key: data1 & 0x7F }),
+                    0x90 if data2 > 0 => self.strike(key, data2 as f32 / 127.0, address),
+                    0x80 | 0x90 => self.end_notes(address, false),
                     // sustain pedal: values 64..=127 mean down (T-009 D3)
                     0xB0 if data1 == 64 => self.engine.event(Event::Sustain(data2 >= 64)),
                     // all sound off, all notes off
-                    0xB0 if data1 == 120 || data1 == 123 => self.engine.event(Event::AllNotesOff),
+                    0xB0 if data1 == 120 || data1 == 123 => {
+                        self.engine.event(Event::AllNotesOff);
+                        self.notes.fill(None);
+                    }
                     _ => {}
                 }
             }
@@ -206,7 +196,8 @@ impl PianoAudioProcessor<'_> {
 
 impl PluginAudioProcessorParams for PianoAudioProcessor<'_> {
     /// Parameter changes while active but not processing.
-    fn flush(&mut self, input: &InputEvents, _output: &mut OutputEvents) {
+    fn flush(&mut self, input: &InputEvents, output: &mut OutputEvents) {
+        self.sync_gain(output);
         let mut changed = false;
         for event in input {
             changed |= self.handle_event(event);

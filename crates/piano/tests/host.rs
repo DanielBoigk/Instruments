@@ -261,3 +261,58 @@ fn state_round_trips() {
     assert!(state.load(&handle, &mut saved.as_slice()).is_ok());
     assert!(state.load(&handle, &mut [9u8, 0, 0].as_slice()).is_err());
 }
+
+#[test]
+fn targeted_choke_leaves_the_other_key_ringing() {
+    use clack_host::events::event_types::NoteChokeEvent;
+
+    let (_entry, mut plugin) = load();
+    let processor = plugin.activate(|_, _| HostAudio, config(48_000.0)).unwrap();
+    let mut processor = processor.start_processing().unwrap();
+    let mut notes = note_on(60, 0.8);
+    notes.push(&NoteOnEvent::new(
+        10,
+        Pckn::new(0u16, 0u16, 64u16, 42u32),
+        0.8,
+    ));
+    run(&mut processor, &notes, 2);
+
+    let mut choke = EventBuffer::new();
+    choke.push(&NoteChokeEvent::new(
+        0,
+        Pckn::new(0u16, 0u16, Match::All, 42u32),
+    ));
+    assert!(peak(&run(&mut processor, &choke, 1).0) > 0.0);
+
+    plugin.deactivate(processor.stop_processing());
+}
+
+#[test]
+fn zero_velocity_clap_note_on_starts_the_engine() {
+    let (_entry, mut plugin) = load();
+    let processor = plugin.activate(|_, _| HostAudio, config(48_000.0)).unwrap();
+    let mut processor = processor.start_processing().unwrap();
+
+    let (left, _, _) = run(&mut processor, &note_on(60, 0.0), 1);
+    assert!(peak(&left) > 0.0);
+
+    plugin.deactivate(processor.stop_processing());
+}
+
+#[test]
+fn wildcard_note_off_releases_matching_keys_without_cutting_the_tail() {
+    let (_entry, mut plugin) = load();
+    let processor = plugin.activate(|_, _| HostAudio, config(48_000.0)).unwrap();
+    let mut processor = processor.start_processing().unwrap();
+    run(&mut processor, &note_on(60, 0.8), 2);
+
+    let mut release = EventBuffer::new();
+    release.push(&NoteOffEvent::new(
+        0,
+        Pckn::new(0u16, 0u16, Match::All, Match::All),
+        0.0,
+    ));
+    assert!(peak(&run(&mut processor, &release, 1).0) > 0.0);
+
+    plugin.deactivate(processor.stop_processing());
+}

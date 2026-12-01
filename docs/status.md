@@ -8,6 +8,8 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Last done
 
+**[[t-041-piano-review-fixes|T-041]] done:** addressed note releases and chokes, zero-velocity CLAP strikes, idle Gain updates, editor visibility, and allocation-free rendering after cloning. The changes cover GitHub issues #12–#16. The fitted damper model remains in `models/piano/salamander-c5/2026-12-01-r2/` ([[t-039-release-fit|T-039]]).
+
 **[[t-040-demo-renders|T-040]] done:** `cargo xtask render-demos` renders the demo set of `demos/midi/` (4 public-domain Mutopia pieces + 3 written in the repo: boogie, ballad/jazz voicings, a velocity/register test) through `PianoEngine` with the plugin's compiled-in model, 48 kHz, 64-sample blocks, fixed gain −6 dB, to WAV + Ogg Vorbis q 6 in `target/demos/` (3.6 s of rendering, 26 s with encoding). `scripts/publish-demos.sh` force-pushes them to the `listening` branch (`demos/current/` + `demos/previous/`, one commit). Sources and licences in `demos/README.md`, refreshes in `demos/CHANGES.md`. New crate `crates/demos` (midly 0.5), `vorbis-tools` in the flake; `instruments_piano::model` is public. All gates green; clap-validator 35/0/9.
 
 ## Next task

@@ -4,6 +4,9 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+use clack_plugin::events::event_types::{
+    ParamGestureBeginEvent, ParamGestureEndEvent, ParamValueEvent,
+};
 use clack_plugin::prelude::*;
 
 /// Parameter ids. Stable forever: hosts store automation by id.
@@ -49,8 +52,7 @@ pub struct SharedParams {
     host_changed: AtomicBool,
     /// Whether the user is currently dragging the gain control (for host gesture events).
     gui_gesture: AtomicBool,
-    /// Whether the GUI is open (keeps processing alive so GUI edits reach the host).
-    gui_open: AtomicBool,
+    gesture_reported: AtomicBool,
 }
 
 impl Default for SharedParams {
@@ -60,7 +62,7 @@ impl Default for SharedParams {
             gui_changed: AtomicBool::new(false),
             host_changed: AtomicBool::new(false),
             gui_gesture: AtomicBool::new(false),
-            gui_open: AtomicBool::new(false),
+            gesture_reported: AtomicBool::new(false),
         }
     }
 }
@@ -95,23 +97,48 @@ impl SharedParams {
         self.gui_changed.store(true, Ordering::Release);
     }
 
-    /// Takes the "changed by the GUI" flag.
-    pub fn take_gui_change(&self) -> bool {
-        self.gui_changed.swap(false, Ordering::Acquire)
+    pub fn set_gesture(&self, active: bool) -> bool {
+        self.gui_gesture.swap(active, Ordering::AcqRel) != active
     }
 
-    pub fn set_gesture(&self, active: bool) {
-        self.gui_gesture.store(active, Ordering::Relaxed)
-    }
-    pub fn gesture(&self) -> bool {
-        self.gui_gesture.load(Ordering::Relaxed)
-    }
+    /// Sends pending editor events from either parameter flush or process. CLAP serializes them.
+    pub fn emit_gui_change(&self, output: &mut OutputEvents) -> Option<f32> {
+        let gesture = self.gui_gesture.load(Ordering::Acquire);
+        let reported = self.gesture_reported.load(Ordering::Relaxed);
+        if gesture && !reported {
+            output
+                .try_push(ParamGestureBeginEvent::new(0, PARAM_GAIN))
+                .ok()?;
+            self.gesture_reported.store(true, Ordering::Relaxed);
+        }
 
-    pub fn set_gui_open(&self, open: bool) {
-        self.gui_open.store(open, Ordering::Relaxed)
-    }
-    pub fn gui_open(&self) -> bool {
-        self.gui_open.load(Ordering::Relaxed)
+        let mut applied = None;
+        if self.gui_changed.swap(false, Ordering::Acquire) {
+            let gain = self.gain_db();
+            if output
+                .try_push(ParamValueEvent::new(
+                    0,
+                    PARAM_GAIN,
+                    Pckn::match_all(),
+                    f64::from(gain),
+                ))
+                .is_err()
+            {
+                self.gui_changed.store(true, Ordering::Release);
+                return Some(gain);
+            }
+            applied = Some(gain);
+        }
+
+        if !gesture
+            && reported
+            && output
+                .try_push(ParamGestureEndEvent::new(0, PARAM_GAIN))
+                .is_ok()
+        {
+            self.gesture_reported.store(false, Ordering::Relaxed);
+        }
+        applied
     }
 }
 
@@ -139,6 +166,7 @@ pub mod state {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clack_plugin::events::io::EventBuffer;
 
     #[test]
     fn state_round_trip() {
@@ -161,8 +189,19 @@ mod tests {
         assert!(!p.take_host_change(), "the flag must be taken once");
         p.set_gain_db_from_gui(-1000.0);
         assert_eq!(p.gain_db(), GAIN_MIN_DB);
-        assert!(p.take_gui_change());
-        assert!(!p.take_gui_change());
+        let mut events = EventBuffer::new();
+        assert_eq!(
+            p.emit_gui_change(&mut events.as_output()),
+            Some(GAIN_MIN_DB)
+        );
+        assert_eq!(p.emit_gui_change(&mut events.as_output()), None);
+        let event = events
+            .iter()
+            .next()
+            .unwrap()
+            .as_event::<ParamValueEvent>()
+            .unwrap();
+        assert_eq!(event.value(), f64::from(GAIN_MIN_DB));
     }
 
     #[test]
@@ -174,6 +213,6 @@ mod tests {
             !p.take_host_change(),
             "the audio thread's own write-back must not ask it to re-apply the gain"
         );
-        assert!(!p.take_gui_change());
+        assert!(!p.gui_changed.load(Ordering::Relaxed));
     }
 }

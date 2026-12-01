@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use clack_extensions::gui::{GuiApiType, GuiConfiguration, PluginGui, Window};
 use common::load;
 use x11rb::connection::Connection;
-use x11rb::protocol::xproto::{ConnectionExt, CreateWindowAux, ImageFormat, WindowClass};
+use x11rb::protocol::xproto::{ConnectionExt, CreateWindowAux, ImageFormat, MapState, WindowClass};
 
 #[test]
 #[ignore = "needs an X server with OpenGL; run scripts/gui-smoke-test.sh"]
@@ -105,6 +105,23 @@ fn editor_embeds_in_a_parent_window_and_draws() {
         distinct.len() > 8,
         "the editor should draw text and a slider, found {} distinct colours",
         distinct.len()
+    );
+
+    gui.hide(&handle).expect("hide");
+    let visibility = |state| {
+        wait_for(Duration::from_secs(5), || {
+            let attrs = conn.get_window_attributes(child).ok()?.reply().ok()?;
+            (attrs.map_state == state).then_some(())
+        })
+    };
+    assert!(
+        visibility(MapState::UNMAPPED).is_some(),
+        "hide must unmap the child"
+    );
+    gui.show(&handle).expect("show again");
+    assert!(
+        visibility(MapState::VIEWABLE).is_some(),
+        "show must remap the child"
     );
 
     gui.destroy(&handle);

@@ -3,7 +3,7 @@ title: "Backlog — all tasks, dependencies, and the flow per item"
 ---
 # Backlog — all tasks, dependencies, and the flow per item
 
-One page per task in this folder, following the [[t-nnn|task template]], and one row per task below; the next free number is **T-041**.
+One page per task in this folder, following the [[t-nnn|task template]], and one row per task below; the next free number is **T-042**.
 
 **Session rule:** one task per session, the one [[status|Status]] names. If the next task has only a row and no page yet, the first step is to write its page (template: [[t-nnn|task template]]: *Read for that*, *What*, *Done when*) and stop for the maintainer's review if anything in it is a real decision.
 
@@ -50,3 +50,4 @@ The flow per task: **tests first** → implement until the gates are green (`car
 | [[t-038-slow-tail-beyond-six-seconds\|T-038]] | Piano: the slow tail beyond 6 s: fit longer windows (bass and middle have 12–25 s before the fade) to reconcile T-037's slow T60 (~20 s at A0–C3, ~17 s at C4) with T-006's (30–45 s); decide which the curves carry ([[t-037-keyboard-wide-differentiable-fit\|T-037]] results) | julia, piano | T-037 | done |
 | [[t-039-release-fit\|T-039]] | Piano: release fit from Salamander's 69 string-release samples (`harmL/S/V3`, 23 keys A0–D#6, 3 layers; `rel1–88` are key noises, for T-010): damped decay rates per partial as a law over the keys; replaces T-007's placeholder (T60 0.3 s) in the reference and the model file ([[piano-12-fitting-to-recordings\|Piano 12]] step 1 item 6, [[t-007-modal-reference-piano\|T-007]] H5) | julia, piano | T-007 | done |
 | [[t-040-demo-renders\|T-040]] | Demo renders: 5–6 MIDI pieces in different styles (public-domain repertoire + pieces written in the repo) rendered offline with the plugin's engine and model, Ogg Vorbis on the `listening` branch (current + previous), refreshed by every task that changes the sound | rust, piano, docs | T-009 | done |
+| [[t-041-piano-review-fixes\|T-041]] | Fix piano host integration and real-time clone behavior | rust | T-008, T-009 | done |

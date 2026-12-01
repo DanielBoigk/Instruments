@@ -253,3 +253,18 @@ fn keys_off_the_keyboard_and_all_notes_off() {
     let released = tail_energy(60, &[Event::NoteOff { key: 60 }]);
     assert_eq!(quiet, released);
 }
+
+#[test]
+fn cloned_engine_renders_without_allocating() {
+    let mut cloned = engine(48_000.0).clone();
+    let mut left = [0.0; 64];
+    let mut right = [0.0; 64];
+    assert_no_alloc(|| {
+        cloned.event(Event::NoteOn {
+            key: 60,
+            velocity: 0.8,
+        });
+        cloned.render(&mut left, &mut right);
+    });
+    assert!(left.iter().any(|sample| *sample != 0.0));
+}

@@ -31,7 +31,7 @@ pub struct PianoEngine {
     keys: [KeyState; KEYS],
     pedal: bool,
     /// Scratch list of the active keys' spans, capacity [`KEYS`].
-    spans: Vec<Span>,
+    spans: [Span; KEYS],
     arch: pulp::Arch,
     sample_rate: f64,
     gain: f32,
@@ -48,7 +48,7 @@ impl PianoEngine {
             set: CoeffSet::default(),
             keys: [KeyState::default(); KEYS],
             pedal: false,
-            spans: Vec::with_capacity(KEYS),
+            spans: [Span::default(); KEYS],
             arch: pulp::Arch::new(),
             sample_rate: DEFAULT_RATE,
             gain: 1.0,
@@ -81,6 +81,17 @@ impl PianoEngine {
         self.keys = [KeyState::default(); KEYS];
         self.pedal = false;
         self.since_check = 0;
+    }
+
+    /// Immediately silences one key without changing the damper pedal.
+    pub fn choke(&mut self, key: u8) {
+        if let Some(k) = Self::key_index(key) {
+            let span = self.set.spans[k];
+            let range = span.start..span.start + span.len;
+            self.set.bank.zr[range.clone()].fill(0.0);
+            self.set.bank.zi[range].fill(0.0);
+            self.keys[k] = KeyState::default();
+        }
     }
 
     fn key_index(key: u8) -> Option<usize> {
@@ -131,16 +142,23 @@ impl PianoEngine {
     }
 
     fn render_chunk(&mut self, left: &mut [f32], right: &mut [f32]) {
-        self.spans.clear();
+        let mut count = 0;
         for (k, ks) in self.keys.iter().enumerate() {
             if ks.active {
-                self.spans.push(Span {
+                self.spans[count] = Span {
                     damped: ks.damped(self.model.keys[k].has_damper, self.pedal),
                     ..self.set.spans[k]
-                });
+                };
+                count += 1;
             }
         }
-        resonator::process(self.arch, &mut self.set.bank, &self.spans, left, right);
+        resonator::process(
+            self.arch,
+            &mut self.set.bank,
+            &self.spans[..count],
+            left,
+            right,
+        );
         if self.gain != 1.0 || self.gain_target != 1.0 {
             for (l, r) in left.iter_mut().zip(right.iter_mut()) {
                 self.gain += (self.gain_target - self.gain) * self.gain_coef;

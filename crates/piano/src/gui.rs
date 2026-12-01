@@ -1,10 +1,12 @@
 //! The plugin GUI: egui through egui-baseview, embedded in the window the host provides
 //! (ADR-0006). It talks to the audio thread only through `SharedParams` atomics.
 
-use std::sync::Arc;
+use std::marker::PhantomData;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use clack_extensions::gui::{GuiApiType, GuiConfiguration, GuiSize, PluginGuiImpl, Window};
+use clack_extensions::params::HostParams;
 use clack_plugin::prelude::*;
 use egui_baseview::baseview::dpi::LogicalSize;
 use egui_baseview::{EguiWindow, EguiWindowSettings, RepaintNotifier};
@@ -17,18 +19,20 @@ const WIDTH: u32 = 460;
 const HEIGHT: u32 = 200;
 
 /// An open editor window.
-pub struct PianoGui {
+pub struct PianoGui<'host> {
     window: egui_baseview::baseview::Window,
     repaint: RepaintNotifier,
     params: Arc<SharedParams>,
+    host: EditorHost<'host>,
 }
 
-impl PianoGui {
+impl<'host> PianoGui<'host> {
     fn open(
         parent: Window<'_, '_>,
         params: &Arc<SharedParams>,
         attribution: String,
         scale: f64,
+        host: HostSharedHandle<'host>,
     ) -> Result<Self, PluginError> {
         let repaint = RepaintNotifier::new();
         let settings = EguiWindowSettings::new()
@@ -38,7 +42,9 @@ impl PianoGui {
             .with_fallback_scale_factor(scale)
             .with_repaint_notifier(repaint.clone())
             .with_repaint_poll_interval(Duration::from_millis(30));
+        let host = EditorHost::new(host);
         let app = EditorApp {
+            host: Arc::clone(&host.handle),
             params: Arc::clone(params),
             attribution,
         };
@@ -51,17 +57,10 @@ impl PianoGui {
             );
             PluginError::Message("Could not open the editor window")
         })?;
-        window.show().map_err(|e| {
-            eprintln!(
-                "{}: could not show the editor window: {e:?}",
-                crate::PLUGIN_NAME
-            );
-            PluginError::Message("Could not show the editor window")
-        })?;
-        params.set_gui_open(true);
         Ok(Self {
             window,
             repaint,
+            host,
             params: Arc::clone(params),
         })
     }
@@ -72,17 +71,51 @@ impl PianoGui {
     }
 }
 
-impl Drop for PianoGui {
+impl Drop for PianoGui<'_> {
     fn drop(&mut self) {
-        self.params.set_gesture(false);
-        self.params.set_gui_open(false);
-        // Dropping the baseview window closes it.
-        let _ = &self.window;
+        if self.params.set_gesture(false) {
+            request_flush(&self.host.handle);
+        }
+    }
+}
+
+/// Keeps the CLAP callback available only for the lifetime of the owning editor.
+struct EditorHost<'host> {
+    handle: Arc<Mutex<Option<HostSharedHandle<'static>>>>,
+    lifetime: PhantomData<HostSharedHandle<'host>>,
+}
+
+impl<'host> EditorHost<'host> {
+    fn new(host: HostSharedHandle<'host>) -> Self {
+        // SAFETY: this private handle is accessed only while holding its mutex. Drop clears it
+        // before the plugin can be destroyed, including if window creation fails.
+        let host = unsafe { host.with_arbitrary_lifetime() };
+        Self {
+            handle: Arc::new(Mutex::new(Some(host))),
+            lifetime: PhantomData,
+        }
+    }
+}
+
+impl Drop for EditorHost<'_> {
+    fn drop(&mut self) {
+        self.handle.lock().unwrap().take();
+    }
+}
+
+fn request_flush(handle: &Mutex<Option<HostSharedHandle<'static>>>) {
+    if let Some(host) = handle.lock().unwrap().as_ref() {
+        if let Some(params) = host.get_extension::<HostParams>() {
+            params.request_flush(host);
+        } else {
+            host.request_process();
+        }
     }
 }
 
 /// The egui application: draws the controls every frame from the shared parameter values.
 struct EditorApp {
+    host: Arc<Mutex<Option<HostSharedHandle<'static>>>>,
     params: Arc<SharedParams>,
     /// The model's attribution line (CC BY; T-009 D4).
     attribution: String,
@@ -106,8 +139,12 @@ impl egui_baseview::App for EditorApp {
             if slider.changed() {
                 self.params.set_gain_db_from_gui(gain_db);
             }
-            self.params
+            let gesture_changed = self
+                .params
                 .set_gesture(slider.is_pointer_button_down_on() || slider.dragged());
+            if slider.changed() || gesture_changed {
+                request_flush(&self.host);
+            }
         });
     }
 }
@@ -171,6 +208,7 @@ impl PluginGuiImpl for PianoMainThread<'_> {
             &self.shared.params,
             crate::model::attribution(self.shared.model),
             self.gui_scale.get(),
+            self.host.shared(),
         )?;
         self.gui.replace(Some(gui));
         Ok(())
@@ -181,13 +219,24 @@ impl PluginGuiImpl for PianoMainThread<'_> {
     }
 
     fn show(&self) -> Result<(), PluginError> {
-        if let Some(gui) = self.gui.borrow().as_ref() {
-            gui.request_repaint();
-        }
+        let gui = self.gui.borrow();
+        let gui = gui
+            .as_ref()
+            .ok_or(PluginError::Message("Editor has no parent"))?;
+        gui.window
+            .show()
+            .map_err(|_| PluginError::Message("Could not show the editor window"))?;
+        gui.request_repaint();
         Ok(())
     }
 
     fn hide(&self) -> Result<(), PluginError> {
-        Ok(())
+        let gui = self.gui.borrow();
+        let gui = gui
+            .as_ref()
+            .ok_or(PluginError::Message("Editor has no parent"))?;
+        gui.window
+            .hide()
+            .map_err(|_| PluginError::Message("Could not hide the editor window"))
     }
 }
