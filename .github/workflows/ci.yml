@@ -9,9 +9,8 @@
 # unused); rustup itself reads rust-toolchain.toml on the first cargo call in the checkout
 # and installs exactly that channel with the components listed there.
 #
-# Julia: the training code needs >= 1.11 (Threads.@threads :greedy in KeyboardFit) and the
-# committed Manifest.toml is resolved for 1.13.4, so 1.13 it is — the "1.10" in Project.toml
-# and flake.nix (minJulia) is stale; see issue #11.
+# Julia: 1.13, the minimum declared in training/Project.toml and flake.nix (minJulia); the
+# committed Manifest.toml is resolved with 1.13.4.
 
 name: CI
 

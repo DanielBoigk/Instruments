@@ -21,7 +21,7 @@ Out of scope: the piano-specific format (T-015), data downloads (T-014), any tra
 
 ## Outcome
 
-- `training/` holds the package `InstrumentsTraining` (Julia ≥ 1.10; `Manifest.toml` committed, resolved with Julia 1.13.4 from the flake). Deps: SafeTensors.jl 1.3 (registered, writes), TOML stdlib.
+- `training/` holds the package `InstrumentsTraining` (Julia ≥ 1.13 since Dec 2026, raised from 1.10 because later code uses `Threads.@threads :greedy` (≥ 1.11) and the manifest is resolved with 1.13.4, issue #11; `Manifest.toml` committed). Deps: SafeTensors.jl 1.3 (registered, writes), TOML stdlib.
 - `write_model` / `read_model` in `training/src/InstrumentsTraining.jl`; the manifest gets a generated `[tensors]` table (dtype, shape per tensor). Sources are tables with `name` and `license` (optional `author`, `url`, `attribution`).
 - **Correction to the task text:** it said "row-major with the Julia shape reversed (`permutedims`)". Doing both garbles non-square tensors; the rule now is row-major bytes with the Julia shape (what SafeTensors.jl does), recorded in [[model-pipeline|Model pipeline]].
 - 85 tests pass (`julia --project=training -e 'using Pkg; Pkg.test()'`).

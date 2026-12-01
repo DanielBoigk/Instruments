@@ -9,7 +9,7 @@ Documentation is the vault in [`docs/`](docs/index.md), published at <https://da
 Requires [Nix](https://nixos.org/download) with flakes enabled.
 
 ```bash
-nix develop          # Rust, Node, audio/GUI libs; Julia from your system if >= 1.10, else from Nix
+nix develop          # Rust, Node, audio/GUI libs; Julia from your system if >= 1.13, else from Nix
 nix develop .#pure   # the same, but always the flake's pinned Julia
 ```
 

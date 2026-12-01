@@ -8,7 +8,7 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Last done
 
-**Plugin fixes from review and first CI merged** (no backlog task of their own): PRs #6–#9 fix the zero-velocity note-on, strict five-byte state, gesture retry and the host-change flag for the gain (recorded on [[t-003-cargo-workspace-and-first-clap-plugin|T-003]] under *Fixes after review*). PR #10 adds `.github/workflows/ci.yml`: Rust and Julia gates on GitHub Actions without Nix, part of [[backlog|T-021]] (now *in progress*; the rest is listed on [[testing-and-evaluation|Testing and evaluation]]). All local gates green incl. bundle + `clap-validator` (35/0/9). Before that: **[[t-015-piano-model-file-v1|T-015]] done** (piano model file v1, `crates/model-format`, salamander-c5 as v1).
+**Plugin fixes from review and first CI merged** (no backlog task of their own): PRs #6–#9 fix the zero-velocity note-on, strict five-byte state, gesture retry and the host-change flag for the gain (recorded on [[t-003-cargo-workspace-and-first-clap-plugin|T-003]] under *Fixes after review*). PR #10 adds `.github/workflows/ci.yml`: Rust and Julia gates on GitHub Actions without Nix, part of [[backlog|T-021]] (now *in progress*; the rest is listed on [[testing-and-evaluation|Testing and evaluation]]). All local gates green incl. bundle + `clap-validator` (35/0/9). Then issue #11: the declared Julia minimum raised from 1.10 to **1.13** (Project.toml, flake `minJulia`, README, toolchain page, ADR-0004). Before that: **[[t-015-piano-model-file-v1|T-015]] done** (piano model file v1, `crates/model-format`, salamander-c5 as v1).
 
 ## Next task
 
@@ -29,5 +29,5 @@ title: "Status — handover: what was last done and what comes next"
 - `Pkg.test()` loads Enzyme (first run precompiles for minutes; tests ~1 min). T-013's driver: `julia --project=training -t 4 training/scripts/t013_fit_one_note.jl` (~6 min).
 - For plots in a session: a Python venv in the scratchpad with matplotlib works (`python3 -m venv`, `pip install matplotlib`); nothing is installed globally.
 - The cloud VM (4 vCPU) is noisy: ±20 % on timings. Plugin gates only when Rust plugin code changes (bundle + `clap-validator`; GUI: `scripts/nix-develop-git.sh .#gui-test -c scripts/gui-smoke-test.sh`).
-- CI runs on every push to `main`: check that it is green after pushing (`gh api repos/DanielBoigk/Instruments/commits/<sha>/check-runs`). Issue #11 (the Julia ≥ 1.10 claims in `Project.toml` and `flake.nix` are stale; the code needs ≥ 1.11) is open without a PR.
+- CI runs on every push to `main`: check that it is green after pushing (`gh api repos/DanielBoigk/Instruments/commits/<sha>/check-runs`). Julia ≥ 1.13 is required (Project.toml compat, `minJulia` in the flake); a change to `training/Project.toml` changes the manifest's `project_hash`, so run `Pkg.resolve()` and commit the manifest with it.
 - The git remote reports that the repository moved to `DanielBoigk/Instruments`; pushes still work.

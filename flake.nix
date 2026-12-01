@@ -48,7 +48,7 @@
         );
 
       # Oldest Julia accepted from the system before the flake's own is used instead.
-      minJulia = "1.10";
+      minJulia = "1.13";
     in
     {
       packages = forAllSystems (pkgs: {

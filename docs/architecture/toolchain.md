@@ -12,12 +12,12 @@ title: "Toolchain — one Nix flake, Julia from the system or from Nix"
 | clap-validator 0.4.1 | built from source, tag pinned in `flake.nix` (not in nixpkgs) | CLAP conformance tests on the built bundle |
 | graphicle (optional) | **system** if installed; the flake's build only with `INSTRUMENTS_NIX_GRAPHICLE=1` | Code graph and memory for coding agents (CLI + MCP server) |
 | Node 22 | nixpkgs | Quartz (`site/build.sh`) |
-| Julia | **system** if ≥ 1.10, else nixpkgs `julia-bin` | Training |
+| Julia | **system** if ≥ 1.13, else nixpkgs `julia-bin` | Training |
 | ALSA, JACK, X11/xcb, xkbcommon, Wayland, GL, Vulkan (Linux) | nixpkgs, also on `LD_LIBRARY_PATH` | Standalone audio and plugin GUIs |
 
 ## Shells
 
-- `nix develop` — the default. Its shell hook looks for a `julia` on the `PATH`. If it is at least 1.10, it is used (juliaup, distro packages and manual installs keep working). Otherwise the flake's Julia is built/fetched on first use and put on the `PATH`. `INSTRUMENTS_NIX_JULIA=1 nix develop` forces the flake's.
+- `nix develop` — the default. Its shell hook looks for a `julia` on the `PATH`. If it is at least 1.13 (the minimum in `training/Project.toml`, which the committed `Manifest.toml` is resolved for), it is used (juliaup, distro packages and manual installs keep working). Otherwise the flake's Julia is built/fetched on first use and put on the `PATH`. `INSTRUMENTS_NIX_JULIA=1 nix develop` forces the flake's.
 - `nix develop .#pure` — Julia from the flake, always: for CI and exact reproduction.
 - `nix develop .#gui-test` (Linux) — adds Xvfb and Mesa's software OpenGL from Nix (with the glvnd, EGL and driver paths set so it works outside NixOS) for `scripts/gui-smoke-test.sh`.
 - `nix build .#julia` — just the pinned Julia. `nix build .#graphicle` / `nix run .#graphicle` — just Graphicle.
