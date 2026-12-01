@@ -3,7 +3,7 @@ title: "T-038 — The slow tail beyond 6 s: which slow decay the curves carry"
 ---
 # T-038 — The slow tail beyond 6 s: which slow decay the curves carry
 
-**Status:** in progress — **stopped at the G1 check** (C4: envelope vs audio slow T60 differ by 16 %, rule: 10 %); awaits the maintainer · **Area:** julia, piano · **Depends on:** T-037
+**Status:** in progress — **stopped at the G1 check** (envelope slow T60 11–33 % above audio on 4 of 5 samples at C4–D#4; rule: 10 %); awaits the maintainer · **Area:** julia, piano · **Depends on:** T-037
 
 **Read for that:** the [[t-037-keyboard-wide-differentiable-fit|T-037 page]] (model, curves, results), the [[t-006-per-note-analysis-of-salamander|T-006 page]] (decay model, envelopes, known issues), [[piano-12-fitting-to-recordings|Piano 12]] step 3, [[piano-07-unisons-and-coupled-strings|Piano 07]].
 
@@ -102,3 +102,21 @@ Slow T60 comes out **~30–33 s in the bass and 20–25 s in the middle**, betwe
 | A4 v8 | 19.6 / 2.7 | 20.0 / 3.5 | 1.02 |
 
 C4 exceeds the 10 % rule, so the fit stops here. Both domains confirm that the slow decay is longer than T-037's 17.4 s at C4. Open points for the maintainer: the audio fit started at T-037's laws, and its loss had flattened by step 250 (0.1427 at step 100, 0.1420 at step 250). Possible next steps: (a) rerun the C4 audio check from the envelope solution and from T-037, to see whether the gap is a basin or a real difference between the domains (≈ 30 min); (b) add check samples (C4 v4/v12/v16, D#4) to see whether C4 v8 is an outlier; (c) accept the envelope curves with the C4 deviation noted.
+
+### More check samples (maintainer: option (b), Dec 2026)
+
+The same audio check on C4 v4, v12, v16 and D#4 v8 (`t038_slow_tail.jl audio C4v4 C4v12 C4v16 D#4v8`, 4 threads, 6–17 min each):
+
+| sample | audio: slow / prompt (s) | envelope: slow / prompt (s) | slow: envelope / audio |
+| --- | --- | --- | --- |
+| C2 v8 | 29.6 / 17.7 | 29.0 / 16.7 | 0.98 |
+| A4 v8 | 19.6 / 2.7 | 20.0 / 3.5 | 1.02 |
+| C4 v4 | 18.5 / 3.6 | 20.4 / 4.4 | **1.11** |
+| C4 v8 | 20.7 / 3.3 | 24.1 / 4.0 | **1.16** |
+| C4 v12 | 24.7 / 3.2 | 24.5 / 3.9 | 0.99 |
+| C4 v16 | 20.1 / 3.2 | 22.6 / 3.6 | **1.13** |
+| D#4 v8 | 15.9 / 2.8 | 21.1 / 4.7 | **1.33** |
+
+**C4 v8 is not an outlier.** Around C4–D#4 the envelope domain gives a slow decay longer than the audio domain on 4 of 5 samples (+11 … +33 %), and its prompt decay is always longer too (+15 … +66 %). At C2 and A4 the two agree. Across C4's layers the audio fit's slow T60 spreads from 18.5 to 24.7 s, which is wider than the gap at C4 itself. At D#4 the audio fit hardly moves from T-037 (15.9 s against 16.7 s). The disagreement is therefore systematic in the middle register: the rule is exceeded, and the curves stay provisional.
+
+Candidate causes, not yet examined: (1) the STFT envelope (12-period window, peak within ± f0/4) merges the beating slow pair with the prompt component differently from the audio loss's log-spectrum; (2) the audio loss gives the tail less weight per frame in practice (its ε floor 80 dB below the loudest bin flattens the quiet tail); (3) both fits have flat directions between the prompt and slow rates (T-006 saw prompt rates 20 % off with a beating pair).
