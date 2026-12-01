@@ -26,6 +26,9 @@ const ITERS_EA = 300          # per sample, own laws
 const ITERS_EB0 = 150         # per sample, laws held at the initial curves
 const ITERS_EB = 300          # curves and all samples jointly
 const CHECK = [("C2", 8), ("C4", 8), ("A4", 8)]
+# more check samples (maintainer, Dec 2026: is C4 v8 an outlier?); `audio C4v4 D#4v8 …` runs any
+const CHECK_MORE = [("C4", 4), ("C4", 12), ("C4", 16), ("D#4", 8)]
+parse_sample(a) = (m = match(r"^([A-G]#?\d)v(\d+)$", a); (String(m[1]), parse(Int, m[2])))
 const ITERS_AUDIO = 250
 const REGISTERS = (("A0–G#2", 21, 44), ("A2–B3", 45, 59), ("C4–F#5", 60, 78), ("G5–C8", 79, 108))
 
@@ -369,11 +372,11 @@ end
 # ---------------------------------------------------------------------------------------
 # G1 check: the audio domain (T-037's model and loss) over the whole window, own laws
 
-function audio_check()
+function audio_check(check = CHECK)
     d = load_thetas(joinpath(OUT37, "stage_b.csv"))
-    res = Vector{Any}(undef, length(CHECK))
-    Threads.@threads :greedy for j in eachindex(CHECK)
-        note, vel = CHECK[j]
+    res = Vector{Any}(undef, length(check))
+    Threads.@threads :greedy for j in eachindex(check)
+        note, vel = check[j]
         s = prepare(note, vel; maxdur = Inf, span_edges = (2.0, TAIL_FROM))
         θ = copy(d[(note, vel)])
         l0 = NoteFit.loss(s.P, θ)
@@ -394,7 +397,7 @@ function audio_table(samples, θA)
     println("| sample | audio: slow / prompt (s) | envelope: slow / prompt (s) | slow: envelope / audio |")
     println("| --- | --- | --- | --- |")
     out = []
-    for (note, vel) in CHECK
+    for (note, vel) in vcat(CHECK, CHECK_MORE)
         p = joinpath(OUT38, "audio_$(note)v$(vel).csv")
         isfile(p) || (println("| $(note)v$vel | (not run) | | |"); continue)
         θa = only(values(load_thetas(p)))
@@ -412,7 +415,7 @@ end
 function main38(args)
     isdir(SAMPLES) || error("Salamander not found in $SAMPLES; run training/scripts/download.jl salamander")
     mode = isempty(args) ? "fit" : args[1]
-    mode == "audio" && return audio_check()
+    mode == "audio" && return audio_check(length(args) > 1 ? parse_sample.(args[2:end]) : CHECK)
     samples = load_samples()
     if mode == "diag"
         extrapolation_table(samples)
