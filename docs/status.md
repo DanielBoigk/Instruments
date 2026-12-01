@@ -8,13 +8,13 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Last done
 
-**[[t-038-slow-tail-beyond-six-seconds|T-038]], cause of the G1 gap (maintainer's option (a)).** The two fits of C4 v8 and D#4 v8 were compared partial by partial. Each fit wins in its own domain: in the audio loss the envelope θ fits the tail after 6 s *better* but loses more in 0–6 s. The cause is the law. The per-partial slow rates scatter ±30 % around any α + βf² (fundamental and 3rd partial slow, 2nd fast; T-006 shows the same from A3 to A4). So the law's value at f0 depends on how a loss weighs the partials: equal per partial in the envelope domain, by loudness in the audio domain. Both landscapes are also flat there. With the better minima of restarts the gap is 8 % at C4 and 18 % at D#4 (was 16 % and 33 %). Neither domain is wrong. The curves stay provisional in `data/t038/`.
+**[[t-038-slow-tail-beyond-six-seconds|T-038]], G1 check by level-weighted slow T60 over n = 1–8 (maintainer's option (i)).** `weighted_slow_t60` in `t038_slow_tail.jl` takes the mean slow T60 of partials 1–8 under each fit's law, weighted by the recording's peak partial amplitudes. The ratios hardly move from those at f0: C4 v4 1.10, C4 v8 1.16, C4 v16 1.12, D#4 v8 1.29; C2, A4 and C4 v12 agree within 4 %. The two laws differ by about the same factor at every partial, so the gap is not an artefact of f0. With the better minima of restarts: C4 v8 1.03, D#4 v8 1.14. The rule is still exceeded, and the curves stay provisional in `data/t038/`. The cause (previous session): per-partial slow rates scatter ±30 % around the law, the losses weigh partials differently, and both landscapes are flat.
 
 ## Next task
 
-**T-038: the maintainer decides how to proceed**, given the cause (details and options (i)–(iv) under *Cause of the gap* on the T-038 page): judge the domains by the law over the partials that carry the sound instead of at f0; per-partial deviations in the curves; an explicit partial weighting in the envelope fit; a longer EA or several starts. After that: `t038_slow_tail.jl report`, move the tables to `results/` with the README, update Piano 12 step 3, and mark the task done. Then T-007.
+**T-038: the maintainer decides again.** Options left (T-038 page, *Level-weighted comparison*): (ii) per-partial deviations in the curves; (iii) an explicit partial weighting for the envelope fit; (iv) a longer EA or several starts; (b) the audio domain as the middle-register reference; (c) accept the envelope curves with the deviation noted. After that: `t038_slow_tail.jl report`, move the tables to `results/` with the README, update Piano 12 step 3, and mark the task done. Then T-007.
 
-- **Read for that:** the [[t-038-slow-tail-beyond-six-seconds|T-038 page]] (results, *Cause of the gap*), [[piano-12-fitting-to-recordings|Piano 12]] step 3.
+- **Read for that:** the [[t-038-slow-tail-beyond-six-seconds|T-038 page]] (*Cause of the gap*, *Level-weighted comparison*), [[piano-12-fitting-to-recordings|Piano 12]] step 3.
 
 ## Hints for the next session
 

@@ -392,20 +392,42 @@ function audio_check(check = CHECK)
     end
 end
 
+"""
+Level-weighted slow T60 over partials `ns` (maintainer, Dec 2026: the G1 check compares the
+laws over the partials that carry the sound, not at f0, where the law is least determined):
+the mean of each partial's slow T60 under θ's law, weighted by the partial's peak measured
+envelope amplitude (linear, mean over mics; the recording's, so both fits get the same weights).
+"""
+function weighted_slow_t60(s::TailSample, θ; ns = 1:8)
+    P = s.P
+    num = 0.0; den = 0.0
+    for (i, n) in enumerate(P.cfg.ns)
+        n in ns || continue
+        a = [P.nused[c][i] > 0 ? exp10(maximum(view(P.y[c], 1:P.nused[c][i], i)) / 20) : 0.0 for c in 1:P.cfg.nch]
+        w = sum(a) / length(a)
+        w > 0 || continue
+        _, _, σs = KeyboardFit.joint_partial(θ, P.cfg.nch, i, n, 1)
+        num += w * T60(σs); den += w
+    end
+    return num / den
+end
+
 function audio_table(samples, θA)
-    println("\n### G1 check: audio domain against envelope domain (own laws, whole window; T60 at f0)\n")
-    println("| sample | audio: slow / prompt (s) | envelope: slow / prompt (s) | slow: envelope / audio |")
-    println("| --- | --- | --- | --- |")
+    println("\n### G1 check: audio domain against envelope domain (own laws, whole window)\n")
+    println("| sample | audio: slow / prompt at f0 (s) | envelope: slow / prompt at f0 (s) | slow at f0: envelope / audio | level-weighted slow T60 n = 1–8: audio / envelope (s) | ratio |")
+    println("| --- | --- | --- | --- | --- | --- |")
     out = []
     for (note, vel) in vcat(CHECK, CHECK_MORE)
         p = joinpath(OUT38, "audio_$(note)v$(vel).csv")
-        isfile(p) || (println("| $(note)v$vel | (not run) | | |"); continue)
+        isfile(p) || (println("| $(note)v$vel | (not run) | | | | |"); continue)
         θa = only(values(load_thetas(p)))
         j = findfirst(s -> s.note == note && s.vel == vel, samples)
         f0 = samples[j].f0
         ta = slow_prompt_t60(θa, f0); te = slow_prompt_t60(θA[j], f0)
-        push!(out, (; note, vel, ta, te, ratio = te[1] / ta[1]))
-        @printf("| %sv%d | %.1f / %.2f | %.1f / %.2f | %.2f |\n", note, vel, ta..., te..., te[1] / ta[1])
+        wa = weighted_slow_t60(samples[j], θa); we = weighted_slow_t60(samples[j], θA[j])
+        push!(out, (; note, vel, ta, te, ratio = te[1] / ta[1], wa, we, wratio = we / wa))
+        @printf("| %sv%d | %.1f / %.2f | %.1f / %.2f | %.2f | %.1f / %.1f | %.2f |\n", note, vel, ta..., te...,
+                te[1] / ta[1], wa, we, we / wa)
     end
     return out
 end

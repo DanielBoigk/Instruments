@@ -3,7 +3,7 @@ title: "T-038 — The slow tail beyond 6 s: which slow decay the curves carry"
 ---
 # T-038 — The slow tail beyond 6 s: which slow decay the curves carry
 
-**Status:** in progress — **stopped at the G1 check** (envelope slow T60 11–33 % above audio on 4 of 5 samples at C4–D#4; rule: 10 %); cause found (per-partial rates scatter around the law, the domains weigh partials differently; see *Cause of the gap*); awaits the maintainer · **Area:** julia, piano · **Depends on:** T-037
+**Status:** in progress — **stopped at the G1 check** (envelope slow T60 11–33 % above audio on 4 of 5 samples at C4–D#4; rule: 10 %); cause found (see *Cause of the gap*); the level-weighted comparison (option (i)) still exceeds the rule; awaits the maintainer · **Area:** julia, piano · **Depends on:** T-037
 
 **Read for that:** the [[t-037-keyboard-wide-differentiable-fit|T-037 page]] (model, curves, results), the [[t-006-per-note-analysis-of-salamander|T-006 page]] (decay model, envelopes, known issues), [[piano-12-fitting-to-recordings|Piano 12]] step 3, [[piano-07-unisons-and-coupled-strings|Piano 07]].
 
@@ -136,4 +136,22 @@ Both fits of C4 v8 and D#4 v8 compared partial by partial: each θ scored in bot
 | C4 v8 | 20.7 / 21.7 | 24.1 / 22.4 | 1.08 |
 | D#4 v8 | 15.9 / 16.3 | 21.1 / 18.8 | 1.18 |
 
-**Conclusion.** Part of the gap is convergence and flatness (C4: 16 % → 8 % with the better minima). The rest is real and has one cause: **the per-partial slow rates around C4–D#4 scatter ±30 % around any smooth law (fast even partials, slow 1st and 3rd), and the two losses weigh the partials differently**: equal per partial in the envelope domain, by loudness in the audio domain. Neither domain is "wrong". The slow T60 *at f0* is the least determined number of the law, and the 10 % rule tests it there. The law agrees better higher in the series (D#4 n = 8–10: 8–12 %, C4: 7–11 %). Ways forward for the maintainer: (i) compare the two domains by the law over the partials that carry the sound (e.g. the level-weighted mean T60 of n = 1–8) instead of the intercept; (ii) let the curves carry per-partial deviations (T-037 holds δ at 0; a δ per partial number, shared over a register, would take the even/odd pattern); (iii) choose a partial weighting for the envelope fit on purpose (equal or by loudness) and refit; (iv) run EA longer or from several starts, since its slow T60 moved by 7–11 % with the start.
+**Conclusion.** Part of the gap is convergence and flatness (C4: 16 % → 8 % with the better minima). The rest is real and has one cause: **the per-partial slow rates around C4–D#4 scatter ±30 % around any smooth law (fast even partials, slow 1st and 3rd), and the two losses weigh the partials differently**: equal per partial in the envelope domain, by loudness in the audio domain. Neither domain is "wrong". (The guess that the gap sits mainly in the law's value at f0 did not hold up; see *Level-weighted comparison* below.) Ways forward for the maintainer: (i) compare the two domains by the law over the partials that carry the sound (e.g. the level-weighted mean T60 of n = 1–8) instead of the intercept; (ii) let the curves carry per-partial deviations (T-037 holds δ at 0; a δ per partial number, shared over a register, would take the even/odd pattern); (iii) choose a partial weighting for the envelope fit on purpose (equal or by loudness) and refit; (iv) run EA longer or from several starts, since its slow T60 moved by 7–11 % with the start.
+
+### Level-weighted comparison (maintainer: option (i), Dec 2026)
+
+The G1 check now also compares the laws over the partials that carry the sound: the mean slow T60 of partials n = 1–8 under each fit's law, weighted by the partial's peak measured envelope amplitude (linear, mean over mics). The weights come from the recording, so both fits get the same ones. Function `weighted_slow_t60`; `audio_table` in `t038_slow_tail.jl` prints it next to the value at f0.
+
+| sample | slow at f0: envelope / audio | level-weighted slow T60 n = 1–8: audio / envelope (s) | ratio |
+| --- | --- | --- | --- |
+| C2 v8 | 0.98 | 29.2 / 28.7 | 0.98 |
+| A4 v8 | 1.02 | 17.6 / 18.3 | 1.04 |
+| C4 v4 | 1.11 | 17.8 / 19.6 | **1.10** |
+| C4 v8 | 1.16 | 19.3 / 22.4 | **1.16** |
+| C4 v12 | 0.99 | 22.4 / 22.5 | 1.01 |
+| C4 v16 | 1.13 | 18.6 / 20.9 | **1.12** |
+| D#4 v8 | 1.33 | 14.9 / 19.4 | **1.29** |
+
+With the better minima of the restarts (C4 v8, D#4 v8): audio 19.3 (from T-037) / 20.2 (from the envelope θ), envelope 22.4 (EA) / 20.9 (from the audio θ); D#4 audio 14.9 / 15.3, envelope 19.4 / 17.5. Best against best: **1.03 at C4 v8, 1.14 at D#4 v8**.
+
+**Outcome:** the ratios hardly change (largest change 0.04). The two laws differ by **nearly the same factor at every partial from 1 to 8**, so the gap is not an artefact of reading the law at f0. Per the rule, the check still fails on 4 of 7 samples (and on D#4 v8 even with the better minima). What remains is what *Cause of the gap* found: the domains weigh partials whose own rates scatter ±30 % differently (the audio loss is pulled by the loud, fast 2nd partial), on top of flat landscapes. Options left: (ii) per-partial deviations in the curves, (iii) a chosen partial weighting for the envelope fit, (iv) a longer EA or several starts (closes C4 v8 to within 3–8 %, not D#4 v8), or (b)/(c) from the status page (audio as the middle-register reference; accept the envelope curves with the deviation noted).
