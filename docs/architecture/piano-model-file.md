@@ -5,7 +5,7 @@ title: "Piano model file — the contract between the Julia fit and the Rust eng
 
 The piano's instance of the general model file of [[model-pipeline|Model pipeline]] ([[adr-0003-julia-trains-rust-infers-via-safetensors|ADR-0003]]). Julia writes it ([[piano-12-fitting-to-recordings|Piano 12]]); Rust reads and validates it ([[piano-13-real-time-implementation|Piano 13]]). Anything not in this file is not part of the model. The current format is **v1** ([[t-015-piano-model-file-v1|T-015]]): the stage-1 *measured modal* model of [[t-007-modal-reference-piano|T-007]].
 
-**Code:** writer and validator `InstrumentsTraining.PianoModelFile` (`write_piano_model`, `validate_piano_model`; `training/src/PianoModelFile.jl`); reader `instruments-model-format` (`crates/model-format`: `piano::PianoModelV1`, `piano::PianoGolden`). Both apply the checks under *Validation*; keep the two lists equal. The model: `models/piano/salamander-c5/2026-12-01/`.
+**Code:** writer and validator `InstrumentsTraining.PianoModelFile` (`write_piano_model`, `validate_piano_model`; `training/src/PianoModelFile.jl`); reader `instruments-model-format` (`crates/model-format`: `piano::PianoModelV1`, `piano::PianoGolden`). Both apply the checks under *Validation*; keep the two lists equal. The engine that plays v1: `instruments_dsp::PianoEngine` ([[t-008-rust-engine-stage-1|T-008]]), checked against the golden vectors. The model: `models/piano/salamander-c5/2026-12-01/`.
 
 ## Layout
 

@@ -104,6 +104,8 @@ impl Processor for SineVoices {
                 }
             }
             Event::Gain(g) => self.gain_target = g.max(0.0),
+            // the placeholder has no dampers
+            Event::Sustain(_) => {}
         }
     }
 

@@ -58,7 +58,7 @@ $$
 
 which is as accurate as `f64` (errors below 0.01 %) and costs the same with FMA ($r + c_r r - c_i\,i$ is two FMAs). $c_n$ is computed without cancellation as $e^{x}-1$ with `exp_m1`.
 
-**Rule:** complex one-pole in `f32`, **delta form**; a unit test checks a 27.5 Hz partial with a 20 s T60 for frequency (≤ 0.1 cent) and decay (≤ 1 %) after 20 s at 44.1, 48 and 96 kHz (`spikes/modal-bench`, to move into `resonator.rs`). No `f64` octave is needed; it would cost 2× there.
+**Rule:** complex one-pole in `f32`, **delta form**; a unit test checks a 27.5 Hz partial with a 20 s T60 for frequency (≤ 0.1 cent) and decay (≤ 1 %) after 20 s at 44.1, 48 and 96 kHz (`crates/dsp/src/piano/resonator.rs`, from the spike). No `f64` octave is needed; it would cost 2× there.
 
 **Sample-rate independence:** $p_n$ and $g_n$ are computed from the physical $f_n$, $\sigma_n$ at `activate` for the host's sample rate — the same principle as the continuous-time SSMs in the [[model-pipeline|Model pipeline]].
 
@@ -109,6 +109,8 @@ The radiation responses ([[piano-06-bridge-and-soundboard|page 06]], two virtual
 The engine is single-threaded: [[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]] measured Ultra's dense pedalled passage at 6–8 % of one desktop core. If the Pi 5 run shows that it doesn't fit one core there, keys can be processed in parallel through **CLAP's thread-pool extension** (the host runs our jobs on its audio worker threads); key states are independent within a block except for the bridge sum, which is reduced afterwards.
 
 ## Structure in `crates/dsp`
+
+Built by [[t-008-rust-engine-stage-1|T-008]] for format v1: `model.rs`, `coeffs.rs`, `key.rs` (held, active; no strings or hammer yet), `resonator.rs`, `engine.rs` (`PianoEngine`, a `Processor`), and `ftz.rs` (`DenormalGuard`) beside `piano/`. The others come with format v2 and T-017/T-018.
 
 ```text
 piano/

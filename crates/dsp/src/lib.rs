@@ -9,10 +9,15 @@
 //!
 //! [ADR-0002]: https://danielboigk.github.io/Instruments/decisions/adr-0002-dsp-core-independent-of-the-plugin-framework
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
+#[allow(unsafe_code)] // FTZ/DAZ control registers, the crate's only unsafe code
+mod ftz;
+pub mod piano;
 mod sine;
 
+pub use ftz::DenormalGuard;
+pub use piano::PianoEngine;
 pub use sine::SineVoices;
 
 /// An event a processor reacts to, applied between two samples.
@@ -22,6 +27,8 @@ pub enum Event {
     NoteOn { key: u8, velocity: f32 },
     /// A key goes up.
     NoteOff { key: u8 },
+    /// The sustain pedal goes down (`true`) or up (`false`): while it is down, no key is damped.
+    Sustain(bool),
     /// Stop every sounding note at once (e.g. MIDI "all notes off", transport stop).
     AllNotesOff,
     /// Output gain, as a linear factor. Processors smooth it.
