@@ -66,7 +66,7 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
             .ok_or(PluginError::Message("Expected at least one output channel"))?;
         let mut right = if stereo { rest.channel_mut(0) } else { None };
 
-        // Gain edited in the GUI (or loaded from state): apply and report to the host.
+        // Gain edited in the GUI: apply and report to the host.
         let gui_edit = self.shared.params.take_gui_change();
         self.sync_gesture(events.output, 0);
         if gui_edit {
@@ -78,7 +78,7 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
                 self.gain_db as f64,
             ));
         } else if self.shared.params.take_host_change() {
-            // Changed by a main-thread flush or a state load while we were active.
+            // Changed by a main-thread flush or a state load.
             self.apply_gain(self.shared.params.gain_db());
         }
 
@@ -95,7 +95,7 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
         }
 
         if host_changed_params {
-            self.shared.params.set_gain_db_from_host(self.gain_db);
+            self.shared.params.publish_gain_db(self.gain_db);
             self.host.request_callback(); // → on_main_thread → GUI repaint
         }
         self.sync_gesture(events.output, frames.saturating_sub(1));
@@ -192,7 +192,7 @@ impl PluginAudioProcessorParams for PianoAudioProcessor<'_> {
             changed |= self.handle_event(event);
         }
         if changed {
-            self.shared.params.set_gain_db_from_host(self.gain_db);
+            self.shared.params.publish_gain_db(self.gain_db);
             self.host.request_callback();
         }
     }
