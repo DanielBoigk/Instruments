@@ -30,7 +30,7 @@ The flow per task: **tests first** → implement until the gates are green (`car
 | T-018 | Velocity mapping (curve, MAESTRO calibration) and tuning (stretch from $B$, temperaments, optional MTS-ESP) | rust, julia | T-008 | open |
 | T-019 | Plugin state and presets: versioned CLAP state, preset format | rust | T-009 | open |
 | T-020 | GUI content in egui: controls of Spec 001, keyboard, meters | rust | T-009, T-025 | open |
-| T-021 | CI: gates, golden vectors, `clap-validator`, `cargo deny`, benchmarks (reported), Julia tests; `nix develop .#pure` with Cachix ([[testing-and-evaluation\|Testing and evaluation]]) | ci | T-003, T-004 | open |
+| T-021 | CI: gates, golden vectors, `clap-validator`, `cargo deny`, benchmarks (reported), Julia tests; `nix develop .#pure` with Cachix ([[testing-and-evaluation\|Testing and evaluation]]) | ci | T-003, T-004 | in progress (Rust + Julia gates on Actions, without Nix) |
 | T-022 | Evaluation protocol: held-out set, objective metrics, ABX and MUSHRA-style listening tests ([[testing-and-evaluation\|Testing and evaluation]]) | piano | T-007 | open |
 | T-023 | Packaging and releases: bundles for three platforms, GitHub Releases, Nix package, macOS ad-hoc signing ([[releases\|Releases]]) | ci | T-009 | open |
 | T-024 | Multithreading through CLAP's thread-pool extension — only if T-011 shows one core is not enough | rust | T-011, T-008 | open |

@@ -7,6 +7,9 @@ title: "Testing and evaluation — what CI checks and how we judge the sound"
 
 Runs in `nix develop .#pure` ([[toolchain|Toolchain]]) with a binary cache (Cachix) so the toolchain isn't rebuilt each time.
 
+> [!info] Status (Dec 2026)
+> `.github/workflows/ci.yml` runs the **Rust** gates (with `cargo test` instead of nextest) and the **Julia** gates (Julia 1.13) on GitHub Actions, **without Nix**: rustup installs the toolchain from `rust-toolchain.toml`, and baseview loads X11/GL at runtime, so no system packages are needed. Golden vectors, `clap-validator`, the GUI smoke test, `cargo deny` and the Nix/Cachix setup are still to come ([[backlog|T-021]]).
+
 | Gate | What |
 | --- | --- |
 | Rust | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo nextest run` |

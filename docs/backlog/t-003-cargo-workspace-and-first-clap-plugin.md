@@ -43,7 +43,7 @@ Found in a review of the plugin code (issues #2–#5 on GitHub), fixed with test
 - **Zero-velocity note-on** (`crates/dsp`, PR #6): `SineVoices` treats a `NoteOn` with velocity ≤ 0 as a note-off. Before, such a key stayed active forever and the plugin never slept. The MIDI path already mapped `0x90` with `data2 == 0` to note-off; CLAP note-ons with velocity 0 now behave the same.
 - **Strict state decode** (PR #7): `params::state::decode` accepts exactly five bytes; trailing bytes are rejected. A longer format must bump the version, never extend version 1.
 - **Gesture retry** (PR #8): `sync_gesture` only records a gesture begin/end as reported once `try_push` succeeded, so a full output buffer delays the event to the next block instead of dropping it.
-- **Host-change flag** (PR #9, open): host-side gain changes made on the main thread (inactive `flush`, state load) set a flag the audio thread takes, instead of the audio thread comparing `f32` values; the audio thread's own write-back after automation (`publish_gain_db`) sets none.
+- **Host-change flag** (PR #9): host-side gain changes made on the main thread (inactive `flush`, state load) set a flag the audio thread takes, instead of the audio thread comparing `f32` values; the audio thread's own write-back after automation (`publish_gain_db`) sets none.
 
 ## Manual check (maintainer)
 
