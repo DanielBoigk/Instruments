@@ -1,0 +1,54 @@
+# The code gates (AGENTS.md), run on every push to main and every pull request:
+# rustfmt, clippy with -D warnings, the tests (plain `cargo test` instead of
+# `cargo nextest run`; nextest would need an extra install step for the same result),
+# and the Julia training tests. The plugin bundling + clap-validator and the GUI
+# smoke test stay local for now: they need the Nix shell for the audio/GUI libraries.
+#
+# The Rust toolchain is not pinned here: rust-toolchain.toml is the single source.
+# dtolnay/rust-toolchain@stable only provides rustup (plus a stable toolchain that goes
+# unused); rustup itself reads rust-toolchain.toml on the first cargo call in the checkout
+# and installs exactly that channel with the components listed there.
+#
+# Julia: the training code needs >= 1.11 (Threads.@threads :greedy in KeyboardFit) and the
+# committed Manifest.toml is resolved for 1.13.4, so 1.13 it is — the "1.10" in Project.toml
+# and flake.nix (minJulia) is stale; see issue #11.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rust:
+    name: Rust gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: rustfmt
+        run: cargo fmt --check
+      - name: clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: tests
+        run: cargo test
+
+  julia:
+    name: Julia gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.13"
+      - uses: julia-actions/cache@v2
+      - name: tests
+        run: julia --project=training -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
