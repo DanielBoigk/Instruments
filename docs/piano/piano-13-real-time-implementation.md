@@ -112,7 +112,7 @@ The engine is single-threaded: [[t-011-spike-cpu-benchmark-of-the-modal-strings|
 
 ```text
 piano/
-  model.rs        PianoModel: tables loaded and validated from the model file
+  model.rs        the engine's layout (SoA per key), built from instruments-model-format's PianoModelV1
   coeffs.rs       CoeffSet: per-sample-rate coefficients; built off the audio thread
   key.rs          KeyState: strings (SoA partials), hammer, damper, activity
   resonator.rs    complex one-pole banks (SIMD), precision tests

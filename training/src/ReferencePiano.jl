@@ -33,12 +33,14 @@ using ..KeyboardFit: KeyboardFit, JointConfig, nglobal, nper, joint_index
 
 export SampleFit, PianoTables, Event, expand, render_events, excitation_db, onset_s, joint_theta,
        sample_amplitudes, mode_freq, ON, OFF, PEDAL_DOWN, PEDAL_UP, piano_tensors, golden_events,
-       DAMPED_T60, FIRST_KEY, NKEYS
+       DAMPED_T60, FIRST_KEY, NKEYS, piano_manifest, golden_tensors
 
 const FIRST_KEY = 21
 const NKEYS = 88
 const NCOMP = 3
 const DAMPED_T60 = 0.3                       # H5 placeholder (s)
+const BELOW_FIRST_DB_PER_DECADE = 40.0       # H3: E(first) + 40 log10(vel / first) below the first layer
+const COMPONENTS = ["prompt", "slow", "slow_partner"]
 const FIRST_UNDAMPED = 90                    # F#6: Yamaha C5, no dampers from here up
 const DB_FLOOR = -200.0
 const REF_ORDER = (8, 12, 16, 4)             # reference layer for phases and beat rates
@@ -332,7 +334,7 @@ function excitation_db(T::PianoTables, key, vel)
     E = T.excite_db
     lv = T.layer_vel
     if vel <= lv[1]
-        return E[1, i, :, :] .+ 40log10(max(vel, 1e-3) / lv[1])
+        return E[1, i, :, :] .+ BELOW_FIRST_DB_PER_DECADE * log10(max(vel, 1e-3) / lv[1])
     elseif vel >= lv[end]
         return E[end, i, :, :]
     end
@@ -500,6 +502,10 @@ function piano_tensors(T::PianoTables, C::Curves)
     q(A) = Float32.(reshape(A, size(A)[1:end-1]..., 1, size(A)[end]))
     G = zeros(Float32, nchannels(T), K, S, 1, P, 2)
     G[:, :, :, 1, :, 1] .= real.(T.out_gain); G[:, :, :, 1, :, 2] .= imag.(T.out_gain)
+    E = q(T.excite_db)
+    for i in 1:K
+        E[:, i, :, :, T.npart[i]+1:end] .= 0      # invalid partials are zero in every table (v1)
+    end
     keys_ = collect(FIRST_KEY:FIRST_KEY+NKEYS-1)
     d = Dict{String,Array}(
         "string.n_partials" => UInt16[T.npart[i] for i in 1:K, _ in 1:S],
@@ -507,7 +513,7 @@ function piano_tensors(T::PianoTables, C::Curves)
         "partial.freq_hz" => q(T.freq),
         "partial.decay" => q(T.decay),
         "partial.damped_decay" => Float32.(T.damped),
-        "partial.excite_db" => q(T.excite_db),
+        "partial.excite_db" => E,
         "partial.out_gain" => G,
         "velocity.layers" => Float32.(T.layer_vel),
     )
@@ -522,6 +528,36 @@ function piano_tensors(T::PianoTables, C::Curves)
     end
     return d
 end
+
+"""
+    piano_manifest(T; name, model_version, channel_names, license, sources, fit, golden = nothing)
+
+The manifest of a v1 piano model file (T-015, `InstrumentsTraining.PianoModelFile`) for the
+tables `T`; `golden` is the `[golden]` table when a golden file is written.
+"""
+function piano_manifest(T::PianoTables; name, model_version, channel_names, license, sources, fit,
+        golden = nothing)
+    m = Dict{String,Any}(
+        "format" => "piano-modal", "format_version" => 1, "model" => "measured-modal",
+        "name" => name, "model_version" => model_version, "units" => "SI",
+        "reference_rate_hz" => round(Int, T.fs_ref),
+        "keys" => Dict("first_midi" => FIRST_KEY, "count" => NKEYS),
+        "max_strings" => NCOMP, "polarisations" => 1, "max_partials" => pmax(T),
+        "velocity_layers" => length(T.layer_vel),
+        "channels" => nchannels(T), "channel_names" => channel_names, "components" => COMPONENTS,
+        "excitation" => Dict("kind" => "impulse", "below_first_layer_db_per_decade" => BELOW_FIRST_DB_PER_DECADE),
+        "output" => Dict("kind" => "re_complex_gain"),
+        "damper" => Dict("placeholder" => true, "damped_t60_s" => DAMPED_T60),
+        "license" => license, "sources" => sources, "fit" => fit)
+    golden === nothing || (m["golden"] = golden)
+    return m
+end
+
+"The golden tensors of a v1 piano model file: the events in columns and the output [N, C]."
+golden_tensors(events::AbstractVector{Event}, y::AbstractMatrix) = Dict{String,Array}(
+    "events.sample" => UInt32[e.t for e in events], "events.kind" => UInt8[e.kind for e in events],
+    "events.key" => UInt8[e.key for e in events], "events.velocity" => Float32[e.vel for e in events],
+    "output" => Float32.(y))
 
 "The golden event list of H7 (48 kHz, 2 s)."
 function golden_events(fs = 48000)

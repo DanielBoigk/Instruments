@@ -1,6 +1,7 @@
 # Tests of the T-007 code (InstrumentsTraining.ReferencePiano): parameter expansion, the event
 # renderer against the closed form, re-strikes, dampers, pedal, and the model-file export.
 using InstrumentsTraining.ReferencePiano
+using InstrumentsTraining.PianoModelFile: write_piano_model, validate_piano_model
 using InstrumentsTraining.ReferencePiano: Curves, f0_of, B_of, loglaws, logdevs, PianoTables
 using InstrumentsTraining.KeyboardFit: KeyboardFit, JointConfig, joint_index, render_joint_closed!
 using Random: Xoshiro
@@ -173,12 +174,17 @@ onset_sample(θ) = round(Int, ReferencePiano.onset_s(θ) * 48000)
         y = render_events(T, ev, 96000)
         @test all(isfinite, y) && maximum(abs, y) > 0
         dir = mktempdir()
-        write_model(dir; tensors = d, manifest = Dict("format" => "piano-modal", "format_version" => 0,
-                                                      "license" => "CC-BY-4.0",
-                                                      "sources" => [Dict("name" => "test", "license" => "CC0-1.0")]),
-                    golden = Dict("events" => Float32[e.t for e in ev], "output" => Float32.(y)))
-        r = read_model(dir)
+        man = piano_manifest(T; name = "test", model_version = "0", channel_names = ["a", "b"],
+                             license = "CC-BY-4.0", sources = [Dict("name" => "test", "license" => "CC0-1.0")],
+                             fit = Dict("commit" => "x", "julia_manifest_sha256" => "y", "tasks" => ["T-007"]),
+                             golden = Dict("rate_hz" => 48000, "seconds" => 2.0, "max_abs_error_rel_peak" => 1e-4,
+                                           "block_sizes" => [1, 64, 513]))
+        write_piano_model(dir; tensors = d, manifest = man, golden = golden_tensors(ev, y))
+        r = validate_piano_model(dir)
+        @test r.manifest["format_version"] == 1
         @test r.tensors["partial.out_gain"] == d["partial.out_gain"]
+        @test r.golden["events.sample"] == UInt32[e.t for e in ev]
+        @test r.golden["events.velocity"] == Float32[e.vel for e in ev]
         @test r.golden["output"] == Float32.(y)
     end
 end

@@ -13,6 +13,7 @@
 include(joinpath(@__DIR__, "t038_slow_tail.jl"))
 
 using InstrumentsTraining: write_model, read_model
+using InstrumentsTraining.PianoModelFile: write_piano_model, validate_piano_model
 using InstrumentsTraining.ReferencePiano
 using InstrumentsTraining.ReferencePiano: Curves, PianoTables, onset_s, NCOMP, FIRST_KEY
 using InstrumentsTraining.Wav: write_wav
@@ -100,49 +101,28 @@ function residual_table(resid)
     end
 end
 
-function golden_tensors(T)
+function golden_set(T)
     ev = golden_events(FS)
     y = render_events(T, ev, round(Int, GOLDEN_SECONDS * FS))
-    E = Float32[getfield(e, f) for e in ev, f in (:t, :kind, :key, :vel)]
-    return Dict{String,Array}("events" => E, "output" => Float32.(y)), y
+    return golden_tensors(ev, y), y
 end
 
 git_commit() = strip(read(`git -C $ROOT rev-parse HEAD`, String))
 file_sha(p) = bytes2hex(open(sha256, p))
 
 function manifest(T)
-    return Dict{String,Any}(
-        "format" => "piano-modal",
-        "format_version" => 0,
-        "status" => "draft (T-007): stage-1 measured modal reference; format v1 is T-015",
-        "name" => "salamander-c5",
-        "model_version" => MODEL_VERSION,
-        "keys" => Dict("first_midi" => FIRST_KEY, "count" => 88),
-        "max_strings" => NCOMP,
-        "components" => ["prompt", "slow", "slow_partner"],
-        "polarisations" => 1,
-        "max_partials" => size(T.freq, 3),
-        "channels" => 2,
-        "channel_names" => ["Salamander mic 1", "Salamander mic 2"],
-        "units" => "SI",
-        "reference_rate_hz" => FS,
-        "excitation" => "impulse",
-        "excitation_rule" => "note-on adds 10^(E/20) (real) to each mode's state; E = partial.excite_db interpolated in dB linearly in MIDI velocity between velocity.layers, held above the last, E(first) + 40 log10(vel / first) below the first",
-        "output_rule" => "channel c = sum over modes of Re(out_gain[c] * z); z advanced per sample in delta form, z += (exp((-decay + 2 pi i freq) / fs) - 1) z",
-        "damper" => Dict("damped_t60_s" => DAMPED_T60, "placeholder" => true,
-                         "rule" => "a key with a damper that is not held, with the sustain pedal up, uses partial.damped_decay"),
-        "license" => "CC-BY-4.0",
-        "sources" => [Dict("name" => "Salamander Grand Piano V3", "author" => "Alexander Holm", "license" => "CC-BY-3.0",
-                           "url" => "https://sfzinstruments.github.io/pianos/salamander",
-                           "sha256" => "ae30854d2cb686f81dbfae3c0475173838b0053454feb28df0ec425fdc64ad1e",
-                           "attribution" => "Salamander Grand Piano V3 by Alexander Holm (CC BY 3.0)")],
-        "fit" => Dict("commit" => git_commit(), "tasks" => ["T-006", "T-037", "T-038", "T-007"],
-                      "julia_manifest_sha256" => file_sha(joinpath(ROOT, "training", "Manifest.toml"))),
-        "golden" => Dict("rate_hz" => FS, "seconds" => GOLDEN_SECONDS, "max_abs_error_rel_peak" => 1e-4,
-                         "block_sizes" => [1, 64, 513],
-                         "events" => "rows [sample (0-based), kind (1 note-on, 2 note-off, 3 pedal down, 4 pedal up), MIDI key, MIDI velocity]; events at a sample apply before its output",
-                         "output" => "[samples, channels]"),
-    )
+    return piano_manifest(T;
+        name = "salamander-c5", model_version = MODEL_VERSION,
+        channel_names = ["Salamander mic 1", "Salamander mic 2"],
+        license = "CC-BY-4.0",
+        sources = [Dict("name" => "Salamander Grand Piano V3", "author" => "Alexander Holm", "license" => "CC-BY-3.0",
+                        "url" => "https://sfzinstruments.github.io/pianos/salamander",
+                        "sha256" => "ae30854d2cb686f81dbfae3c0475173838b0053454feb28df0ec425fdc64ad1e",
+                        "attribution" => "Salamander Grand Piano V3 by Alexander Holm (CC BY 3.0)")],
+        fit = Dict("commit" => git_commit(), "tasks" => ["T-006", "T-037", "T-038", "T-007"],
+                   "julia_manifest_sha256" => file_sha(joinpath(ROOT, "training", "Manifest.toml"))),
+        golden = Dict("rate_hz" => FS, "seconds" => GOLDEN_SECONDS, "max_abs_error_rel_peak" => 1e-4,
+                      "block_sizes" => [1, 64, 513]))
 end
 
 function render_wav(T, name, events, seconds)
@@ -191,11 +171,11 @@ function build()
     @printf("tables: %d keys, up to %d partials × %d components, %.1f s\n", 88, size(T.freq, 3), NCOMP, t)
     residual_table(resid)
     C = curves()
-    golden, y = golden_tensors(T)
-    @printf("\ngolden: %d events, %.1f s, peak %.4f\n", size(golden["events"], 1), GOLDEN_SECONDS, maximum(abs, y))
+    golden, y = golden_set(T)
+    @printf("\ngolden: %d events, %.1f s, peak %.4f\n", length(golden["events.sample"]), GOLDEN_SECONDS, maximum(abs, y))
     rm(MODEL_DIR; recursive = true, force = true)
-    write_model(MODEL_DIR; tensors = piano_tensors(T, C), manifest = manifest(T), golden)
-    r = read_model(MODEL_DIR)
+    write_piano_model(MODEL_DIR; tensors = piano_tensors(T, C), manifest = manifest(T), golden)
+    r = validate_piano_model(MODEL_DIR)
     @assert r.golden["output"] == golden["output"]
     for f in readdir(MODEL_DIR)
         @printf("  %-20s %8.0f kB\n", f, filesize(joinpath(MODEL_DIR, f)) / 1000)

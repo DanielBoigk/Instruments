@@ -25,7 +25,7 @@ Julia  training/  ──export──▶  models/<instrument>/<version>/
 | Path | What | Language |
 | --- | --- | --- |
 | `crates/dsp/` (`instruments-dsp`) | Framework-free DSP and model inference: the `Processor` trait, no allocation in `event`/`render`. Today: the placeholder `SineVoices` | Rust |
-| `crates/model-format/` (planned, T-015) | Reads and validates the model file (safetensors + manifest) | Rust |
+| `crates/model-format/` (`instruments-model-format`, T-015) | Reads and validates model files (safetensors + manifest + golden vectors); the piano's format v1 as `PianoModelV1` ([[piano-model-file\|Piano model file]]) | Rust |
 | `crates/piano/` (`instruments-piano`) | The piano's CLAP plugin on clack: ports, params, state, egui GUI in the host window; tests with an in-process host | Rust |
 | `crates/gui/` (planned) | Shared egui widgets (knobs, meters, keyboard) behind an `Editor` trait ([[adr-0006-gui-with-egui\|ADR-0006]]) | Rust |
 | `crates/params` (planned, T-025) | The parameter description shared by the plugin, the editor, the standalone app and the web remote | Rust |

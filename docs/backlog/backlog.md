@@ -24,7 +24,7 @@ The flow per task: **tests first** → implement until the gates are green (`car
 | T-012 | Spike (P-005): soundboard radiation responses from Salamander's two mics (residual method) vs a designed modal response | julia, piano | T-006 | open |
 | [[t-013-spike-differentiable-fit-of-one-note\|T-013]] | Spike (P-006): Julia stack (DSP.jl, FFTW.jl, Optimisers.jl, Enzyme.jl) and an end-to-end differentiable fit of one note; recurrence vs closed form | julia, piano | T-004 | done (Salamander C4 pending T-014) |
 | [[t-014-dataset-download-scripts\|T-014]] | Data: download scripts with checksums (Salamander, MAPS ISOL, a MAESTRO subset) into gitignored `data/` ([[adr-0007-licences-of-data-and-fitted-parameters\|ADR-0007]]) | julia | T-004 | done (MAPS checksums pending) |
-| [[t-015-piano-model-file-v1\|T-015]] | Piano model file v1: Julia writer and Rust reader with full validation ([[piano-model-file\|Piano model file]]) | julia, rust | T-003, T-004 | open (page written; D1–D7 awaiting review) |
+| [[t-015-piano-model-file-v1\|T-015]] | Piano model file v1: Julia writer and Rust reader with full validation ([[piano-model-file\|Piano model file]]) | julia, rust | T-003, T-004 | done |
 | T-016 | Parameter changes: control classes, background recompute and lock-free swap without freeing on the audio thread ([[piano-13-real-time-implementation\|Piano 13]]) | rust | T-008 | open |
 | T-017 | Zero-latency non-uniform partitioned convolution (fallback: reported latency) | rust | T-003 | open |
 | T-018 | Velocity mapping (curve, MAESTRO calibration) and tuning (stretch from $B$, temperaments, optional MTS-ESP) | rust, julia | T-008 | open |

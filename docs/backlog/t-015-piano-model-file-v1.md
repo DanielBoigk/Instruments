@@ -3,7 +3,7 @@ title: "T-015 — Piano model file v1: T-007's draft format fixed, written by Ju
 ---
 # T-015 — Piano model file v1: T-007's draft format fixed, written by Julia and validated by Rust
 
-**Status:** open — page written, decisions D1–D7 awaiting the maintainer's review · **Area:** julia, rust · **Depends on:** T-003, T-004 (T-007 for the content)
+**Status:** done — D1–D7 accepted (maintainer, Dec 2026) · **Area:** julia, rust · **Depends on:** T-003, T-004 (T-007 for the content)
 
 **Read for that:** [[piano-model-file|Piano model file]] (incl. *Draft format_version = 0*), [[model-pipeline|Model pipeline]] (row-major rule, agreement tests), the [[t-004-julia-project-and-model-file-export|T-004 page]] (`write_model`, `read_model`), the [[t-007-modal-reference-piano|T-007 page]] (H1, H2, H6, *Final*), `models/piano/salamander-c5/2026-12-01/manifest.toml`, [[adr-0002-dsp-core-independent-of-the-plugin-framework|ADR-0002]], [[adr-0003-julia-trains-rust-infers-via-safetensors|ADR-0003]].
 
@@ -35,3 +35,11 @@ Tests first. Julia: `write_piano_model` → `validate_piano_model` → `read_mod
 The [[piano-model-file|Piano model file]] page holds the v1 spec (D1, D4, D5, D7) and keeps the physical tables as *planned for v2*; [[overview|Overview]] lists `crates/model-format` as built; [[piano-13-real-time-implementation|Piano 13]]'s `model.rs` line points to it; the backlog row and [[status|Status]] updated.
 
 Out of scope: the engine and the golden-vector comparison (T-008, T-005), resampling sampled tables (v1 has none), Git LFS (the model is 1.5 MB), the physical stage-2 tables.
+
+## Outcome
+
+- **Spec:** the [[piano-model-file|Piano model file]] page holds format v1 (mechanisms, manifest, tables, golden vectors, the validation list) and the physical tables as *planned for v2*; the v0 draft section is gone.
+- **Julia:** `training/src/PianoModelFile.jl` (`InstrumentsTraining.PianoModelFile`: `write_piano_model`, `validate_piano_model`, `validate_piano`); T-007's `ReferencePiano` gained `piano_manifest` and `golden_tensors`, and its driver writes v1. Tests in `training/test/pianomodelfile.jl`: a small synthetic piano (K = 88, P = 4, V = 2) round-trips with dtypes; 33 broken fixtures are each refused **for the intended reason** (the error message is checked) and nothing is written; a manifest whose `[tensors]` table differs from the file is refused on disk.
+- **Rust:** `crates/model-format` (`instruments-model-format`, deps `safetensors` 0.7, `serde`, `toml` 0.9): `Array<T>` (owned, row-major, `at`, `row`), `piano::PianoModelV1::{load, from_bytes}`, `piano::PianoGolden::{load, from_bytes}`, `Error::{Io, SafeTensors, Manifest, Invalid}`. The manifest is parsed in two steps (format and version first, so a v0 file gets "format_version must be 1"; then the full schema with `deny_unknown_fields`). Tests (`tests/piano_v1.rs`): the same small piano built in memory, 27 broken models and 9 broken golden files each refused with the expected message, a truncated safetensors file, a missing directory, and the committed Salamander model with its golden vectors (shapes, layers, A0's f1, dampers, 19 events, peak 0.85).
+- **The model** `models/piano/salamander-c5/2026-12-01/` rewritten as v1 (D6) from the rebuilt tables, which equal v0's except for one fix the validation found: v0 held the −200 dB floor in `partial.excite_db` beyond `n_partials` (34 464 entries, never computed); v1 requires zeros there, so `piano_tensors` now writes zeros. Golden output and events identical to v0 (events now in columns, D7); `fit.commit` keeps the fit's commit.
+- Gates: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo nextest run` (32 tests, 6 of them new), Julia `Pkg.test()`. No plugin code changed.

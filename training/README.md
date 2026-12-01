@@ -18,6 +18,12 @@ m = read_model("models/test/v1")   # (; tensors, manifest, golden)
 A manifest without `license` and `sources` is refused (ADR-0007). Arrays keep their
 Julia shape and indices; on disk they are row-major (`A[i, j]` is `[i-1][j-1]` in Rust).
 
+**Piano model file v1** (T-015, `InstrumentsTraining.PianoModelFile`): `write_piano_model(dir;
+tensors, manifest, golden)` validates a piano model against format v1 before writing it, and
+`validate_piano_model(dir)` checks one on disk; the format and its checks are on
+`docs/architecture/piano-model-file.md`. The Rust reader (`crates/model-format`) applies the
+same checks. T-007's `piano_tensors`, `piano_manifest` and `golden_tensors` build the inputs.
+
 ## Fitting one note (spike T-013)
 
 `InstrumentsTraining.NoteFit`: a differentiable modal note (stiff-string partials, two-slope

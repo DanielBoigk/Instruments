@@ -3,85 +3,135 @@ title: "Piano model file — the contract between the Julia fit and the Rust eng
 ---
 # Piano model file — the contract between the Julia fit and the Rust engine
 
-The piano's instance of the general model file of [[model-pipeline|Model pipeline]] ([[adr-0003-julia-trains-rust-infers-via-safetensors|ADR-0003]]). Julia writes it ([[piano-12-fitting-to-recordings|Piano 12]]); Rust reads and validates it ([[piano-13-real-time-implementation|Piano 13]]). Anything not in this file is not part of the model.
+The piano's instance of the general model file of [[model-pipeline|Model pipeline]] ([[adr-0003-julia-trains-rust-infers-via-safetensors|ADR-0003]]). Julia writes it ([[piano-12-fitting-to-recordings|Piano 12]]); Rust reads and validates it ([[piano-13-real-time-implementation|Piano 13]]). Anything not in this file is not part of the model. The current format is **v1** ([[t-015-piano-model-file-v1|T-015]]): the stage-1 *measured modal* model of [[t-007-modal-reference-piano|T-007]].
+
+**Code:** writer and validator `InstrumentsTraining.PianoModelFile` (`write_piano_model`, `validate_piano_model`; `training/src/PianoModelFile.jl`); reader `instruments-model-format` (`crates/model-format`: `piano::PianoModelV1`, `piano::PianoGolden`). Both apply the checks under *Validation*; keep the two lists equal. The model: `models/piano/salamander-c5/2026-12-01/`.
 
 ## Layout
 
 ```text
 models/piano/<name>/<version>/
-  manifest.toml         format, version, units, dimensions, sources, licence, provenance
+  manifest.toml         format, version, dimensions, rule parameters, sources, licence, provenance
   model.safetensors     all tables (below)
-  golden.safetensors    test events and expected output
+  golden.safetensors    test events and expected output (optional)
   LICENSE               per ADR-0007
   ATTRIBUTION.md        sources and credits
 ```
 
-## `manifest.toml`
+## Format v1: the measured modal model
+
+Each key has S "strings" that are the **fitted components** of each partial (T-007 H2: `prompt` at $f_n$, `slow` at $f_n$, `slow_partner` at $f_n + f_b$), Q = 1 polarisation. A note-on adds a real **excitation** $10^{E/20}$ to each mode's complex state $z$; the mode rings at its frequency and decay; channel $c$ hears $\operatorname{Re}(G_c z)$. Hammer, mode shapes, bridge and radiation are all folded into $E$ and $G_c$ (T-007 H1).
+
+**Mechanisms fixed by v1** (the manifest carries only their parameters):
+
+- **Resonator:** per sample, in delta form, $z \mathrel{+}= (e^{(-\sigma + 2\pi i f)/f_s} - 1)\,z$, with $\sigma$ = `partial.decay`, or `partial.damped_decay` while damped.
+- **Excitation** (`[excitation] kind = "impulse"`): $E$ from `partial.excite_db`, linear in dB in MIDI velocity between `velocity.layers`, held above the last layer, $E_1 + s\log_{10}(\text{vel}/v_1)$ below the first ($s$ = `below_first_layer_db_per_decade`, 40). A re-strike adds to whatever the mode still holds.
+- **Output** (`[output] kind = "re_complex_gain"`): channel $c$ = $\sum_\text{modes} \operatorname{Re}(G_c z)$, $G_c$ = `partial.out_gain[c, …, 0] + i·[…, 1]`.
+- **Damper:** a key's modes decay at `partial.damped_decay` while the key has a damper (`has_damper = 1`), is not held and the sustain pedal is up, and at `partial.decay` otherwise; the state is re-evaluated at every event.
+
+### `manifest.toml`
+
+Unknown fields are refused, so a typo cannot pass silently. Values of the Salamander model:
 
 ```toml
 format = "piano-modal"
 format_version = 1                  # bump on any change that alters meaning or shapes
+model = "measured-modal"            # v2 adds "physical"
 name = "salamander-c5"
-model_version = "2027-01-15"
+model_version = "2026-12-01"        # date of the fit
+units = "SI"                        # Hz, 1/s, s
+reference_rate_hz = 48000           # all frequencies are below its Nyquist
 keys = { first_midi = 21, count = 88 }
-max_strings = 3
-max_partials = 400                  # P_max; per-string counts in n_partials
-polarisations = 2
-units = "SI"                        # Hz, 1/s, m, kg, m/s, N; times in s
-reference_rate_hz = 48000           # sample rate of sampled tables (IRs, pulses, noises)
-breaks = [ ... ]                    # key indices where the string type changes (1→2→3 strings, wound→plain)
+max_strings = 3                     # S
+polarisations = 1                   # Q
+max_partials = 60                   # P: the most partials any key has
+velocity_layers = 4                 # V
+channels = 2                        # C
+channel_names = ["Salamander mic 1", "Salamander mic 2"]
+components = ["prompt", "slow", "slow_partner"]   # one name per S
 license = "CC-BY-4.0"               # ADR-0007: most restrictive source
-sources = [ { name = "Salamander Grand Piano v3", license = "CC-BY-3.0", sha256 = "..." } ]
-fit = { commit = "...", julia_manifest_sha256 = "...", loss = 0.0 }
+
+[excitation]
+kind = "impulse"
+below_first_layer_db_per_decade = 40.0
+
+[output]
+kind = "re_complex_gain"
+
+[damper]
+placeholder = true                  # until the release fit (T-039)
+damped_t60_s = 0.3                  # optional: the placeholder's T60
+
+[[sources]]                         # name, license; optional author, url, sha256, attribution
+name = "Salamander Grand Piano V3"
+license = "CC-BY-3.0"
+
+[fit]                               # commit, julia_manifest_sha256, tasks; optional loss
+commit = "3b1c161…"
+tasks = ["T-006", "T-037", "T-038", "T-007"]
+
+[golden]                            # present exactly when golden.safetensors is
+rate_hz = 48000
+seconds = 2.0
+max_abs_error_rel_peak = 1e-4       # tolerance relative to the output's peak
+block_sizes = [1, 64, 513]
+
+[tensors]                           # generated by the writer: dtype and shape of every tensor
 ```
 
-## Tables in `model.safetensors`
+### Tables in `model.safetensors`
 
-Row-major, little-endian; Julia's column-major arrays are permuted on export ([[model-pipeline|Model pipeline]]). `f32` unless noted. Dimensions: K = 88 keys, S = 3 strings, Q = 2 polarisations, P = `max_partials`.
+Row-major, little-endian, with the Julia shape ([[model-pipeline|Model pipeline]]); indices below are 0-based in Rust, key $k$ is MIDI $21 + k$. K = 88.
+
+| Tensor | Shape, dtype | Meaning |
+| --- | --- | --- |
+| `key.has_damper` | [K] `u8` | 1 if the key has a damper (Yamaha C5: none from F#6 up) |
+| `string.n_partials` | [K, S] `u16` | valid partials per string, 1…P |
+| `partial.freq_hz` | [K, S, Q, P] `f32` | $f_n$ per component (includes inharmonicity and the beat offset) |
+| `partial.decay` | [K, S, Q, P] `f32` | free decay rate $\sigma_n$ (1/s) |
+| `partial.damped_decay` | [K, S, P] `f32` | decay with the damper down; ≥ `decay` |
+| `partial.excite_db` | [V, K, S, Q, P] `f32` | excitation $E$ (dB) per velocity layer |
+| `partial.out_gain` | [C, K, S, Q, P, 2] `f32` | complex response $G_c$ (re, im) per channel; velocity-independent |
+| `velocity.layers` | [V] `f32` | MIDI velocity of each layer, strictly increasing in (0, 127] |
+| `curve.<name>.knots`, `curve.<name>.values` | [J] `f32` | smooth per-key curves the tables came from (tuning, $\log_{10} B$, decay laws); documentation and editing, the engine uses the tables |
+
+**Invalid partials** (index ≥ `n_partials`) are exactly zero in every table and never computed. Size of the Salamander model: 0.7 MB, golden 0.8 MB.
+
+### Golden vectors (`golden.safetensors`)
+
+An event stream and the expected output of the Julia reference ([[t-007-modal-reference-piano|T-007]] H7: 19 events over 2 s at 48 kHz — notes across the keyboard at several velocities, a chord, a re-strike, releases with and without pedal, a key without damper, a velocity below the first layer). Rust must match within `max_abs_error_rel_peak` at each of `block_sizes` (T-008).
+
+| Tensor | Shape, dtype | Meaning |
+| --- | --- | --- |
+| `events.sample` | [E] `u32` | sample index (0-based), non-decreasing; events at a sample apply before its output |
+| `events.kind` | [E] `u8` | 1 note-on, 2 note-off, 3 sustain pedal down, 4 pedal up |
+| `events.key` | [E] `u8` | MIDI key (21–108) for notes, 0 for pedal events |
+| `events.velocity` | [E] `f32` | MIDI velocity of a note-on, fractional allowed (CLAP), in (0, 127] |
+| `output` | [N, C] `f32` | expected output, N = `rate_hz · seconds` |
+
+### Validation
+
+A model that fails any check is refused with an error, never half-loaded:
+
+- **Structure:** `format`, `format_version = 1`, `model`; all manifest fields present with the right types, no unknown ones; K = 88 from MIDI 21; dimensions positive; `channel_names` and `components` one per channel and string; `excitation.kind`, `output.kind` as above; `license` and `sources` (ADR-0007); every table present with its dtype and the shape the dimensions give, no other tensor than `curve.*` pairs (equal length ≥ 2, knots strictly increasing, finite); the manifest's `[tensors]` equal to the file's header; `[golden]` present exactly when the golden file is.
+- **Values:** `has_damper` ∈ {0, 1}; 1 ≤ `n_partials` ≤ P; for valid partials 0 < `freq_hz` < `reference_rate_hz`/2, `decay` > 0 and finite, `damped_decay` ≥ `decay` and finite, `excite_db` and `out_gain` finite; invalid partials zero; `velocity.layers` as above.
+- **Golden:** the five tensors with their dtypes and no others, equal event counts, events in time order and inside the output, kinds 1–4, note keys on the keyboard, note-on velocities in (0, 127], output finite with shape [N, C].
+
+A partial above a lower host rate's Nyquist is not an error: the engine culls it at `activate` (T-008). Partial tables are rate-independent; v1 has no sampled tables, so nothing is resampled.
+
+## Planned for v2: the physical model
+
+When [[piano-13-real-time-implementation|Piano 13]]'s physical stage 1 replaces the measured excitation and gains (T-035 hammer felt and strike position, T-012 soundboard responses, T-010), `model = "physical"` adds real strings and polarisations on the S and Q axes and these tables; until then they are not part of any format:
 
 | Tensor | Shape | Meaning |
 | --- | --- | --- |
 | `key.n_strings` | [K] `u8` | strings per key (1–3) |
 | `key.strike_pos` | [K] | $x_0/L$ |
 | `key.hammer_mass`, `key.felt_k`, `key.felt_p`, `key.felt_alpha` | [K] | hammer ([[piano-05-the-hammer\|05]]); stage 2 |
-| `key.has_damper` | [K] `u8` | top keys have none |
-| `string.n_partials` | [K, S] `u16` | valid partials per string |
-| `partial.freq_hz` | [K, S, Q, P] | $f_n$ per string and polarisation (includes detune and inharmonicity) |
-| `partial.decay` | [K, S, Q, P] | free decay rate $\sigma_n$ (1/s) |
 | `partial.gain` | [K, S, Q, P] | coupling of the hammer force into the mode (mode shape at $x_0$, polarisation share) |
 | `partial.bridge_gain` | [K, S, Q, P] | contribution of the mode to the bridge force |
-| `partial.damped_decay` | [K, S, P] | decay with the damper down ([[piano-09-dampers-pedals-sympathetic\|09]]) |
-| `hammer.velocities` | [V] | hammer speeds (m/s) of the stored pulses |
-| `hammer.pulse` | [V, K', N] | precomputed force pulses (stage 1) for K' key regions, at `reference_rate_hz` |
+| `hammer.velocities`, `hammer.pulse` | [V], [V, K', N] | precomputed force pulses (stage 1) for K' key regions, at `reference_rate_hz` |
 | `soundboard.ir` | [C, M] | radiation responses per virtual mic channel ([[piano-06-bridge-and-soundboard\|06]]) |
 | `noise.<kind>` | [N] | key, knock, damper, pedal excitations ([[piano-10-mechanical-noises\|10]]) |
-| `curve.<name>.knots`, `curve.<name>.values` | [J] | the smooth per-key curves the tables were expanded from (documentation and editing; Rust uses the tables) |
 
-Invalid partials (beyond `n_partials`) are zero and never computed. Sizes: the partial tables are 88 × 3 × 2 × 400 × 4 bytes ≈ 0.8 MB each — a few MB in total, plus IRs; Git LFS if a model exceeds a few MB.
-
-## Draft `format_version = 0`: the measured modal reference (T-007)
-
-[[t-007-modal-reference-piano|T-007]] writes the fitted piano before T-015 fixes v1 (decisions H1, H2, H6 there). The axes keep their names, with a stage-1 meaning:
-
-- **S = 3 "strings" are the fitted components** of each partial: `prompt` (at $f_n$), `slow` (at $f_n$), `slow_partner` (at $f_n + f_b$, the slow rate); **Q = 1**. The manifest says so (`components`, `excitation = "impulse"`).
-- No hammer pulses, mode gains or soundboard IR yet. A note-on adds a real **excitation** $10^{E/20}$ to each mode's state; channel $c$ hears $\operatorname{Re}(G_c z)$:
-
-| Tensor | Shape | Meaning |
-| --- | --- | --- |
-| `partial.excite_db` | [V, K, S, Q, P] | excitation $E$ (dB) per velocity layer; one value per partial (the same for its components) |
-| `velocity.layers` | [V] | MIDI velocity of each layer; $E$ is linear in dB between them, held above the last, $+40\log_{10}(v/v_1)$ below the first |
-| `partial.out_gain` | [C, K, S, Q, P, 2] | complex response $G_c$ of each mode at mic $c$ (re, im); velocity-independent, since one state per mode serves every strike and both mics |
-| `partial.freq_hz`, `partial.decay`, `partial.damped_decay`, `string.n_partials`, `key.has_damper` | as above | `damped_decay` is a placeholder (T60 0.3 s) until the release fit |
-| `curve.<name>.knots/values` | [88] | the tuning, $\log_{10} B$ and decay-law curves at the keys |
-
-The golden file holds `events` [E, 4] (sample, kind 1–4 = note-on, note-off, pedal down, pedal up, key, velocity; events at a sample apply before its output) and `output` [N, 2].
-
-## Golden vectors (`golden.safetensors`)
-
-A short event list (note-ons at several velocities across the keyboard, a repeated note, a release, pedal down/up) and the expected stereo output at 48 kHz for the first second, rendered by the Julia reference model. Rust must match within a tolerance stated in the manifest (e.g. max abs error 1e-4 relative to peak), at block sizes 1, 64 and 513.
-
-## Rules
-
-- Rust **validates everything** at load: format and version, every tensor's presence, dtype and shape, value ranges (frequencies below Nyquist after rate conversion, decays positive, gains finite). A model that fails is refused with an error, never half-loaded.
-- Sampled tables are **resampled at `activate`** when the host rate differs from `reference_rate_hz`; partial tables are rate-independent.
-- `format_version` changes when meaning or shapes change; Rust supports the current version and states which one it needs.
+Sampled tables (pulses, IRs, noises) will be **resampled at `activate`** when the host rate differs from `reference_rate_hz`. Sizes: a partial table at P = 400, S = 3, Q = 2 is 0.8 MB; Git LFS if a model exceeds a few MB. Rust supports the current `format_version` only and states which one it needs.

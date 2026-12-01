@@ -1,0 +1,12 @@
+[package]
+name = "instruments-model-format"
+description = "Reads and validates Instruments model files (safetensors + manifest + golden vectors; ADR-0003)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+safetensors = "0.7"
+serde = { version = "1", features = ["derive"] }
+toml = "0.9"

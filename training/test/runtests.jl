@@ -105,4 +105,5 @@ end
     include("noteanalysis.jl")
     include("tailfit.jl")
     include("referencepiano.jl")
+    include("pianomodelfile.jl")
 end

@@ -1,0 +1,556 @@
+//! T-015: the v1 piano model file. A small valid model built in memory loads; every validation
+//! rule refuses one broken fixture with `Error::Invalid` (or `Error::Manifest` for schema
+//! errors); the committed `salamander-c5` model and its golden vectors load.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use instruments_model_format::piano::{EventKind, PianoGolden, PianoModelV1};
+use instruments_model_format::{Error, Result};
+use safetensors::Dtype;
+use safetensors::tensor::TensorView;
+
+const K: usize = 88;
+const S: usize = 3;
+const Q: usize = 1;
+const P: usize = 4;
+const V: usize = 2;
+const C: usize = 2;
+
+struct Tensor {
+    dtype: Dtype,
+    shape: Vec<usize>,
+    bytes: Vec<u8>,
+}
+
+fn f32s(shape: &[usize], v: &[f32]) -> Tensor {
+    assert_eq!(shape.iter().product::<usize>(), v.len());
+    Tensor {
+        dtype: Dtype::F32,
+        shape: shape.to_vec(),
+        bytes: v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+    }
+}
+fn u8s(shape: &[usize], v: &[u8]) -> Tensor {
+    Tensor {
+        dtype: Dtype::U8,
+        shape: shape.to_vec(),
+        bytes: v.to_vec(),
+    }
+}
+fn u16s(shape: &[usize], v: &[u16]) -> Tensor {
+    Tensor {
+        dtype: Dtype::U16,
+        shape: shape.to_vec(),
+        bytes: v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+    }
+}
+fn u32s(shape: &[usize], v: &[u32]) -> Tensor {
+    Tensor {
+        dtype: Dtype::U32,
+        shape: shape.to_vec(),
+        bytes: v.iter().flat_map(|x| x.to_le_bytes()).collect(),
+    }
+}
+
+fn offset(shape: &[usize], idx: &[usize]) -> usize {
+    idx.iter().zip(shape).fold(0, |acc, (&i, &n)| acc * n + i)
+}
+
+struct Fixture {
+    model: BTreeMap<String, Tensor>,
+    golden: BTreeMap<String, Tensor>,
+    manifest: toml::Table,
+    /// Write the manifest's [tensors] table from the model (false: keep `manifest["tensors"]`).
+    generate_table: bool,
+}
+
+const MANIFEST: &str = r#"
+format = "piano-modal"
+format_version = 1
+model = "measured-modal"
+name = "small"
+model_version = "2026-12-01"
+units = "SI"
+reference_rate_hz = 48000
+max_strings = 3
+polarisations = 1
+max_partials = 4
+velocity_layers = 2
+channels = 2
+channel_names = ["l", "r"]
+components = ["prompt", "slow", "slow_partner"]
+license = "CC-BY-4.0"
+[keys]
+first_midi = 21
+count = 88
+[excitation]
+kind = "impulse"
+below_first_layer_db_per_decade = 40.0
+[output]
+kind = "re_complex_gain"
+[damper]
+placeholder = true
+damped_t60_s = 0.3
+[[sources]]
+name = "test"
+license = "CC0-1.0"
+[fit]
+commit = "abc"
+julia_manifest_sha256 = "def"
+tasks = ["T-015"]
+[golden]
+rate_hz = 48000
+seconds = 0.01
+max_abs_error_rel_peak = 1e-4
+block_sizes = [1, 64, 513]
+"#;
+
+impl Fixture {
+    /// The same small piano as the Julia tests (`training/test/pianomodelfile.jl`).
+    fn small() -> Self {
+        let np: Vec<u16> = (0..K)
+            .flat_map(|k| {
+                std::iter::repeat_n(
+                    if k < 20 {
+                        4
+                    } else if k < 70 {
+                        3
+                    } else {
+                        2
+                    },
+                    S,
+                )
+            })
+            .collect();
+        let mut f = vec![0.0f32; K * S * Q * P];
+        let mut d = f.clone();
+        let mut dd = vec![0.0f32; K * S * P];
+        let mut e = vec![0.0f32; V * K * S * Q * P];
+        let mut g = vec![0.0f32; C * K * S * Q * P * 2];
+        for k in 0..K {
+            for s in 0..S {
+                for p in 0..usize::from(np[k * S + s]) {
+                    let f0 = 27.5 * 2f32.powf(k as f32 / 12.0);
+                    let i = offset(&[K, S, Q, P], &[k, s, 0, p]);
+                    f[i] = (p + 1) as f32 * f0 + 0.1 * (s + 1) as f32;
+                    d[i] = 0.5 + 0.1 * (p + 1) as f32 + 0.2 * (s + 1) as f32;
+                    dd[offset(&[K, S, P], &[k, s, p])] = d[i].max(23.0);
+                    for (l, base) in [-20.0f32, -10.0].into_iter().enumerate() {
+                        e[offset(&[V, K, S, Q, P], &[l, k, s, 0, p])] = base - 3.0 * (p + 1) as f32;
+                    }
+                    for (c, (re, im)) in [(0.5, 0.1), (0.4, -0.2)].into_iter().enumerate() {
+                        g[offset(&[C, K, S, Q, P, 2], &[c, k, s, 0, p, 0])] = re;
+                        g[offset(&[C, K, S, Q, P, 2], &[c, k, s, 0, p, 1])] = im;
+                    }
+                }
+            }
+        }
+        let keys: Vec<f32> = (21..=108).map(|k| k as f32).collect();
+        let mut model = BTreeMap::new();
+        model.insert(
+            "key.has_damper".into(),
+            u8s(
+                &[K],
+                &(0..K).map(|k| u8::from(k + 21 < 90)).collect::<Vec<_>>(),
+            ),
+        );
+        model.insert("string.n_partials".into(), u16s(&[K, S], &np));
+        model.insert("partial.freq_hz".into(), f32s(&[K, S, Q, P], &f));
+        model.insert("partial.decay".into(), f32s(&[K, S, Q, P], &d));
+        model.insert("partial.damped_decay".into(), f32s(&[K, S, P], &dd));
+        model.insert("partial.excite_db".into(), f32s(&[V, K, S, Q, P], &e));
+        model.insert("partial.out_gain".into(), f32s(&[C, K, S, Q, P, 2], &g));
+        model.insert("velocity.layers".into(), f32s(&[V], &[40.0, 100.0]));
+        model.insert("curve.cents_et.knots".into(), f32s(&[K], &keys));
+        model.insert("curve.cents_et.values".into(), f32s(&[K], &[0.0; K]));
+        let mut golden = BTreeMap::new();
+        golden.insert("events.sample".into(), u32s(&[4], &[0, 0, 100, 200]));
+        golden.insert("events.kind".into(), u8s(&[4], &[3, 1, 2, 4]));
+        golden.insert("events.key".into(), u8s(&[4], &[0, 60, 60, 0]));
+        golden.insert("events.velocity".into(), f32s(&[4], &[0.0, 64.5, 0.0, 0.0]));
+        golden.insert("output".into(), f32s(&[480, 2], &[0.0; 960]));
+        Self {
+            model,
+            golden,
+            manifest: MANIFEST.parse().unwrap(),
+            generate_table: true,
+        }
+    }
+
+    fn set_f32(&mut self, name: &str, idx: &[usize], x: f32) {
+        let t = self.model.get_mut(name).unwrap();
+        let o = 4 * offset(&t.shape, idx);
+        t.bytes[o..o + 4].copy_from_slice(&x.to_le_bytes());
+    }
+
+    fn set_golden_u8(&mut self, name: &str, i: usize, x: u8) {
+        self.golden.get_mut(name).unwrap().bytes[i] = x;
+    }
+
+    fn manifest_text(&self) -> String {
+        let mut m = self.manifest.clone();
+        if self.generate_table {
+            let mut table = toml::Table::new();
+            for (name, t) in &self.model {
+                let mut e = toml::Table::new();
+                e.insert("dtype".into(), t.dtype.to_string().into());
+                let shape: Vec<toml::Value> = t.shape.iter().map(|&n| (n as i64).into()).collect();
+                e.insert("shape".into(), shape.into());
+                table.insert(name.clone(), e.into());
+            }
+            m.insert("tensors".into(), table.into());
+        }
+        toml::to_string(&m).unwrap()
+    }
+
+    fn model(&self) -> Result<PianoModelV1> {
+        PianoModelV1::from_bytes(&self.manifest_text(), &serialize(&self.model))
+    }
+
+    fn golden(&self) -> Result<PianoGolden> {
+        let model = self.model()?;
+        PianoGolden::from_bytes(&serialize(&self.golden), model.manifest())
+    }
+}
+
+fn serialize(tensors: &BTreeMap<String, Tensor>) -> Vec<u8> {
+    let views: Vec<(String, TensorView)> = tensors
+        .iter()
+        .map(|(n, t)| {
+            (
+                n.clone(),
+                TensorView::new(t.dtype, t.shape.clone(), &t.bytes).unwrap(),
+            )
+        })
+        .collect();
+    safetensors::serialize(views, None).unwrap()
+}
+
+#[test]
+fn small_model_loads() {
+    let fx = Fixture::small();
+    let m = fx.model().unwrap();
+    assert_eq!(m.manifest().max_partials, P);
+    assert_eq!(m.out_gain().shape(), &[C, K, S, Q, P, 2]);
+    assert_eq!(m.n_partials().at(&[0, 0]), 4);
+    assert_eq!(m.n_partials().at(&[87, 2]), 2);
+    // A0, partial 2, string 1: 2 · 27.5 + 0.1
+    assert!((m.freq_hz().at(&[0, 0, 0, 1]) - 55.1).abs() < 1e-4);
+    assert_eq!(m.out_gain().at(&[1, 5, 2, 0, 0, 1]), -0.2);
+    assert_eq!(
+        m.excite_db().row(&[1, 0, 0, 0]),
+        &[-13.0, -16.0, -19.0, -22.0]
+    );
+    assert_eq!(m.velocity_layers().data(), &[40.0, 100.0]);
+    assert_eq!(m.curves()["cents_et"].knots.len(), K);
+    assert_eq!(PianoModelV1::key_index(21), Some(0));
+    assert_eq!(PianoModelV1::key_index(109), None);
+    let g = fx.golden().unwrap();
+    assert_eq!(g.events().len(), 4);
+    assert_eq!(g.events()[1].kind, EventKind::NoteOn);
+    assert_eq!(g.events()[1].velocity, 64.5);
+    assert_eq!(g.output().shape(), &[480, 2]);
+}
+
+type Mutation = fn(&mut Fixture);
+
+/// Each must be refused; the bool says whether it is a schema error (`Error::Manifest`).
+const BROKEN: &[(&str, bool, Mutation)] = &[
+    ("missing tensor", false, |f| {
+        f.model.remove("partial.decay");
+    }),
+    ("wrong dtype", false, |f| {
+        f.model
+            .insert("key.has_damper".into(), f32s(&[K], &[1.0; K]));
+    }),
+    ("wrong shape", false, |f| {
+        f.model
+            .insert("velocity.layers".into(), f32s(&[3], &[40.0, 80.0, 100.0]));
+    }),
+    ("unexpected tensor", false, |f| {
+        f.model
+            .insert("partial.extra".into(), f32s(&[3], &[0.0; 3]));
+    }),
+    ("curve without values", false, |f| {
+        f.model.remove("curve.cents_et.values");
+    }),
+    ("manifest/header mismatch", false, |f| {
+        let mut m: toml::Table = f.manifest_text().parse().unwrap();
+        m["tensors"]["velocity.layers"]["shape"] = toml::Value::Array(vec![3.into()]);
+        f.manifest = m;
+        f.generate_table = false;
+    }),
+    ("wrong format", false, |f| {
+        f.manifest.insert("format".into(), "piano".into());
+    }),
+    ("wrong version", false, |f| {
+        f.manifest.insert("format_version".into(), 0.into());
+    }),
+    ("wrong model kind", false, |f| {
+        f.manifest.insert("model".into(), "physical".into());
+    }),
+    ("unknown field", true, |f| {
+        f.manifest.insert("status".into(), "draft".into());
+    }),
+    ("unknown sub-field", true, |f| {
+        f.manifest["damper"]
+            .as_table_mut()
+            .unwrap()
+            .insert("rule".into(), "prose".into());
+    }),
+    ("missing field", true, |f| {
+        f.manifest.remove("fit");
+    }),
+    ("wrong key count", false, |f| {
+        f.manifest["keys"]
+            .as_table_mut()
+            .unwrap()
+            .insert("count".into(), 87.into());
+    }),
+    ("components count", false, |f| {
+        f.manifest.insert(
+            "components".into(),
+            toml::Value::Array(vec!["a".into(), "b".into()]),
+        );
+    }),
+    ("excitation kind", false, |f| {
+        f.manifest["excitation"]
+            .as_table_mut()
+            .unwrap()
+            .insert("kind".into(), "pulse".into());
+    }),
+    ("no licence", false, |f| {
+        f.manifest.insert("license".into(), "".into());
+    }),
+    ("n_partials 0", false, |f| {
+        let t = f.model.get_mut("string.n_partials").unwrap();
+        t.bytes[2 * offset(&[K, S], &[4, 0])..][..2].copy_from_slice(&0u16.to_le_bytes());
+    }),
+    ("n_partials > P", false, |f| {
+        let t = f.model.get_mut("string.n_partials").unwrap();
+        t.bytes[2 * offset(&[K, S], &[4, 0])..][..2].copy_from_slice(&5u16.to_le_bytes());
+    }),
+    ("NaN gain", false, |f| {
+        f.set_f32("partial.out_gain", &[0, 2, 0, 0, 0, 1], f32::NAN)
+    }),
+    ("Inf excitation", false, |f| {
+        f.set_f32("partial.excite_db", &[1, 2, 0, 0, 0], f32::INFINITY)
+    }),
+    ("decay <= 0", false, |f| {
+        f.set_f32("partial.decay", &[9, 1, 0, 0], 0.0)
+    }),
+    ("damped below free", false, |f| {
+        f.set_f32("partial.damped_decay", &[9, 1, 0], 0.1)
+    }),
+    ("frequency at Nyquist", false, |f| {
+        f.set_f32("partial.freq_hz", &[87, 0, 0, 0], 24000.0)
+    }),
+    ("non-zero invalid partial", false, |f| {
+        f.set_f32("partial.excite_db", &[0, 87, 0, 0, 3], -3.0)
+    }),
+    ("layers not increasing", false, |f| {
+        f.model
+            .insert("velocity.layers".into(), f32s(&[V], &[100.0, 40.0]));
+    }),
+    ("layer above 127", false, |f| {
+        f.model
+            .insert("velocity.layers".into(), f32s(&[V], &[40.0, 128.0]));
+    }),
+    ("has_damper 2", false, |f| {
+        f.model.get_mut("key.has_damper").unwrap().bytes[0] = 2
+    }),
+];
+
+/// Golden fixtures that must be refused (the model itself is valid).
+const BROKEN_GOLDEN: &[(&str, Mutation)] = &[
+    ("golden kind", |f| f.set_golden_u8("events.kind", 1, 5)),
+    ("golden key", |f| f.set_golden_u8("events.key", 1, 10)),
+    ("golden velocity", |f| {
+        f.golden
+            .insert("events.velocity".into(), f32s(&[4], &[0.0; 4]));
+    }),
+    ("golden order", |f| {
+        f.golden
+            .insert("events.sample".into(), u32s(&[4], &[0, 300, 100, 200]));
+    }),
+    ("golden old dtype", |f| {
+        f.golden.insert(
+            "events.sample".into(),
+            f32s(&[4], &[0.0, 0.0, 100.0, 200.0]),
+        );
+    }),
+    ("golden output shape", |f| {
+        f.golden
+            .insert("output".into(), f32s(&[479, 2], &[0.0; 958]));
+    }),
+    ("golden event beyond output", |f| {
+        f.golden
+            .insert("events.sample".into(), u32s(&[4], &[0, 0, 100, 480]));
+    }),
+    ("golden unexpected tensor", |f| {
+        f.golden.insert("events".into(), f32s(&[4], &[0.0; 4]));
+    }),
+    ("golden without table", |f| {
+        f.manifest.remove("golden");
+    }),
+];
+
+/// What each refusal's message must contain (so a fixture cannot pass by tripping another rule).
+const EXPECT: &[(&str, &str)] = &[
+    ("missing tensor", "missing tensor `partial.decay`"),
+    ("wrong dtype", "`key.has_damper` has dtype F32"),
+    (
+        "wrong shape",
+        "`velocity.layers` has shape [3], expected [2]",
+    ),
+    ("unexpected tensor", "unexpected tensor `partial.extra`"),
+    (
+        "curve without values",
+        "missing tensor `curve.cents_et.values`",
+    ),
+    ("manifest/header mismatch", "[tensors] table"),
+    ("wrong format", "format must be"),
+    ("wrong version", "format_version must be 1"),
+    ("wrong model kind", "model must be"),
+    ("unknown field", "status"),
+    ("unknown sub-field", "rule"),
+    ("missing field", "fit"),
+    ("wrong key count", "keys must be"),
+    ("components count", "components must name"),
+    ("excitation kind", "excitation.kind"),
+    ("no licence", "license"),
+    ("n_partials 0", "string.n_partials"),
+    ("n_partials > P", "string.n_partials"),
+    (
+        "NaN gain",
+        "partial.out_gain at key 23, string 1, partial 1",
+    ),
+    (
+        "Inf excitation",
+        "partial.excite_db at key 23, string 1, partial 1",
+    ),
+    ("decay <= 0", "partial.decay at key 30, string 2, partial 1"),
+    (
+        "damped below free",
+        "partial.damped_decay at key 30, string 2, partial 1",
+    ),
+    (
+        "frequency at Nyquist",
+        "partial.freq_hz at key 108, string 1, partial 1",
+    ),
+    (
+        "non-zero invalid partial",
+        "invalid partial at key 108, string 1, partial 4",
+    ),
+    ("layers not increasing", "velocity.layers"),
+    ("layer above 127", "velocity.layers"),
+    ("has_damper 2", "key.has_damper"),
+    ("golden kind", "has kind 5"),
+    ("golden key", "has key 10"),
+    ("golden velocity", "has velocity 0"),
+    ("golden order", "time order"),
+    ("golden old dtype", "`events.sample` has dtype F32"),
+    ("golden output shape", "`output` has shape [479, 2]"),
+    ("golden event beyond output", "beyond the output"),
+    ("golden unexpected tensor", "unexpected tensor `events`"),
+    ("golden without table", "without a [golden] table"),
+];
+
+fn expect(what: &str) -> &'static str {
+    EXPECT
+        .iter()
+        .find(|(w, _)| *w == what)
+        .unwrap_or_else(|| panic!("no EXPECT for {what}"))
+        .1
+}
+
+#[test]
+fn broken_models_are_refused() {
+    for &(what, schema, mutate) in BROKEN {
+        let mut fx = Fixture::small();
+        mutate(&mut fx);
+        let msg = match fx.model() {
+            Ok(_) => panic!("{what}: accepted"),
+            Err(Error::Manifest(e)) if schema => e.to_string(),
+            Err(Error::Invalid(msg)) if !schema => msg,
+            Err(e) => panic!("{what}: wrong kind of error: {e}"),
+        };
+        assert!(
+            msg.contains(expect(what)),
+            "{what}: refused for another reason: {msg}"
+        );
+    }
+}
+
+#[test]
+fn broken_golden_files_are_refused() {
+    for &(what, mutate) in BROKEN_GOLDEN {
+        let mut fx = Fixture::small();
+        mutate(&mut fx);
+        match fx.golden() {
+            Err(Error::Invalid(msg)) => {
+                assert!(
+                    msg.contains(expect(what)),
+                    "{what}: refused for another reason: {msg}"
+                )
+            }
+            other => panic!("{what}: expected Invalid, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn malformed_safetensors_is_refused() {
+    let fx = Fixture::small();
+    let mut bytes = serialize(&fx.model);
+    bytes.truncate(bytes.len() - 1);
+    assert!(matches!(
+        PianoModelV1::from_bytes(&fx.manifest_text(), &bytes),
+        Err(Error::SafeTensors { .. })
+    ));
+}
+
+fn salamander() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models/piano/salamander-c5/2026-12-01")
+}
+
+#[test]
+fn committed_salamander_model_loads() {
+    let dir = salamander();
+    let m = PianoModelV1::load(&dir).unwrap();
+    let man = m.manifest();
+    assert_eq!(
+        (man.name.as_str(), man.max_strings, man.polarisations),
+        ("salamander-c5", 3, 1)
+    );
+    assert_eq!(
+        (man.max_partials, man.velocity_layers, man.channels),
+        (60, 4, 2)
+    );
+    assert_eq!(m.excite_db().shape(), &[4, 88, 3, 1, 60]);
+    assert_eq!(m.velocity_layers().data(), &[40.0, 60.5, 92.5, 124.0]);
+    // A0's fundamental: 27.5 Hz within its stretch (a few cents)
+    let f = m.freq_hz().at(&[0, 0, 0, 0]);
+    assert!((f / 27.5 - 1.0).abs() < 0.01, "A0 f1 = {f}");
+    // no dampers from F#6 (MIDI 90) up
+    assert_eq!(m.has_damper().at(&[68]), 1);
+    assert_eq!(m.has_damper().at(&[69]), 0);
+    assert!(m.manifest().damper.placeholder);
+    assert_eq!(m.curves().len(), 6);
+
+    let g = PianoGolden::load(&dir, &m).unwrap();
+    assert_eq!(g.events().len(), 19);
+    assert_eq!(g.output().shape(), &[96000, 2]);
+    assert_eq!(g.spec().block_sizes, vec![1, 64, 513]);
+    let peak = g.output().data().iter().fold(0f32, |a, x| a.max(x.abs()));
+    assert!((0.8..0.9).contains(&peak), "golden peak {peak}");
+}
+
+#[test]
+fn missing_directory_is_an_io_error() {
+    assert!(matches!(
+        PianoModelV1::load(&salamander().join("nope")),
+        Err(Error::Io { .. })
+    ));
+}
