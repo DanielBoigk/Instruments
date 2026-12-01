@@ -64,7 +64,13 @@ The analysis gives good starting values, but they are fitted one effect at a tim
 
 - **Decay laws as curves over the key cost nothing measurable** against per-sample laws (loss within −3 … +4 % at every key): the parameters of step 3 are curves, as planned.
 - **One string, two mics:** shared frequencies, rates and beats with per-mic amplitudes fit both mics better than step 1's per-mic fits at every key.
-- The slow T60 comes out at about 20 s in the bass and 17 s in the middle, against step 1's 30–45 s; the fit sees 6 s. Which is right for the tail is open ([[backlog|T-038]]).
+- The slow T60 comes out at about 20 s in the bass and 17 s in the middle, against step 1's 30–45 s; the fit sees 6 s, and the tail decays more slowly than those 6 s show.
+
+**The slow tail in [[t-038-slow-tail-beyond-six-seconds|T-038]]** (the whole usable length, fitted in the envelope domain and checked in the audio domain; results `training/results/salamander/t038_*`):
+
+- **Fit the whole length, up to each sample's measured fade-out** (Salamander's fades last 2–4.5 s, longer in the bass), with the spans 0–2 s, 2–6 s and 6 s–end weighted alike: slow T60 at f0 about 30–36 s in the bass and 20–22 s in the middle; the tail after 6 s fits to 1.5–4 dB.
+- **The decay law needs per-partial deviations.** The partials' own slow rates scatter ±30 % around any α + βf²: the fundamental decays much more slowly (40–52 s in the low bass, 25 s at C4), and around C4 the 2nd partial is fast and the 3rd slow. Without deviations the law's value depends on how a loss weighs the partials, and the envelope and audio domains disagreed by up to 33 %. With a deviation curve over the key for each of partials 1–8 (penalised towards the law) they agree within 10 %. The parameters of step 3 are therefore the four law curves **plus 16 deviation curves**; no cost in the engine.
+- Three components per partial (prompt, beating slow pair) are enough for the whole tail.
 - What makes it work in practice: every partial up to the highest in the model (gaps are charged by the loss), STFT frames that resolve the bass partials, per-key decimation (8–24 kHz) for cost, and guarded starts from step 1 (mis-tracked mics, degenerate decompositions).
 - **Export**: the fitted curves and tables go into `models/piano/<version>/` as safetensors + manifest, with golden vectors, exactly as for a neural model ([[adr-0003-julia-trains-rust-infers-via-safetensors|ADR-0003]], [[model-pipeline|Model pipeline]]).
 

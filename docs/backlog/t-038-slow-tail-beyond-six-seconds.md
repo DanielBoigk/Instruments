@@ -3,7 +3,7 @@ title: "T-038 — The slow tail beyond 6 s: which slow decay the curves carry"
 ---
 # T-038 — The slow tail beyond 6 s: which slow decay the curves carry
 
-**Status:** in progress — **stopped at the G1 check** (envelope slow T60 11–33 % above audio on 4 of 5 samples at C4–D#4; rule: 10 %); cause found (see *Cause of the gap*); the level-weighted comparison (option (i)) still exceeds the rule; awaits the maintainer · **Area:** julia, piano · **Depends on:** T-037
+**Status:** done — curves with per-partial deviations (G5) and fade-aware windows (G7); G1 check passed (G6: 0.94–1.09 on 7 samples) · **Area:** julia, piano · **Depends on:** T-037
 
 **Read for that:** the [[t-037-keyboard-wide-differentiable-fit|T-037 page]] (model, curves, results), the [[t-006-per-note-analysis-of-salamander|T-006 page]] (decay model, envelopes, known issues), [[piano-12-fitting-to-recordings|Piano 12]] step 3, [[piano-07-unisons-and-coupled-strings|Piano 07]].
 
@@ -163,3 +163,48 @@ The G1 check now also compares the laws over the partials that carry the sound: 
 With the better minima of the restarts (C4 v8, D#4 v8): audio 19.3 (from T-037) / 20.2 (from the envelope θ), envelope 22.4 (EA) / 20.9 (from the audio θ); D#4 audio 14.9 / 15.3, envelope 19.4 / 17.5. Best against best: **1.03 at C4 v8, 1.14 at D#4 v8**.
 
 **Outcome:** the ratios hardly change (largest change 0.04). The two laws differ by **nearly the same factor at every partial from 1 to 8**, so the gap is not an artefact of reading the law at f0. Per the rule, the check still fails on 4 of 7 samples (and on D#4 v8 even with the better minima). What remains is what *Cause of the gap* found: the domains weigh partials whose own rates scatter ±30 % differently (the audio loss is pulled by the loud, fast 2nd partial), on top of flat landscapes. Options left: (ii) per-partial deviations in the curves, (iii) a chosen partial weighting for the envelope fit, (iv) a longer EA or several starts (closes C4 v8 to within 3–8 %, not D#4 v8), or (b)/(c) from the status page (audio as the middle-register reference; accept the envelope curves with the deviation noted).
+
+### Final fit: per-partial deviations and fade-aware windows (G5–G7)
+
+Code: `KeyboardFit.CurveProblem(...; ndev)` carries deviation curves for partials 1–`ndev` (`dev_index`, `curve_devs`); `KeyboardFit.Penalised` adds λ Σ δ² to any problem and opens its mask for δ; `TailFit.fade_start` measures where a sample's fade-out begins; T-037's `prepare(...; fade = true)` uses it. Tests: fade detection (fades of 2–4.5 s, none), the penalty's value and gradient, and recovery of known deviation curves (fundamental and 3rd partial slow, 2nd fast) to within 5 % per partial. The earlier provisional checkpoints are in `data/t038/v1/`.
+
+Costs (4-vCPU VM): stage EA 114 s, EB 180 s; audio check 4–20 min per sample (an hour for 7).
+
+**G1 check (G6)**: deviations of partials 1–8 free per sample in both domains, level-weighted slow T60 over n = 1–8:
+
+| sample | slow at f0 (laws): audio / envelope (s) | level-weighted n = 1–8: audio / envelope (s) | ratio |
+| --- | --- | --- | --- |
+| C2 v8 | 28.5 / 28.1 | 29.1 / 27.3 | 0.94 |
+| C4 v4 | 20.6 / 19.9 | 18.6 / 18.0 | 0.97 |
+| C4 v8 | 21.8 / 20.2 | 20.6 / 19.9 | 0.97 |
+| C4 v12 | 20.6 / 18.7 | 22.0 / 22.0 | 1.00 |
+| C4 v16 | 17.6 / 17.7 | 18.5 / 19.2 | 1.04 |
+| D#4 v8 | 19.6 / 20.0 | 16.7 / 18.3 | 1.09 |
+| A4 v8 | 19.5 / 18.4 | 21.9 / 22.9 | 1.04 |
+
+**All 7 within 10 %: the check passes.** With the deviations the law no longer has to compromise between partials, so the way each loss weighs them stops mattering. (C4 v4's window is now 9.7 s: its fade-out starts 4 s before the end.)
+
+**The curves** (slow T60, s; T-006 and T-037 at f0 for comparison; T-038's law alone at f0 and its fundamental with the deviation; tail excess after 6 s, T-037 / T-038):
+
+| key | T-006 | T-037 (6 s) | T-038 law at f0 | T-038 fundamental (n = 1) | tail excess (dB) |
+| --- | --- | --- | --- | --- | --- |
+| A0 | 46.1 | 20.6 | 36.0 | 40.1 | +4.0 / −0.0 |
+| C1 | 36.1 | 22.5 | 34.7 | 46.7 | +3.0 / −0.0 |
+| F#1 | 59.8 | 25.4 | 32.2 | 52.3 | +2.3 / +0.0 |
+| C2 | 47.9 | 26.5 | 29.7 | 45.4 | +1.3 / −0.1 |
+| A2 | 35.1 | 18.9 | 22.0 | 28.6 | +2.9 / +0.4 |
+| C3 | 25.0 | 18.9 | 22.2 | 28.8 | +1.6 / −0.2 |
+| F#3 | 34.6 | 18.4 | 22.0 | 28.0 | +2.5 / −0.3 |
+| C4 | 26.9 | 17.4 | 20.8 | 25.9 | +4.9 / +0.5 |
+| D#4 | 35.1 | 16.7 | 19.9 | 24.5 | +5.8 / +0.6 |
+| A4 | 39.1 | 15.0 | 17.5 | 20.9 | +4.8 / +0.9 |
+| C5 | 24.0 | 14.0 | 16.1 | 19.0 | +3.8 / +0.3 |
+| F#5 | 18.2 | 11.8 | 13.1 | 14.8 | +6.8 / +1.9 |
+| C6 | 12.9 | 9.3 | 10.0 | 10.8 | – |
+| C7 | 5.0 | 4.6 | 4.7 | 4.6 | – |
+
+The **fundamental** decays much more slowly than the law says: 40–52 s in the low bass, ~29 s at A2–F#3, 25 s at C4, closer to T-006's per-partial values than any law. In the bass, partials 3–5 come out 20–30 % below the law, partial 2 above it up to A1. Envelope RMS after 6 s is 1.5–4 dB (T-037 extrapolated: 4.4–8.5 dB), and before 6 s it does not get worse. **G3**: 3 % (A0–G#2), 3 % (A2–B3), 5 % (C4–F#5) and 17 % (G5–C8, 12 partials) of the partials stay more than 3 dB above the model after 6 s: three components are enough.
+
+What the deviation curves do *not* take: the sharp step from one partial to the next around C4 (2nd partial fast, 3rd slow) is only partly kept (C4: n = 1–3 at 25.9 / 21.3 / 21.1 s; free per-sample fits: 26.5 / 16.5 / 28.5 s), because a quadratic over the key and the penalty smooth it. It no longer biases the laws (G1 passes), but the engine renders partials 2 and 3 alike there.
+
+**Follow-ups:** T-007 uses `t038_curves.toml` (laws + deviations), not `t037_curves.toml`. Open, not scheduled: deviation curves with more freedom in the middle register (per-key or a smaller penalty) if listening tests (T-022) hear the 2nd/3rd partial difference.

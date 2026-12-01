@@ -113,3 +113,34 @@ decay-law coefficients `alpha_s`, `beta_s`, `alpha_d`, `beta_d` (σ_s = α_s + �
 logs): `segments` (quadratics in x = (key − 60)/12, coefficients from x⁰ up, keys < 45 and
 ≥ 45) and `values` at keys 21 … 108; `t60_slow_f0`, `t60_prompt_f0`: T60 in seconds at each
 key's $f_0$ (tuning curve of `curves.toml`).
+
+## T-038 — the slow tail beyond 6 s (t038_curves.toml, t038_keys.csv)
+
+`InstrumentsTraining.TailFit`: T-037's model fitted in the **envelope domain** to the whole
+usable length of each sample (up to its measured fade-out), with the spans 0–2 s, 2–6 s and
+6 s–end weighted a third each, and **per-partial deviations** of the decay rates for partials
+1–8 as curves over the key (pulled towards the law by a penalty). Checked against the audio
+domain on 7 samples (level-weighted slow T60 of partials 1–8 within 10 %). Method and
+results: `docs/backlog/t-038-slow-tail-beyond-six-seconds.md`. Regenerate (about 5 minutes
+for `fit`, an hour for `audio`; `report` rebuilds the tables from the checkpoints):
+
+```sh
+julia --project=training -t 4 training/scripts/t038_slow_tail.jl fit
+julia --project=training -t 4 training/scripts/t038_slow_tail.jl audio C2v8 C4v8 A4v8 C4v4 C4v12 C4v16 'D#4v8'
+julia --project=training -t 4 training/scripts/t038_slow_tail.jl report
+```
+
+**t038_curves.toml** — as `t037_curves.toml` (the laws `log_alpha_s` … `log_beta_d`,
+`segments` and `values` at keys 21 … 108), plus `dev_slow` and `dev_prompt`: for partials
+`n = 1 … 8`, natural-log factors on σ_s and on the prompt difference (σ_p − σ_s) of partial
+n, with `segments[n]` (same form as the laws) and `values[n]` at keys 21 … 108; partials
+above 8 follow the law. `t60_slow_f0`, `t60_prompt_f0`: the laws alone at each key's $f_0$;
+`t60_slow_partials[key]`, `t60_prompt_partials[key]`: T60 (s) of partials 1 … 8 with the
+deviations (at n·f0); `t60_*_f0_6s`: T-037's for comparison.
+
+**t038_keys.csv** — one row per fitted key: `usable_s` (median seconds from the onset to the
+fade-out), slow and prompt T60 at $f_0$ of T-006 (`_t006`), T-037 (`_t037`), T-038 per sample
+(`_t038_sample`, medians) and T-038's curves (`_t038`); envelope RMS errors (dB, medians over
+partials) 0.3–6 s (`rms_early_*`) and 6 s–end (`rms_tail_*`); median tail excess (recording −
+model after 6 s, dB); `t60_slow_t006fit_full`, `_6s`: T-006's decay fit over the whole length
+and cut at 6 s (only with `report cut`, otherwise NaN).
