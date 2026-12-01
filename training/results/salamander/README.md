@@ -144,3 +144,21 @@ fade-out), slow and prompt T60 at $f_0$ of T-006 (`_t006`), T-037 (`_t037`), T-0
 partials) 0.3–6 s (`rms_early_*`) and 6 s–end (`rms_tail_*`); median tail excess (recording −
 model after 6 s, dB); `t60_slow_t006fit_full`, `_6s`: T-006's decay fit over the whole length
 and cut at 6 s (only with `report cut`, otherwise NaN).
+
+## T-007 — the reference piano's input (t038_partials.csv)
+
+T-038's stage EB per-sample parameters (the envelope fit with the final curves; phases and
+beat rates from T-037), as the reference piano reads them
+(`InstrumentsTraining.ReferencePiano`, `docs/backlog/t-007-modal-reference-piano.md`).
+Regenerate from T-038's checkpoints (seconds):
+
+```sh
+julia --project=training training/scripts/t007_reference_piano.jl export
+```
+
+One row per sample, mic and partial: `f_hz` (the sample's own $f_n$), `t_on_ms` (the earlier
+mic's onset, ms from T-037's window start), then per component its amplitude in dB and phase
+in radians **at that onset** and its rate: prompt `a_p_db`, `sigma_p`, `phi_p`; slow `a_s_db`,
+`sigma_s`, `phi_s`; partner `a_b_db`, `beat_hz`, `phi_b` (rate `sigma_s`). Full precision.
+**Known issue:** levels at the attack are 5–10 dB low in the middle register and some treble
+samples are 7–30 dB high (T-007 page, *Results so far*).

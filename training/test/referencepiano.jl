@@ -1,0 +1,184 @@
+# Tests of the T-007 code (InstrumentsTraining.ReferencePiano): parameter expansion, the event
+# renderer against the closed form, re-strikes, dampers, pedal, and the model-file export.
+using InstrumentsTraining.ReferencePiano
+using InstrumentsTraining.ReferencePiano: Curves, f0_of, B_of, loglaws, logdevs, PianoTables
+using InstrumentsTraining.KeyboardFit: KeyboardFit, JointConfig, joint_index, render_joint_closed!
+using Random: Xoshiro
+
+seg(c...) = [Dict("lo" => 0.0, "hi" => 45.0, "coeffs" => collect(c)), Dict("lo" => 45.0, "hi" => 128.0, "coeffs" => collect(c))]
+function test_curves()
+    tuning = Dict("cents_et" => Dict("segments" => seg(2.0, 1.0)), "log10_B" => Dict("segments" => seg(-3.6, 0.3)))
+    laws = Dict("log_alpha_s" => Dict("segments" => seg(-1.5, 0.1)), "log_beta_s" => Dict("segments" => seg(-17.0)),
+                "log_alpha_d" => Dict("segments" => seg(0.5, 0.2)), "log_beta_d" => Dict("segments" => seg(-15.0)),
+                "dev_slow" => Dict("segments" => [seg(0.1 * (-1)^n, 0.05) for n in 1:8]),
+                "dev_prompt" => Dict("segments" => [seg(-0.05n) for n in 1:8]))
+    return Curves(tuning, laws)
+end
+
+const LAYERS = [4, 8, 12, 16]
+const LVEL = [40.0, 60.5, 92.5, 124.0]
+
+# A sample whose amplitudes factor exactly: E (layer, partial, component) × G (mic), with the
+# same phases at the onset in every layer; laws, deviations, f0 and B from the curves.
+function synth_sample(C, key, layer, m; t_on = 0.006)
+    cfg = JointConfig(48000.0, collect(1:m), 2)
+    θ = zeros(KeyboardFit.nparams(cfg))
+    θ[1] = 12log2(f0_of(C, key)); θ[2] = log(B_of(C, key)); θ[3:6] .= loglaws(C, key)
+    for c in 1:2
+        θ[joint_index(cfg, 0, :t0; ch = c)] = 1000t_on + (c - 1) * 1.5
+        θ[joint_index(cfg, 0, :tau; ch = c)] = log(1e-9)
+    end
+    lvl = log(layer / 8)                                     # layer offset (natural log)
+    for n in 1:m
+        ds, dp = logdevs(C, key, n)
+        θ[joint_index(cfg, n, :ds)] = ds; θ[joint_index(cfg, n, :dp)] = dp
+        fb = 0.3 + 0.1n + 0.01key
+        θ[joint_index(cfg, n, :fb)] = log(fb)
+        fn = n * f0_of(C, key) * sqrt(1 + B_of(C, key) * n^2)
+        σs = (exp(θ[3]) + exp(θ[4]) * fn^2) * exp(ds)
+        σp = σs + (exp(θ[5]) + exp(θ[6]) * fn^2) * exp(dp)
+        for c in 1:2
+            g = c == 1 ? 0.2 : -0.2 + 0.1n                     # mic ratio
+            # amplitude and phase wanted at t_on, moved back to the window start
+            for (a, φ, σ, f, base, ph) in ((:ap, :phip, σp, fn, log(0.3 / n), 0.3n + c),
+                                           (:as, :phis, σs, fn, log(0.1 / n), 1.1n - c),
+                                           (:ab, :phib, σs, fn + fb, log(0.04 / n), 0.7n))
+                θ[joint_index(cfg, n, a; ch = c)] = base + g + lvl * (1 + 0.1n) + σ * t_on
+                θ[joint_index(cfg, n, φ; ch = c)] = ph - 2π * f * t_on
+            end
+        end
+    end
+    return SampleFit(key, layer, θ), cfg, θ
+end
+
+function test_tables(; keys = (57, 60, 63), m = 5)
+    C = test_curves()
+    samples = [synth_sample(C, k, L, m)[1] for k in keys for L in LAYERS]
+    T, resid = expand(samples, C; layers = LAYERS, layer_vel = LVEL)
+    return C, samples, T, resid
+end
+
+onset_sample(θ) = round(Int, ReferencePiano.onset_s(θ) * 48000)
+
+@testset "ReferencePiano" begin
+    C, samples, T, resid = test_tables()
+
+    @testset "amplitudes at the onset" begin
+        s, cfg, θ = synth_sample(C, 60, 8, 3)
+        A, fb = s.A, s.fb
+        @test abs(A[1, 1, 2]) ≈ 0.3 / 2 * exp(0.2)
+        @test angle(A[2, 2, 1]) ≈ rem2pi(1.1 - 2, RoundNearest)
+        @test fb[2] ≈ 0.3 + 0.2 + 0.6
+    end
+
+    @testset "expansion at sampled keys" begin
+        @test all(abs(r[1]) < 1e-9 for r in vcat(values(resid)...))       # the synthetic samples factor exactly
+        i = 60 - 20
+        @test T.npart[i] == 5
+        @test T.freq[i, 1, 3] ≈ 3 * f0_of(C, 60) * sqrt(1 + 9B_of(C, 60))
+        @test T.freq[i, 3, 2] - T.freq[i, 1, 2] ≈ 0.3 + 0.2 + 0.6
+        @test T.damped[i, 2, 1] ≈ log(1000) / DAMPED_T60
+        @test !T.has_damper[90-20] && T.has_damper[89-20]
+        # the reference struck at a layer's velocity is the sample itself, after the onset
+        for (L, v) in zip(LAYERS, LVEL)
+            _, _, θs = synth_sample(C, 60, L, 5)
+            k0 = onset_sample(θs)
+            y = render_events(T, [Event(k0, ON, 60, v)], 4000)
+            yc = zeros(4000)
+            cfg = JointConfig(48000.0, collect(1:5), 2)
+            render_joint_closed!(yc, θs, cfg, 1)
+            @test maximum(abs.(y[k0+2:end, 1] .- yc[k0+2:end])) < 1e-9 * maximum(abs, yc)   # the gate is 0 at t0 itself
+        end
+    end
+
+    @testset "renderer = closed form (any key, velocity, rate)" begin
+        for (key, vel, fs) in ((58, 70.0, 48000.0), (61, 20.0, 48000.0), (93, 110.0, 44100.0))
+            k0 = 37
+            y = render_events(T, [Event(k0, ON, key, vel)], 6000; fs)
+            θ, cfg = joint_theta(T, C, key, vel, k0 / fs; fs)
+            for c in 1:2
+                yc = zeros(6000)
+                render_joint_closed!(yc, θ, cfg, c)
+                @test maximum(abs.(y[:, c] .- yc)) < 1e-9 * maximum(abs, yc)
+            end
+        end
+    end
+
+    @testset "interpolation over keys and velocities" begin
+        e57, e60 = T.excite_db[:, 57-20, :, :], T.excite_db[:, 60-20, :, :]
+        @test T.excite_db[:, 58-20, :, :] ≈ (2 .* e57 .+ e60) ./ 3
+        @test T.out_gain[:, 59-20, :, :] ≈ T.out_gain[:, 60-20, :, :]     # responses of the nearer key
+        @test T.excite_db[:, 40, 1, :] == T.excite_db[:, 40, 2, :]        # one excitation per partial
+        # factor = :component: |G| per mic and component interpolated in dB, phases of the nearer key
+        Tc, _ = expand(samples, C; layers = LAYERS, layer_vel = LVEL, factor = :component)
+        @test abs.(Tc.out_gain[:, 59-20, :, :]) ≈ exp10.((log10.(abs.(Tc.out_gain[:, 57-20, :, :])) .+
+                                                          2 .* log10.(abs.(Tc.out_gain[:, 60-20, :, :]))) ./ 3)
+        @test angle.(Tc.out_gain[:, 59-20, :, :]) ≈ angle.(Tc.out_gain[:, 60-20, :, :])
+        @test excitation_db(T, 60, (LVEL[2] + LVEL[3]) / 2) ≈ (T.excite_db[2, 40, :, :] .+ T.excite_db[3, 40, :, :]) ./ 2
+        @test excitation_db(T, 60, 20.0) ≈ T.excite_db[1, 40, :, :] .+ 40log10(0.5)
+        @test excitation_db(T, 60, 127.0) == T.excite_db[4, 40, :, :]
+        # keys beyond the sampled ones take the nearest
+        @test T.excite_db[:, 21-20, :, :] ≈ e57
+    end
+
+    @testset "missing layers and partials" begin
+        C2 = test_curves()
+        ss = [synth_sample(C2, k, L, k == 60 && L == 4 ? 3 : 5)[1] for k in (57, 60) for L in LAYERS if !(k == 57 && L == 4)]
+        T2, _ = expand(ss, C2; layers = LAYERS, layer_vel = LVEL)
+        # 57 v4 = 57 v8 + (60 v4 − 60 v8) on the partials 60 v4 has
+        d = T2.excite_db[1, 40, :, 1:3] .- T2.excite_db[2, 40, :, 1:3]
+        @test T2.excite_db[1, 37, :, 1:3] ≈ T2.excite_db[2, 37, :, 1:3] .+ d
+        # 60 v4 partials 4–5 follow v8 shifted by the mean difference on the top common partials
+        @test T2.npart[40] == 5
+        @test all(isfinite, T2.excite_db[1, 40, :, 4:5])
+        @test all(T2.excite_db[1, 40, :, 4:5] .< T2.excite_db[2, 40, :, 4:5])
+    end
+
+    @testset "re-strike adds to the ringing state" begin
+        a = render_events(T, [Event(10, ON, 60, 80.0)], 5000)
+        b = render_events(T, [Event(2000, ON, 60, 50.0)], 5000)
+        ab = render_events(T, [Event(10, ON, 60, 80.0), Event(2000, ON, 60, 50.0)], 5000)
+        @test maximum(abs.(ab .- a .- b)) < 1e-12
+    end
+
+    @testset "dampers and pedal" begin
+        fs = 48000
+        n = round(Int, 0.8fs)
+        rms(y, t) = sqrt(sum(abs2, y[round(Int, t * fs):round(Int, (t + 0.02) * fs), 1]) / (0.02fs))
+        for key in (60, 93)
+            held = render_events(T, [Event(0, ON, key, 80.0)], n)
+            off = render_events(T, [Event(0, ON, key, 80.0), Event(round(Int, 0.2fs), OFF, key)], n)
+            ped = render_events(T, [Event(0, PEDAL_DOWN), Event(0, ON, key, 80.0), Event(round(Int, 0.2fs), OFF, key)], n)
+            @test off[1:round(Int, 0.2fs), :] == held[1:round(Int, 0.2fs), :]
+            @test ped == held                                    # the pedal holds the dampers up
+            if key == 60
+                @test 20log10(rms(off, 0.5) / rms(held, 0.5)) < -50   # T60 0.3 s after the release
+                up = render_events(T, [Event(0, PEDAL_DOWN), Event(0, ON, key, 80.0), Event(round(Int, 0.2fs), OFF, key),
+                                Event(round(Int, 0.3fs), PEDAL_UP)], n)
+                @test up[1:round(Int, 0.3fs), :] == held[1:round(Int, 0.3fs), :]
+                @test 20log10(rms(up, 0.6) / rms(held, 0.6)) < -50
+            else
+                @test off == held                                # no damper above F#6
+            end
+        end
+    end
+
+    @testset "export and golden vectors" begin
+        d = piano_tensors(T, C)
+        @test size(d["partial.freq_hz"]) == (88, 3, 1, 5)
+        @test size(d["partial.excite_db"]) == (4, 88, 3, 1, 5)
+        @test size(d["partial.out_gain"]) == (2, 88, 3, 1, 5, 2)
+        @test d["string.n_partials"][40, 2] == 5
+        ev = golden_events()
+        y = render_events(T, ev, 96000)
+        @test all(isfinite, y) && maximum(abs, y) > 0
+        dir = mktempdir()
+        write_model(dir; tensors = d, manifest = Dict("format" => "piano-modal", "format_version" => 0,
+                                                      "license" => "CC-BY-4.0",
+                                                      "sources" => [Dict("name" => "test", "license" => "CC0-1.0")]),
+                    golden = Dict("events" => Float32[e.t for e in ev], "output" => Float32.(y)))
+        r = read_model(dir)
+        @test r.tensors["partial.out_gain"] == d["partial.out_gain"]
+        @test r.golden["output"] == Float32.(y)
+    end
+end

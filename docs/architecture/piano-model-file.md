@@ -59,6 +59,23 @@ Row-major, little-endian; Julia's column-major arrays are permuted on export ([[
 
 Invalid partials (beyond `n_partials`) are zero and never computed. Sizes: the partial tables are 88 × 3 × 2 × 400 × 4 bytes ≈ 0.8 MB each — a few MB in total, plus IRs; Git LFS if a model exceeds a few MB.
 
+## Draft `format_version = 0`: the measured modal reference (T-007)
+
+[[t-007-modal-reference-piano|T-007]] writes the fitted piano before T-015 fixes v1 (decisions H1, H2, H6 there). The axes keep their names, with a stage-1 meaning:
+
+- **S = 3 "strings" are the fitted components** of each partial: `prompt` (at $f_n$), `slow` (at $f_n$), `slow_partner` (at $f_n + f_b$, the slow rate); **Q = 1**. The manifest says so (`components`, `excitation = "impulse"`).
+- No hammer pulses, mode gains or soundboard IR yet. A note-on adds a real **excitation** $10^{E/20}$ to each mode's state; channel $c$ hears $\operatorname{Re}(G_c z)$:
+
+| Tensor | Shape | Meaning |
+| --- | --- | --- |
+| `partial.excite_db` | [V, K, S, Q, P] | excitation $E$ (dB) per velocity layer; one value per partial (the same for its components) |
+| `velocity.layers` | [V] | MIDI velocity of each layer; $E$ is linear in dB between them, held above the last, $+40\log_{10}(v/v_1)$ below the first |
+| `partial.out_gain` | [C, K, S, Q, P, 2] | complex response $G_c$ of each mode at mic $c$ (re, im); velocity-independent, since one state per mode serves every strike and both mics |
+| `partial.freq_hz`, `partial.decay`, `partial.damped_decay`, `string.n_partials`, `key.has_damper` | as above | `damped_decay` is a placeholder (T60 0.3 s) until the release fit |
+| `curve.<name>.knots/values` | [88] | the tuning, $\log_{10} B$ and decay-law curves at the keys |
+
+The golden file holds `events` [E, 4] (sample, kind 1–4 = note-on, note-off, pedal down, pedal up, key, velocity; events at a sample apply before its output) and `output` [N, 2].
+
 ## Golden vectors (`golden.safetensors`)
 
 A short event list (note-ons at several velocities across the keyboard, a repeated note, a release, pedal down/up) and the expected stereo output at 48 kHz for the first second, rendered by the Julia reference model. Rust must match within a tolerance stated in the manifest (e.g. max abs error 1e-4 relative to peak), at block sizes 1, 64 and 513.

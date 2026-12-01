@@ -160,6 +160,7 @@ include("KeyboardFit.jl")
 include("Wav.jl")
 include("NoteAnalysis.jl")
 include("TailFit.jl")
+include("ReferencePiano.jl")
 include("Datasets.jl")
 
 end # module

@@ -104,4 +104,5 @@ end
     include("datasets.jl")
     include("noteanalysis.jl")
     include("tailfit.jl")
+    include("referencepiano.jl")
 end
