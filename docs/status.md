@@ -12,10 +12,11 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Next task
 
-**The maintainer picks** among [[backlog|T-016]] (parameter changes, lock-free swap), T-025 (`crates/params`) and T-010 (hammer, pedals, sympathetic resonance, noises). None has a page yet: write it first (decisions for the maintainer), no code before they accept.
+**[[t-016-parameter-changes-and-coefficient-swap|T-016]]**: the page is written, **D1–D7 await the maintainer** (no code before they accept). Proposed: *Sustain* and *A4* as the first recompute-class controls; mode states split out of `Bank`; `rtrb` rings carry `Box<CoeffSet>` both ways; a polling worker thread per engine (5 ms); swap at the start of `render`, no crossfade; layout changes (model switch, quality levels) only written down; parameter ids 2 and 3, state version 2.
 
-- **Read for that:** the backlog row of the chosen task and the pages it names; for T-016 also [[piano-13-real-time-implementation|Piano 13]] and [[t-008-rust-engine-stage-1|T-008]]; for T-010 [[piano-12-fitting-to-recordings|Piano 12]] and [[t-039-release-fit|T-039]].
-- Also open: the manual DAW checks of T-003 and T-009; the maintainer listening to the first demo renders.
+- **Read for that:** [[t-016-parameter-changes-and-coefficient-swap|T-016]], [[piano-13-real-time-implementation|Piano 13]] (*Changing parameters while playing*), [[t-008-rust-engine-stage-1|T-008]], [[t-009-piano-clap-plugin|T-009]], [[plugin-formats|Plugin formats]].
+- A full `prepare` (7,904 modes) takes 0.37 ms in release: recompute cost is not the issue.
+- Also open: the manual DAW checks of T-003 and T-009; the maintainer listening to the first demo renders (T-040).
 
 ## Hints for the next session
 
