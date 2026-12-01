@@ -8,7 +8,7 @@
 
 mod audio;
 mod gui;
-mod model;
+pub mod model;
 mod params;
 
 use std::cell::{Cell, RefCell};

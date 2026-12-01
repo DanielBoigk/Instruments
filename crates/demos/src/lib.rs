@@ -1,0 +1,92 @@
+//! Offline demo renders (T-040): MIDI files played through `instruments_dsp::PianoEngine` with
+//! the model the plugin compiles in, as a host would (48 kHz, 64-sample blocks), written as WAV.
+//!
+//! * [`midi`] reads standard MIDI files into engine events at sample offsets;
+//! * [`render`] plays them block by block without allocating;
+//! * [`wav`] writes 24-bit stereo WAV;
+//! * [`compose`] writes the demo pieces that are the project's own;
+//! * [`SET`] is the demo set in `demos/midi/` (sources and licences in `demos/README.md`).
+
+pub mod compose;
+pub mod midi;
+pub mod render;
+pub mod wav;
+
+/// The rate the demos are rendered at.
+pub const SAMPLE_RATE: u32 = 48_000;
+/// Seconds rendered after the last key and the pedal are let go.
+pub const TAIL_S: f64 = 4.0;
+/// The last part of the tail fades to silence (keys without dampers ring on).
+pub const FADE_S: f64 = 1.5;
+/// The fixed output gain of every demo, in dB: the same for all pieces and all refreshes, so
+/// a change of loudness between two refreshes stays audible. Lowered only if a render would clip.
+pub const GAIN_DB: f32 = -6.0;
+/// The highest peak allowed after [`GAIN_DB`]; above it every piece is lowered by the same amount.
+pub const CEILING_DBFS: f32 = -1.0;
+
+/// A piece of the demo set.
+#[derive(Debug, Clone, Copy)]
+pub struct Piece {
+    /// File stem in `demos/midi/` and of the rendered files.
+    pub name: &'static str,
+    pub title: &'static str,
+    /// Where the render stops, in seconds (the keys are let go there); `None` plays it all.
+    pub cut_s: Option<f64>,
+}
+
+/// The demo set, in the order it is listed.
+pub const SET: &[Piece] = &[
+    Piece {
+        name: "bach-prelude-c",
+        title: "J. S. Bach: Prelude in C major, BWV 846",
+        cut_s: Some(90.0),
+    },
+    Piece {
+        name: "chopin-prelude-op28-4",
+        title: "F. Chopin: Prelude in E minor, Op. 28 No. 4",
+        cut_s: Some(90.0),
+    },
+    Piece {
+        name: "satie-gymnopedie-1",
+        title: "E. Satie: Gymnopédie No. 1",
+        cut_s: Some(90.0),
+    },
+    Piece {
+        name: "joplin-maple-leaf-rag",
+        title: "S. Joplin: Maple Leaf Rag",
+        cut_s: Some(75.0),
+    },
+    Piece {
+        name: "boogie",
+        title: "Boogie in C (written for the demos)",
+        cut_s: None,
+    },
+    Piece {
+        name: "ballad",
+        title: "Ballad and jazz voicings (written for the demos)",
+        cut_s: None,
+    },
+    Piece {
+        name: "test-velocity-register",
+        title: "Test: velocity ladder, register A0–C8, repeated notes, pedal",
+        cut_s: None,
+    },
+];
+
+/// Renders a score from silence: its events up to `cut_s` (see [`midi::arrange`]), then
+/// [`TAIL_S`] seconds of tail whose last [`FADE_S`] fade out. Returns left and right, before gain.
+pub fn render_score<P: instruments_dsp::Processor>(
+    processor: &mut P,
+    score: &midi::Score,
+    cut_s: Option<f64>,
+) -> (Vec<f32>, Vec<f32>) {
+    let rate = f64::from(SAMPLE_RATE);
+    let (events, stop) = midi::arrange(score, cut_s, rate);
+    let len = stop as usize + (TAIL_S * rate) as usize;
+    let mut left = vec![0.0f32; len];
+    let mut right = vec![0.0f32; len];
+    processor.reset();
+    render::render_into(processor, &events, &mut left, &mut right);
+    render::fade_out(&mut left, &mut right, (FADE_S * rate) as usize);
+    (left, right)
+}

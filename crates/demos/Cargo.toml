@@ -1,0 +1,18 @@
+[package]
+name = "instruments-demos"
+description = "Offline demo renders: MIDI files played through the piano engine with the plugin's model (T-040)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+instruments-dsp = { workspace = true }
+instruments-model-format = { workspace = true }
+instruments-piano = { path = "../piano" }
+# no default features: the "parallel" feature pulls in rayon
+midly = { version = "0.5", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+assert_no_alloc = { workspace = true }

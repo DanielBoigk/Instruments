@@ -8,18 +8,18 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Last done
 
-**[[t-039-release-fit|T-039]] done:** the placeholder dampers (T60 0.3 s) are replaced by a damper law fitted to Salamander's string-release samples `harmL/S/V3` (23 keys A0–D#6, 3 layers). `rel1–88`, which the backlog had named, are key noises and now sit under T-010. The damped rate barely depends on the partial's frequency: T60 is 1.1–1.4 s up to B3 and 1.4–2.7 s above, over the first 30 dB, followed by an unmodelled residual. The model moved to `models/piano/salamander-c5/2026-12-01-r2/`; `2026-12-01/` is deleted. Plugin, golden and model-format tests point to r2. All gates are green; clap-validator gives 35/0/9.
+**[[t-040-demo-renders|T-040]] done:** `cargo xtask render-demos` renders the demo set of `demos/midi/` (4 public-domain Mutopia pieces + 3 written in the repo: boogie, ballad/jazz voicings, a velocity/register test) through `PianoEngine` with the plugin's compiled-in model, 48 kHz, 64-sample blocks, fixed gain −6 dB, to WAV + Ogg Vorbis q 6 in `target/demos/` (3.6 s of rendering, 26 s with encoding). `scripts/publish-demos.sh` force-pushes them to the `listening` branch (`demos/current/` + `demos/previous/`, one commit). Sources and licences in `demos/README.md`, refreshes in `demos/CHANGES.md`. New crate `crates/demos` (midly 0.5), `vorbis-tools` in the flake; `instruments_piano::model` is public. All gates green; clap-validator 35/0/9.
 
 ## Next task
 
-**[[t-040-demo-renders|T-040]]**: demo renders of 5–6 MIDI pieces with the current piano, Ogg Vorbis on the `listening` branch, refreshed by every task that changes the sound. The page has D1–D4, all accepted. After it, the maintainer picks among T-016, T-025 and T-010.
+**The maintainer picks** among [[backlog|T-016]] (parameter changes, lock-free swap), T-025 (`crates/params`) and T-010 (hammer, pedals, sympathetic resonance, noises). None has a page yet: write it first (decisions for the maintainer), no code before they accept.
 
-- **Read for that:** [[t-040-demo-renders|T-040]], [[t-009-piano-clap-plugin|T-009]] (engine and model in the plugin), [[t-008-rust-engine-stage-1|T-008]] (`PianoEngine`), [[adr-0007-licences-of-data-and-fitted-parameters|ADR-0007]].
-- New tools: a MIDI crate (check its real docs in `~/.cargo/registry/src/`) and an Ogg Vorbis encoder in the flake (e.g. `vorbis-tools`). The `listening` branch exists already (an orphan with `t039/` and a README); push it from a worktree.
-- Also open: the manual DAW checks of T-003 and T-009.
+- **Read for that:** the backlog row of the chosen task and the pages it names; for T-016 also [[piano-13-real-time-implementation|Piano 13]] and [[t-008-rust-engine-stage-1|T-008]]; for T-010 [[piano-12-fitting-to-recordings|Piano 12]] and [[t-039-release-fit|T-039]].
+- Also open: the manual DAW checks of T-003 and T-009; the maintainer listening to the first demo renders.
 
 ## Hints for the next session
 
+- **Demo renders (T-040):** a task that changes the sound runs `cargo xtask render-demos`, adds a line to `demos/CHANGES.md`, commits, then `scripts/publish-demos.sh` (`--dry-run` shows the tree; it refuses uncommitted changes in `demos/`, `crates/`, `models/`). Composed pieces: edit `crates/demos/src/compose.rs`, then `cargo run -p instruments-demos -- compose`. Mutopia needs `www.mutopiaproject.org` (allowed in the `instruments` environment).
 - **Plugin:** the model is compiled in from `models/piano/salamander-c5/2026-12-01-r2/` (`crates/piano/src/model.rs`); a new model means a new directory and changing that path, the golden test in `crates/dsp/tests/piano.rs` and `crates/model-format/tests/piano_v1.rs`. Plugin tests in `crates/piano/tests/host.rs` render through clack-host in 64-sample blocks; `no_alloc.rs` is its own test binary because of the global allocator.
 - **Engine:** `PianoEngine::new(&PianoModelV1)` then `prepare(rate, max_block)` (both allocate; ~ms); `event`/`render` are real-time safe and `render` sets FTZ itself. NoteOn velocity is 0..1 and mapped ×127 to MIDI velocity. Golden margin is ~2× because Julia renders the golden output from `f64` tables while the file holds `f32`; if a new model fails narrowly, render the golden from the `f32`-rounded tables in Julia.
 - `cargo nextest run --release` does not build the dsp tests (`assert_no_alloc::AllocDisabler` is debug-only, pre-existing in `processor.rs`); debug runs are the gate. For release timing use a throwaway example.

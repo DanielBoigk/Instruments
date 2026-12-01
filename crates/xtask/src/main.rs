@@ -3,6 +3,9 @@
 //! * `bundle <plugin> [--release]` — build a plugin crate and package it as a `.clap` bundle in
 //!   `target/bundled/`: on Linux and Windows the shared library renamed to `<Name>.clap`, on
 //!   macOS a bundle directory `<Name>.clap/Contents/{Info.plist,PkgInfo,MacOS/<Name>}`.
+//! * `render-demos [--out DIR] [--no-ogg]` — render the demo set (T-040) with the release build
+//!   of `instruments-demos` to `target/demos/` (WAV, Ogg Vorbis, `listing.md`); publish it with
+//!   `scripts/publish-demos.sh`.
 
 use std::env;
 use std::fs;
@@ -28,6 +31,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("bundle") => bundle(&args[1..]),
+        Some("render-demos") => render_demos(&args[1..]),
         _ => Err(usage()),
     };
     match result {
@@ -45,9 +49,38 @@ fn main() -> ExitCode {
 fn usage() -> String {
     let names: Vec<_> = PLUGINS.iter().map(|p| p.short).collect();
     format!(
-        "usage: cargo xtask bundle <{}> [--release]",
+        "usage: cargo xtask bundle <{}> [--release]\n       cargo xtask render-demos [--out DIR] [--no-ogg]",
         names.join("|")
     )
+}
+
+fn render_demos(args: &[String]) -> Result<PathBuf, String> {
+    let root = workspace_root();
+    let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let status = Command::new(cargo)
+        .current_dir(&root)
+        .args([
+            "run",
+            "--quiet",
+            "--release",
+            "--package",
+            "instruments-demos",
+            "--",
+            "render",
+        ])
+        .args(args)
+        .status()
+        .map_err(|e| format!("running cargo: {e}"))?;
+    if !status.success() {
+        return Err("render-demos failed".into());
+    }
+    let out = args
+        .iter()
+        .position(|a| a == "--out")
+        .and_then(|i| args.get(i + 1))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/demos"));
+    Ok(out)
 }
 
 fn bundle(args: &[String]) -> Result<PathBuf, String> {

@@ -29,7 +29,11 @@ cargo xtask bundle piano --release        # → target/bundled/Instruments Piano
 clap-validator validate "target/bundled/Instruments Piano.clap"
 ```
 
-Install by copying the bundle to `~/.clap` (Linux), `~/Library/Audio/Plug-Ins/CLAP` (macOS) or `%COMMONPROGRAMFILES%\CLAP` (Windows). The piano is work in progress: it plays the stage-1 modal piano fitted to the Salamander Grand Piano (dampers are a placeholder until the release fit).
+Install by copying the bundle to `~/.clap` (Linux), `~/Library/Audio/Plug-Ins/CLAP` (macOS) or `%COMMONPROGRAMFILES%\CLAP` (Windows). The piano is work in progress: it plays the stage-1 modal piano fitted to the Salamander Grand Piano (dampers fitted to its release samples).
+
+## Listening
+
+Demo renders of the current piano (a few MIDI pieces, refreshed by every task that changes the sound) are on the branch [`listening`](https://github.com/DanielBoigk/Instruments/tree/listening/demos): sources and licences in [`demos/README.md`](demos/README.md), what changed in [`demos/CHANGES.md`](demos/CHANGES.md).
 
 ## Layout
 
@@ -38,7 +42,8 @@ Install by copying the bundle to `~/.clap` (Linux), `~/Library/Audio/Plug-Ins/CL
 | `flake.nix`, `rust-toolchain.toml` | The toolchain ([docs](docs/architecture/toolchain.md)) |
 | `docs/` | Obsidian vault: spec, architecture, decisions, backlog |
 | `site/` | Builds the vault with Quartz |
-| `crates/dsp`, `crates/piano`, `crates/xtask` | DSP core, the piano CLAP plugin, bundling |
+| `crates/dsp`, `crates/piano`, `crates/demos`, `crates/xtask` | DSP core, the piano CLAP plugin, demo renders, bundling |
+| `demos/` | The demo set (MIDI, sources and licences) |
 | `training/`, `models/` | Planned: see [Overview](docs/architecture/overview.md) |
 
 ## License

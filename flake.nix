@@ -156,6 +156,7 @@
             nodejs_22 # Quartz (site/build.sh)
             nixfmt
             self.packages.${system}.clap-validator # cargo xtask bundle + clap-validator validate
+            vorbis-tools # oggenc: the demo renders (cargo xtask render-demos, T-040)
           ];
 
           # Store paths of the lazily realised packages' derivations. Building these directly

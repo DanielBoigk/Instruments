@@ -3,7 +3,7 @@ title: "T-040 — Demo renders: a few MIDI pieces rendered with the current pian
 ---
 # T-040 — Demo renders: a few MIDI pieces rendered with the current piano, refreshed whenever the sound changes
 
-**Status:** open — D1–D4 accepted (maintainer, Dec 2026): (a) + (b), (a), (a), (a) · **Area:** rust, piano, docs · **Depends on:** T-009
+**Status:** done — D1–D4 accepted (maintainer, Dec 2026): (a) + (b), (a), (a), (a) · **Area:** rust, piano, docs · **Depends on:** T-009
 
 **Read for that:** [[t-009-piano-clap-plugin|T-009]] (engine and model as the plugin plays them), [[t-008-rust-engine-stage-1|T-008]] (`PianoEngine` API), [[adr-0007-licences-of-data-and-fitted-parameters|ADR-0007]] (what may be published), the [[backlog|Backlog]] flow.
 
@@ -29,3 +29,13 @@ title: "T-040 — Demo renders: a few MIDI pieces rendered with the current pian
 ## Done when
 
 Tests first: the MIDI reader turns a small hand-written file (two notes, a tempo change, pedal down/up) into the expected engine events at the right sample offsets; rendering is deterministic (the same file and model give bit-identical WAV); the renderer does not allocate inside the block loop (`assert_no_alloc`, as the plugin). The demo set renders in under a minute, the encoded files are on the branch of D2, the README links them, `demos/README.md` lists sources and licences, the backlog flow has the refresh step, and the first entry of `CHANGES.md` describes the current sound (T-039's dampers).
+
+## Outcome
+
+- **Code:** `crates/demos` (`instruments-demos`): `midi.rs` (midly 0.5 without its rayon feature; all tracks and channels merged, tempo map from any track, note on/off with velocity 0 as off, a key held by two voices goes up when the last lets go, CC 64 on change, CC 120/123 → `AllNotesOff`; format 2 refused; `arrange` cuts and lets go of every key and the pedal there), `render.rs` (`render_into`: 64-sample blocks split at event offsets, no allocation), `wav.rs` (24-bit stereo, no dither), `compose.rs` (the pieces written in the repo), `lib.rs` (`SET`, `render_score`: 4 s tail, the last 1.5 s faded). The binary `render-demos render|compose`; `cargo xtask render-demos` runs its release build. The model is the plugin's: `instruments_piano::model` is now public. `scripts/publish-demos.sh` builds the `listening` commit (orphan, one commit, force-pushed) from `target/demos/`. `oggenc` comes from `vorbis-tools` in the flake.
+- **Gain:** a fixed −6 dB for every piece and refresh (`GAIN_DB`), lowered for all alike only if a peak would pass −1 dBFS. At 0 dB the full-keyboard chord of the test piece peaked at +4 dBFS; at −6 dB the peaks are −9.2 … −2.0 dBFS.
+- **Demo set** (`demos/midi/`, 7 files — one more than planned: the test is a separate file rather than folded into a piece): four public-domain Mutopia files (Bach BWV 846 prelude, Chopin Op. 28 No. 4 instead of a nocturne, because Mutopia's nocturnes are CC BY-SA, Satie Gymnopédie 1, Joplin Maple Leaf Rag; cut at 75–90 s) and three written in the repo (boogie, ballad with jazz voicings, velocity/register test). Only the Chopin file has pedal and only the Satie file has dynamics; the others play at velocity 90 throughout. The environment `instruments` now allows `www.mutopiaproject.org`.
+- **Speed:** the set (9.3 min of audio) renders in 3.6 s, 26 s with the build check and Ogg encoding; 7.2 MB of Ogg (q 6).
+- **Tests** (`crates/demos/tests/demos.rs`, `no_alloc.rs`): a hand-written format-1 file (tempo track with a change from 120 to 60 bpm, two notes, pedal down/up, velocity-0 note-off) gives the expected events at the exact samples; overlapping voices and repeated pedal values; `arrange`; block splitting checked with a probe processor; renders bit-identical twice and from a fresh engine; WAV header and sample coding; the committed composed files match `compose`; every piece of the set reads; the block loop under `assert_no_alloc`.
+- **Changed from the page:** `CHANGES.md` carries date, task and what changed; the `main` commit stands in the `listening` branch's README and commit message (the line is written before its own commit exists).
+- **Gates:** fmt, clippy, `cargo nextest run` (59 tests); `cargo xtask bundle piano --release` + `clap-validator`: 35 passed, 0 failed, 9 skipped. The GUI is unchanged.
