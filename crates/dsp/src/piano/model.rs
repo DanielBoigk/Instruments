@@ -1,8 +1,8 @@
-//! The engine's own copy of a v1 model: per key, the list of its modes with everything the
+//! The engine's own copy of a v2 model: per key, the list of its modes with everything the
 //! engine needs, independent of the sample rate. Built off the audio thread from
-//! `instruments_model_format::piano::PianoModelV1` (T-015), which has already validated it.
+//! `instruments_model_format::piano::PianoModelV2` (T-015), which has already validated it.
 
-use instruments_model_format::piano::{KEYS, PianoModelV1};
+use instruments_model_format::piano::{KEYS, PianoModelV2};
 
 /// Why a model cannot be played by this engine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +48,8 @@ pub struct KeyModel {
     pub modes: Vec<Mode>,
     /// Excitation in dB, `[layer][mode]` flattened: `excite_db[v * modes.len() + i]`.
     pub excite_db: Vec<f32>,
+    /// Hammer contact time (s) per layer (T-042).
+    pub contact_s: Vec<f64>,
 }
 
 /// The rate-independent model the engine plays.
@@ -62,8 +64,8 @@ pub struct PianoModel {
 }
 
 impl PianoModel {
-    /// Copies a validated v1 model into the engine's layout. Allocates.
-    pub fn new(m: &PianoModelV1) -> Result<Self, ModelError> {
+    /// Copies a validated v2 model into the engine's layout. Allocates.
+    pub fn new(m: &PianoModelV2) -> Result<Self, ModelError> {
         let man = m.manifest();
         let (s_n, q_n, v_n, c_n) = (
             man.max_strings,
@@ -102,6 +104,9 @@ impl PianoModel {
                     has_damper: m.has_damper().at(&[k]) == 1,
                     modes,
                     excite_db,
+                    contact_s: (0..v_n)
+                        .map(|v| f64::from(m.contact_s().at(&[v, k])))
+                        .collect(),
                 }
             })
             .collect();
@@ -118,7 +123,7 @@ impl PianoModel {
     }
 
     /// Where MIDI velocity `vel` falls between the layers: `(lower layer, weight of the upper
-    /// layer, dB offset)`, so that `E = (1 − w)·E[j] + w·E[j+1] + offset` (format v1,
+    /// layer, dB offset)`, so that `E = (1 − w)·E[j] + w·E[j+1] + offset` (format v2,
     /// *Excitation*; the Julia reference's `excitation_db`). `j + 1` is only read when `w > 0`.
     pub fn velocity_weights(&self, vel: f64) -> (usize, f64, f64) {
         let l = &self.layers;
@@ -134,6 +139,18 @@ impl PianoModel {
         } else {
             let j = l.iter().rposition(|&x| x <= vel).unwrap_or(0);
             (j, (vel - l[j]) / (l[j + 1] - l[j]), 0.0)
+        }
+    }
+
+    /// The hammer contact time (s) of key `k` at MIDI velocity `vel`: linear in velocity
+    /// between the layers, held outside them (the Julia reference's `contact_s`).
+    pub fn contact_s(&self, k: usize, vel: f64) -> f64 {
+        let (j, w, _) = self.velocity_weights(vel);
+        let c = &self.keys[k].contact_s;
+        if w > 0.0 {
+            (1.0 - w) * c[j] + w * c[j + 1]
+        } else {
+            c[j]
         }
     }
 }

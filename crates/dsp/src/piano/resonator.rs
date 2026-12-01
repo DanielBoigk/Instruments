@@ -13,6 +13,11 @@
 //! flight; the loop over samples runs inside the loop over vector groups, so a group's states
 //! stay in registers for the block, and the outputs are accumulated per sample as vectors and
 //! summed horizontally once per block.
+//!
+//! Keys in hammer contact (T-042) run the *attack* kernel, [`process_attack`]: each mode also
+//! carries its pending state $u$, advanced with the same coefficient, and after each sample's
+//! update takes the key's share $r$ of it, $z \mathrel{+}= r\,u$, $u \mathrel{-}= r\,u$
+//! ([`super::contact`]). [`process_attack_scalar`] is its test oracle.
 
 /// Longest block the kernel accepts; longer renders are split by the engine.
 pub const MAX_BLOCK: usize = 64;
@@ -21,6 +26,8 @@ pub const MAX_BLOCK: usize = 64;
 pub const PAD: usize = 16;
 /// Vectors in flight per group (T-011: K = 4 fills the FMA pipelines).
 pub const K: usize = 4;
+/// Vectors in flight per group of the attack kernel (two states per mode: half of [`K`]).
+pub const KA: usize = 2;
 
 /// The delta-form coefficient $c = e^{(-\sigma + 2\pi i f)/f_s} - 1$ as `(re, im)`, computed
 /// without cancellation (the same expression as the Julia reference's `coeff`).
@@ -50,6 +57,10 @@ pub struct Bank {
     pub zr: Vec<f32>,
     /// State, imaginary part.
     pub zi: Vec<f32>,
+    /// Pending state (hammer contact), real part; zero outside a contact.
+    pub ur: Vec<f32>,
+    /// Pending state, imaginary part.
+    pub ui: Vec<f32>,
     /// Free decay coefficient $c$, real and imaginary part.
     pub cr: Vec<f32>,
     /// See `cr`.
@@ -75,6 +86,8 @@ impl Bank {
         Self {
             zr: z(),
             zi: z(),
+            ur: z(),
+            ui: z(),
             cr: z(),
             ci: z(),
             dr: z(),
@@ -94,6 +107,21 @@ impl Bank {
     /// Whether the bank has no modes.
     pub fn is_empty(&self) -> bool {
         self.zr.is_empty()
+    }
+
+    /// Silences a span: its states and pending states to zero.
+    pub fn clear(&mut self, span: Span) {
+        let r = span.start..span.start + span.len;
+        self.zr[r.clone()].fill(0.0);
+        self.zi[r].fill(0.0);
+        self.clear_pending(span);
+    }
+
+    /// Sets a span's pending states to zero.
+    pub fn clear_pending(&mut self, span: Span) {
+        let r = span.start..span.start + span.len;
+        self.ur[r.clone()].fill(0.0);
+        self.ui[r].fill(0.0);
     }
 }
 
@@ -139,6 +167,65 @@ pub fn process_scalar(bank: &mut Bank, spans: &[Span], out0: &mut [f32], out1: &
             bank.zr[i] = r;
             bank.zi[i] = im;
         }
+    }
+}
+
+/// Advances one span in hammer contact by `out0.len()` samples (≤ [`MAX_BLOCK`]), **adding**
+/// its output to `out0` and `out1`; `shares[t]` is the key's share $r$ after sample `t`
+/// (`shares.len() == out0.len()`). Never allocates.
+pub fn process_attack(
+    arch: pulp::Arch,
+    bank: &mut Bank,
+    span: Span,
+    shares: &[f32],
+    out0: &mut [f32],
+    out1: &mut [f32],
+) {
+    assert!(out0.len() <= MAX_BLOCK && out0.len() == out1.len() && shares.len() == out0.len());
+    if out0.is_empty() {
+        return;
+    }
+    arch.dispatch(AttackKernel {
+        bank,
+        span,
+        shares,
+        out0,
+        out1,
+    });
+}
+
+/// The scalar reference of [`process_attack`], in the order of the Julia reference's `advance!`.
+pub fn process_attack_scalar(
+    bank: &mut Bank,
+    span: Span,
+    shares: &[f32],
+    out0: &mut [f32],
+    out1: &mut [f32],
+) {
+    for i in span.start..span.start + span.len {
+        let (cr, ci) = if span.damped {
+            (bank.dr[i], bank.di[i])
+        } else {
+            (bank.cr[i], bank.ci[i])
+        };
+        let (mut r, mut im) = (bank.zr[i], bank.zi[i]);
+        let (mut ur, mut ui) = (bank.ur[i], bank.ui[i]);
+        for ((o0, o1), &q) in out0.iter_mut().zip(out1.iter_mut()).zip(shares) {
+            *o0 += bank.g0r[i] * r + bank.g0n[i] * im;
+            *o1 += bank.g1r[i] * r + bank.g1n[i] * im;
+            let nr = r + (cr * r - ci * im);
+            let ni = im + (cr * im + ci * r);
+            let vr = ur + (cr * ur - ci * ui);
+            let vi = ui + (cr * ui + ci * ur);
+            r = nr + q * vr;
+            im = ni + q * vi;
+            ur = vr - q * vr;
+            ui = vi - q * vi;
+        }
+        bank.zr[i] = r;
+        bank.zi[i] = im;
+        bank.ur[i] = ur;
+        bank.ui[i] = ui;
     }
 }
 
@@ -271,6 +358,126 @@ impl pulp::WithSimd for Kernel<'_> {
     }
 }
 
+struct AttackKernel<'a> {
+    bank: &'a mut Bank,
+    span: Span,
+    shares: &'a [f32],
+    out0: &'a mut [f32],
+    out1: &'a mut [f32],
+}
+
+/// The attack kernel's block for `N` vectors: both states in registers, the share splatted
+/// once per sample.
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn attack_group<S: pulp::Simd, const N: usize>(
+    s: S,
+    st: [&mut [S::f32s]; 4],
+    cr: &[S::f32s],
+    ci: &[S::f32s],
+    g: [&[S::f32s]; 4],
+    shares: &[f32],
+    i: usize,
+    acc0: &mut [S::f32s],
+    acc1: &mut [S::f32s],
+) {
+    let [zr, zi, ur, ui] = st;
+    let mut r: [S::f32s; N] = core::array::from_fn(|j| zr[i + j]);
+    let mut im: [S::f32s; N] = core::array::from_fn(|j| zi[i + j]);
+    let mut pr: [S::f32s; N] = core::array::from_fn(|j| ur[i + j]);
+    let mut pi: [S::f32s; N] = core::array::from_fn(|j| ui[i + j]);
+    let c = Coeffs::<S, N> {
+        cr: core::array::from_fn(|j| cr[i + j]),
+        ci: core::array::from_fn(|j| ci[i + j]),
+        nci: core::array::from_fn(|j| s.neg_f32s(ci[i + j])),
+        g0r: core::array::from_fn(|j| g[0][i + j]),
+        g0n: core::array::from_fn(|j| g[1][i + j]),
+        g1r: core::array::from_fn(|j| g[2][i + j]),
+        g1n: core::array::from_fn(|j| g[3][i + j]),
+    };
+    for ((a0, a1), &share) in acc0.iter_mut().zip(acc1.iter_mut()).zip(shares) {
+        let q = s.splat_f32s(share);
+        let nq = s.splat_f32s(-share);
+        let (mut o0, mut o1) = (*a0, *a1);
+        for j in 0..N {
+            o0 = s.mul_add_e_f32s(c.g0r[j], r[j], o0);
+            o0 = s.mul_add_e_f32s(c.g0n[j], im[j], o0);
+            o1 = s.mul_add_e_f32s(c.g1r[j], r[j], o1);
+            o1 = s.mul_add_e_f32s(c.g1n[j], im[j], o1);
+            let t = s.mul_add_e_f32s(c.nci[j], im[j], r[j]);
+            let u = s.mul_add_e_f32s(c.ci[j], r[j], im[j]);
+            let nr = s.mul_add_e_f32s(c.cr[j], r[j], t);
+            let ni = s.mul_add_e_f32s(c.cr[j], im[j], u);
+            let t = s.mul_add_e_f32s(c.nci[j], pi[j], pr[j]);
+            let u = s.mul_add_e_f32s(c.ci[j], pr[j], pi[j]);
+            let vr = s.mul_add_e_f32s(c.cr[j], pr[j], t);
+            let vi = s.mul_add_e_f32s(c.cr[j], pi[j], u);
+            r[j] = s.mul_add_e_f32s(q, vr, nr);
+            im[j] = s.mul_add_e_f32s(q, vi, ni);
+            pr[j] = s.mul_add_e_f32s(nq, vr, vr);
+            pi[j] = s.mul_add_e_f32s(nq, vi, vi);
+        }
+        *a0 = o0;
+        *a1 = o1;
+    }
+    zr[i..i + N].copy_from_slice(&r);
+    zi[i..i + N].copy_from_slice(&im);
+    ur[i..i + N].copy_from_slice(&pr);
+    ui[i..i + N].copy_from_slice(&pi);
+}
+
+impl pulp::WithSimd for AttackKernel<'_> {
+    type Output = ();
+
+    #[inline(always)]
+    fn with_simd<S: pulp::Simd>(self, s: S) {
+        let n = self.out0.len();
+        let b = self.bank;
+        let sp = self.span;
+        let zero = s.splat_f32s(0.0);
+        let mut acc0 = [zero; MAX_BLOCK];
+        let mut acc1 = [zero; MAX_BLOCK];
+        let (acc0, acc1) = (&mut acc0[..n], &mut acc1[..n]);
+        let range = sp.start..sp.start + sp.len;
+        let (cr, ci) = if sp.damped {
+            (&b.dr[range.clone()], &b.di[range.clone()])
+        } else {
+            (&b.cr[range.clone()], &b.ci[range.clone()])
+        };
+        let (zr, tail) = S::as_mut_simd_f32s(&mut b.zr[range.clone()]);
+        debug_assert!(tail.is_empty(), "spans are padded to whole vectors");
+        let (zi, _) = S::as_mut_simd_f32s(&mut b.zi[range.clone()]);
+        let (ur, _) = S::as_mut_simd_f32s(&mut b.ur[range.clone()]);
+        let (ui, _) = S::as_mut_simd_f32s(&mut b.ui[range.clone()]);
+        let (cr, _) = S::as_simd_f32s(cr);
+        let (ci, _) = S::as_simd_f32s(ci);
+        let g = [
+            S::as_simd_f32s(&b.g0r[range.clone()]).0,
+            S::as_simd_f32s(&b.g0n[range.clone()]).0,
+            S::as_simd_f32s(&b.g1r[range.clone()]).0,
+            S::as_simd_f32s(&b.g1n[range]).0,
+        ];
+        let len = zr.len();
+        let mut i = 0;
+        while i + KA <= len {
+            let st = [&mut *zr, &mut *zi, &mut *ur, &mut *ui];
+            attack_group::<S, KA>(s, st, cr, ci, g, self.shares, i, acc0, acc1);
+            i += KA;
+        }
+        while i < len {
+            let st = [&mut *zr, &mut *zi, &mut *ur, &mut *ui];
+            attack_group::<S, 1>(s, st, cr, ci, g, self.shares, i, acc0, acc1);
+            i += 1;
+        }
+        for (o, a) in self.out0.iter_mut().zip(acc0.iter()) {
+            *o += s.reduce_sum_f32s(*a);
+        }
+        for (o, a) in self.out1.iter_mut().zip(acc1.iter()) {
+            *o += s.reduce_sum_f32s(*a);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -348,6 +555,52 @@ mod tests {
             assert!((x - y).abs() <= 1e-6, "state {x} vs {y}");
         }
         // padding modes stayed silent
+        for sp in &layout {
+            assert_eq!(a.zr[sp.0 + sp.1 - 1], 0.0);
+        }
+    }
+
+    #[test]
+    fn attack_kernel_matches_the_scalar_reference() {
+        // spans of 1, 3 and 5 vectors of 16 (whole groups of KA and a remainder), free and
+        // damped, with pending states and the shares of a contact that ends inside the block
+        let layout = [(0, 16), (16, 48), (64, 80)];
+        let mut a = random_bank(&layout, 11);
+        let mut rng = Lcg(5);
+        for i in 0..a.len() {
+            if a.cr[i] != 0.0 {
+                a.ur[i] = (rng.next() - 0.5) as f32;
+                a.ui[i] = (rng.next() - 0.5) as f32;
+            }
+        }
+        let mut b = a.clone();
+        let arch = pulp::Arch::new();
+        let mut first = 0;
+        for (j, n) in [1, 17, 64, 5, 64].into_iter().enumerate() {
+            let mut shares = [0.0; MAX_BLOCK];
+            super::super::contact::shares(first, 120.0, &mut shares[..n]);
+            first += n as u32;
+            for (s, &(start, len)) in layout.iter().enumerate() {
+                let span = Span {
+                    start,
+                    len,
+                    damped: (s + j) % 2 == 1,
+                };
+                let (mut l0, mut r0) = (vec![0.1; n], vec![-0.2; n]);
+                let (mut l1, mut r1) = (l0.clone(), r0.clone());
+                process_attack(arch, &mut a, span, &shares[..n], &mut l0, &mut r0);
+                process_attack_scalar(&mut b, span, &shares[..n], &mut l1, &mut r1);
+                for (x, y) in l0.iter().chain(&r0).zip(l1.iter().chain(&r1)) {
+                    assert!((x - y).abs() <= 2e-5, "output {x} vs {y} (n = {n})");
+                }
+            }
+        }
+        let states = |b: &Bank| [b.zr.clone(), b.zi.clone(), b.ur.clone(), b.ui.clone()].concat();
+        for (x, y) in states(&a).iter().zip(&states(&b)) {
+            assert!((x - y).abs() <= 1e-5, "state {x} vs {y}");
+        }
+        // the contact (120 samples) is over: nothing is pending
+        assert!(a.ur.iter().chain(&a.ui).all(|&u| u == 0.0));
         for sp in &layout {
             assert_eq!(a.zr[sp.0 + sp.1 - 1], 0.0);
         }

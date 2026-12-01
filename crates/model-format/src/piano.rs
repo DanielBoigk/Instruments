@@ -1,5 +1,5 @@
-//! The piano model file, `format = "piano-modal"`, `format_version = 1`,
-//! `model = "measured-modal"` (docs/architecture/piano-model-file.md, T-015).
+//! The piano model file, `format = "piano-modal"`, `format_version = 2`,
+//! `model = "measured-modal"` (docs/architecture/piano-model-file.md; T-015, v2: T-042).
 //!
 //! The Julia writer (`InstrumentsTraining.PianoModelFile`) applies the same checks; keep the two
 //! lists equal. Dimensions: K = 88 keys, S = `max_strings` (the fitted components), Q =
@@ -17,21 +17,25 @@ use crate::{Error, GOLDEN_FILE, MANIFEST_FILE, MODEL_FILE, Result};
 /// The format name this module reads.
 pub const FORMAT: &str = "piano-modal";
 /// The only `format_version` this module reads.
-pub const FORMAT_VERSION: i64 = 1;
-/// The model kind of format v1.
+pub const FORMAT_VERSION: i64 = 2;
+/// The model kind of format v2.
 pub const MODEL_KIND: &str = "measured-modal";
+/// The excitation of format v2: the strike spread over a hammer contact (T-042).
+pub const EXCITATION_KIND: &str = "hann_contact";
+/// Longest hammer contact `key.contact_s` may hold (s).
+pub const MAX_CONTACT_S: f32 = 0.010;
 /// MIDI note of the first key (A0).
 pub const FIRST_MIDI: u8 = 21;
 /// Number of keys.
 pub const KEYS: usize = 88;
 
-/// `manifest.toml` of a v1 piano model. Unknown fields are refused.
+/// `manifest.toml` of a v2 piano model. Unknown fields are refused.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PianoManifest {
     /// `"piano-modal"`.
     pub format: String,
-    /// `1`.
+    /// `2`.
     pub format_version: i64,
     /// `"measured-modal"`.
     pub model: String,
@@ -88,14 +92,15 @@ pub struct Keys {
     pub count: i64,
 }
 
-/// `[excitation]`: a note-on adds `10^(E/20)` (real) to each mode's state, `E` from
+/// `[excitation]`: a note-on adds `10^(E/20)` (real) to each mode's *pending* state, `E` from
 /// `partial.excite_db` interpolated in dB linearly in velocity between `velocity.layers`, held
 /// above the last layer, and `E(first) + below_first_layer_db_per_decade · log10(vel / first)`
-/// below the first.
+/// below the first; the pending state passes to the mode over the hammer contact
+/// `key.contact_s` (the page's *Excitation* has the exact recurrence).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Excitation {
-    /// `"impulse"`.
+    /// `"hann_contact"`.
     pub kind: String,
     /// Slope below the first layer, dB per decade of velocity (≥ 0).
     pub below_first_layer_db_per_decade: f64,
@@ -188,11 +193,12 @@ pub struct Curve {
     pub values: Vec<f32>,
 }
 
-/// A validated v1 piano model. Indices are 0-based: key `k` is MIDI `21 + k`.
+/// A validated v2 piano model. Indices are 0-based: key `k` is MIDI `21 + k`.
 #[derive(Debug, Clone, PartialEq)]
-pub struct PianoModelV1 {
+pub struct PianoModelV2 {
     manifest: PianoManifest,
     has_damper: Array<u8>,
+    contact_s: Array<f32>,
     n_partials: Array<u16>,
     freq_hz: Array<f32>,
     decay: Array<f32>,
@@ -208,7 +214,7 @@ fn read(path: PathBuf) -> Result<Vec<u8>> {
 }
 
 /// Parses a manifest: first the format and version (so an old file gets a clear message), then
-/// the full v1 schema, then the field values.
+/// the full v2 schema, then the field values.
 pub fn parse_manifest(text: &str) -> Result<PianoManifest> {
     let table: toml::Table = toml::from_str(text).map_err(Error::Manifest)?;
     match table.get("format").and_then(|v| v.as_str()) {
@@ -272,9 +278,9 @@ fn check_manifest(m: &PianoManifest) -> Result<()> {
     if m.components.len() != m.max_strings || !m.components.iter().all(|s| nonempty(s)) {
         return invalid!("components must name each of the {} strings", m.max_strings);
     }
-    if m.excitation.kind != "impulse" {
+    if m.excitation.kind != EXCITATION_KIND {
         return invalid!(
-            "excitation.kind must be \"impulse\", got {:?}",
+            "excitation.kind must be \"{EXCITATION_KIND}\", got {:?}",
             m.excitation.kind
         );
     }
@@ -320,8 +326,9 @@ fn check_manifest(m: &PianoManifest) -> Result<()> {
     Ok(())
 }
 
-const TABLES: [&str; 8] = [
+const TABLES: [&str; 9] = [
     "key.has_damper",
+    "key.contact_s",
     "string.n_partials",
     "partial.freq_hz",
     "partial.decay",
@@ -339,7 +346,7 @@ fn curve_part(tensor: &str) -> Option<(&str, &str)> {
     (ok && (part == "knots" || part == "values")).then_some((name, part))
 }
 
-impl PianoModelV1 {
+impl PianoModelV2 {
     /// Loads and validates `dir/manifest.toml` and `dir/model.safetensors`. Also checks that the
     /// manifest has a `[golden]` table exactly when `dir/golden.safetensors` exists.
     pub fn load(dir: &Path) -> Result<Self> {
@@ -376,6 +383,7 @@ impl PianoModelV1 {
         let (v, c) = (Some(m.velocity_layers), Some(m.channels));
         let model = Self {
             has_damper: file.take("key.has_damper", &[k])?,
+            contact_s: file.take("key.contact_s", &[v, k])?,
             n_partials: file.take("string.n_partials", &[k, s])?,
             freq_hz: file.take("partial.freq_hz", &[k, s, q, p])?,
             decay: file.take("partial.decay", &[k, s, q, p])?,
@@ -479,6 +487,20 @@ impl PianoModelV1 {
         if !in_range || layers.windows(2).any(|w| w[1] <= w[0]) {
             return invalid!("velocity.layers must increase strictly within (0, 127]");
         }
+        if let Some(i) = self
+            .contact_s
+            .data()
+            .iter()
+            .position(|&t| !(t > 0.0 && t <= MAX_CONTACT_S))
+        {
+            let (l, k) = (i / KEYS, i % KEYS);
+            return invalid!(
+                "key.contact_s at layer {}, key {} is {}; must be in (0, {MAX_CONTACT_S}] s",
+                l + 1,
+                usize::from(FIRST_MIDI) + k,
+                self.contact_s.data()[i]
+            );
+        }
         Ok(())
     }
 
@@ -489,6 +511,10 @@ impl PianoModelV1 {
     /// `key.has_damper` [K]: 0 or 1.
     pub fn has_damper(&self) -> &Array<u8> {
         &self.has_damper
+    }
+    /// `key.contact_s` [V, K]: hammer contact time (s) per velocity layer and key.
+    pub fn contact_s(&self) -> &Array<f32> {
+        &self.contact_s
     }
     /// `string.n_partials` [K, S]: valid partials per string (1..=P).
     pub fn n_partials(&self) -> &Array<u16> {
@@ -588,7 +614,7 @@ pub struct GoldenEvent {
     pub velocity: f32,
 }
 
-/// Validated golden vectors of a v1 piano model.
+/// Validated golden vectors of a v2 piano model.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PianoGolden {
     spec: GoldenSpec,
@@ -606,7 +632,7 @@ const GOLDEN_TENSORS: [&str; 5] = [
 
 impl PianoGolden {
     /// Loads and validates `dir/golden.safetensors` against `model`'s manifest.
-    pub fn load(dir: &Path, model: &PianoModelV1) -> Result<Self> {
+    pub fn load(dir: &Path, model: &PianoModelV2) -> Result<Self> {
         Self::from_bytes(&read(dir.join(GOLDEN_FILE))?, model.manifest())
     }
 
@@ -659,7 +685,7 @@ impl PianoGolden {
                 );
             }
             let note = matches!(kind, EventKind::NoteOn | EventKind::NoteOff);
-            if note && PianoModelV1::key_index(ky).is_none() {
+            if note && PianoModelV2::key_index(ky).is_none() {
                 return invalid!("{GOLDEN_FILE}: event {} has key {ky}", i + 1);
             }
             if kind == EventKind::NoteOn && !(vel > 0.0 && vel <= 127.0) {

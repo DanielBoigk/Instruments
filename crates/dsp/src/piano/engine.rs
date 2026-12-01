@@ -1,8 +1,9 @@
 //! [`PianoEngine`]: events, pedal, dampers, activity and block processing.
 
-use instruments_model_format::piano::{KEYS, PianoModelV1};
+use instruments_model_format::piano::{KEYS, PianoModelV2};
 
 use super::coeffs::CoeffSet;
+use super::contact;
 use super::key::KeyState;
 use super::model::{ModelError, PianoModel};
 use super::resonator::{self, MAX_BLOCK, Span};
@@ -10,7 +11,8 @@ use crate::ftz::DenormalGuard;
 use crate::{Event, Processor};
 
 /// A key stops being computed when an upper bound of its output, $\sum \lvert G\rvert\,
-/// (\lvert z_r\rvert + \lvert z_i\rvert)$ over its modes, falls below this (−110 dBFS; T-008
+/// (\lvert z_r\rvert + \lvert z_i\rvert + \lvert u_r\rvert + \lvert u_i\rvert)$ over its
+/// modes ($u$: the pending state of a key in hammer contact), falls below this (−110 dBFS; T-008
 /// D5). Checked about once per [`MAX_BLOCK`] samples.
 pub const ACTIVITY_THRESHOLD: f32 = 3.162_277_7e-6;
 /// Gain smoothing time constant in seconds.
@@ -18,7 +20,7 @@ const GAIN_SMOOTH_S: f64 = 0.020;
 /// Default rate until `prepare` is called.
 const DEFAULT_RATE: f64 = 48_000.0;
 
-/// The stage-1 piano engine: plays a format-v1 model (see the module docs of `piano`).
+/// The stage-1 piano engine: plays a format-v2 model (see the module docs of `piano`).
 ///
 /// Built off the audio thread with [`PianoEngine::new`]; [`Processor::prepare`] computes the
 /// coefficients for the host's rate (allocates); [`Processor::event`] and
@@ -42,7 +44,7 @@ pub struct PianoEngine {
 
 impl PianoEngine {
     /// Copies the model into the engine's layout and prepares it for 48 kHz. Allocates.
-    pub fn new(model: &PianoModelV1) -> Result<Self, ModelError> {
+    pub fn new(model: &PianoModelV2) -> Result<Self, ModelError> {
         let mut e = Self {
             model: PianoModel::new(model)?,
             set: CoeffSet::default(),
@@ -78,6 +80,8 @@ impl PianoEngine {
     fn silence(&mut self) {
         self.set.bank.zr.fill(0.0);
         self.set.bank.zi.fill(0.0);
+        self.set.bank.ur.fill(0.0);
+        self.set.bank.ui.fill(0.0);
         self.keys = [KeyState::default(); KEYS];
         self.pedal = false;
         self.since_check = 0;
@@ -87,15 +91,13 @@ impl PianoEngine {
     pub fn choke(&mut self, key: u8) {
         if let Some(k) = Self::key_index(key) {
             let span = self.set.spans[k];
-            let range = span.start..span.start + span.len;
-            self.set.bank.zr[range.clone()].fill(0.0);
-            self.set.bank.zi[range].fill(0.0);
+            self.set.bank.clear(span);
             self.keys[k] = KeyState::default();
         }
     }
 
     fn key_index(key: u8) -> Option<usize> {
-        PianoModelV1::key_index(key)
+        PianoModelV2::key_index(key)
     }
 
     fn note_on(&mut self, k: usize, midi_velocity: f64) {
@@ -111,11 +113,17 @@ impl PianoEngine {
             } else {
                 lo
             } + offset;
-            // a re-strike adds to whatever the mode still holds
-            set.bank.zr[b] += 10f64.powf(e / 20.0) as f32;
+            // the strike goes to the pending state; a re-strike adds to what is still pending
+            // (it follows the new contact) and the mode keeps what it holds
+            set.bank.ur[b] += 10f64.powf(e / 20.0) as f32;
         }
-        self.keys[k].held = true;
-        self.keys[k].active = true;
+        let len = self.model.contact_s(k, midi_velocity) * self.sample_rate;
+        let ks = &mut self.keys[k];
+        ks.len = len;
+        ks.steps = contact::steps(len);
+        ks.step = 0;
+        ks.held = true;
+        ks.active = true;
     }
 
     /// Marks keys whose output bound fell below [`ACTIVITY_THRESHOLD`] inactive and zeroes them.
@@ -127,28 +135,51 @@ impl PianoEngine {
             }
             let sp = self.set.spans[k];
             let r = sp.start..sp.start + sp.len;
-            let bound: f32 = b.zr[r.clone()]
-                .iter()
-                .zip(&b.zi[r.clone()])
-                .zip(&self.set.gain_abs[r.clone()])
-                .map(|((zr, zi), g)| g * (zr.abs() + zi.abs()))
+            let bound: f32 = (b.zr[r.clone()].iter().zip(&b.zi[r.clone()]))
+                .zip(b.ur[r.clone()].iter().zip(&b.ui[r.clone()]))
+                .zip(&self.set.gain_abs[r])
+                .map(|(((zr, zi), (ur, ui)), g)| g * (zr.abs() + zi.abs() + ur.abs() + ui.abs()))
                 .sum();
             if bound < ACTIVITY_THRESHOLD {
-                b.zr[r.clone()].fill(0.0);
-                b.zi[r].fill(0.0);
-                ks.active = false;
+                b.clear(sp);
+                *ks = KeyState {
+                    held: ks.held,
+                    ..KeyState::default()
+                };
             }
         }
     }
 
     fn render_chunk(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let n = left.len();
         let mut count = 0;
-        for (k, ks) in self.keys.iter().enumerate() {
-            if ks.active {
-                self.spans[count] = Span {
-                    damped: ks.damped(self.model.keys[k].has_damper, self.pedal),
-                    ..self.set.spans[k]
-                };
+        for (k, ks) in self.keys.iter_mut().enumerate() {
+            if !ks.active {
+                continue;
+            }
+            let span = Span {
+                damped: ks.damped(self.model.keys[k].has_damper, self.pedal),
+                ..self.set.spans[k]
+            };
+            if ks.in_contact() {
+                // T-042: the attack kernel, with the pending state and this key's shares
+                let mut shares = [0.0; MAX_BLOCK];
+                contact::shares(ks.step, ks.len, &mut shares[..n]);
+                resonator::process_attack(
+                    self.arch,
+                    &mut self.set.bank,
+                    span,
+                    &shares[..n],
+                    left,
+                    right,
+                );
+                ks.step = ks.step.saturating_add(n as u32);
+                if !ks.in_contact() {
+                    // contact over: nothing is pending (the last share took it all)
+                    self.set.bank.clear_pending(span);
+                }
+            } else {
+                self.spans[count] = span;
                 count += 1;
             }
         }

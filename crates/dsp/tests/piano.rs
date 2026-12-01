@@ -5,20 +5,20 @@ use std::sync::OnceLock;
 
 use assert_no_alloc::{AllocDisabler, assert_no_alloc};
 use instruments_dsp::{Event, PianoEngine, Processor};
-use instruments_model_format::piano::{EventKind, PianoGolden, PianoModelV1};
+use instruments_model_format::piano::{EventKind, PianoGolden, PianoModelV2};
 
 #[cfg(debug_assertions)]
 #[global_allocator]
 static ALLOC: AllocDisabler = AllocDisabler;
 
 fn model_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models/piano/salamander-c5/2026-12-01-r2")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models/piano/salamander-c5/2026-12-02")
 }
 
-fn model() -> &'static (PianoModelV1, PianoGolden) {
-    static M: OnceLock<(PianoModelV1, PianoGolden)> = OnceLock::new();
+fn model() -> &'static (PianoModelV2, PianoGolden) {
+    static M: OnceLock<(PianoModelV2, PianoGolden)> = OnceLock::new();
     M.get_or_init(|| {
-        let m = PianoModelV1::load(&model_dir()).expect("committed model loads");
+        let m = PianoModelV2::load(&model_dir()).expect("committed model loads");
         let g = PianoGolden::load(&model_dir(), &m).expect("golden vectors load");
         (m, g)
     })
@@ -267,4 +267,72 @@ fn cloned_engine_renders_without_allocating() {
         cloned.render(&mut left, &mut right);
     });
     assert!(left.iter().any(|sample| *sample != 0.0));
+}
+
+/// Largest sample-to-sample step of either channel over `range` (steps into each sample of it).
+fn max_step(y: &[Vec<f32>; 2], range: std::ops::Range<usize>) -> f32 {
+    y.iter()
+        .flat_map(|ch| range.clone().map(move |t| (ch[t] - ch[t - 1]).abs()))
+        .fold(0.0, f32::max)
+}
+
+/// The largest step from silence to the end of the hammer contact, relative to the largest step
+/// after it (to 300 ms), may reach this. Not 1: the contact ends at the attack's peak, where
+/// the steps are largest, and the rise adds its own slope, so a smooth onset lands near 1 —
+/// at most 1.11 here (C4 at full velocity; the Julia reference gives the same, 5 of T-042's
+/// 119 samples above 1). The impulse of format v1 gave 1.7–11 below C7.
+const MAX_ONSET_STEP_RATIO: f32 = 1.25;
+
+/// T-042 *Done when*: no click at the onset. Across the keyboard and at three velocities, the
+/// first sample after a note-on is below 1 % of the note's peak (format v1's impulse: 44–99 %),
+/// and the steps up to the end of the hammer contact stay within [`MAX_ONSET_STEP_RATIO`] of
+/// the largest step after it.
+#[test]
+fn notes_start_without_a_click() {
+    let rate = 48_000.0;
+    let (t0, len) = (64, 14_464);
+    let (j, _) = model();
+    for key in [21u8, 48, 60, 69, 72, 96, 108] {
+        let k = usize::from(key - 21);
+        for velocity in [0.3f32, 0.6, 1.0] {
+            let y = render(
+                &mut engine(rate),
+                64,
+                len,
+                &[(t0, Event::NoteOn { key, velocity })],
+            );
+            let pk = peak(&y[0]).max(peak(&y[1]));
+            assert!(pk > 1e-4, "key {key}, velocity {velocity}: silent");
+            assert!(y.iter().all(|ch| ch[..=t0].iter().all(|&v| v == 0.0)));
+            let first = y[0][t0 + 1].abs().max(y[1][t0 + 1].abs());
+            assert!(
+                first < 0.01 * pk,
+                "key {key}, velocity {velocity}: first sample {:.2} % of the peak",
+                100.0 * first / pk
+            );
+            // the contact time of this note, from the layers (as the engine interpolates)
+            let layers = j.velocity_layers().data();
+            let vel = f64::from(velocity) * 127.0;
+            let tc = |l: usize| f64::from(j.contact_s().at(&[l, k]));
+            let i = layers.iter().rposition(|&l| f64::from(l) <= vel);
+            let contact = match i {
+                None => tc(0),
+                Some(i) if i + 1 == layers.len() => tc(i),
+                Some(i) => {
+                    let (lo, hi) = (f64::from(layers[i]), f64::from(layers[i + 1]));
+                    let w = (vel - lo) / (hi - lo);
+                    (1.0 - w) * tc(i) + w * tc(i + 1)
+                }
+            };
+            let end = t0 + (contact * rate).ceil() as usize;
+            let onset = max_step(&y, t0 + 1..end + 1);
+            let after = max_step(&y, end + 1..t0 + (0.3 * rate) as usize);
+            assert!(
+                onset <= MAX_ONSET_STEP_RATIO * after,
+                "key {key}, velocity {velocity}: onset step {onset:.3e} > later step {after:.3e} \
+                 (contact {:.2} ms)",
+                1e3 * contact
+            );
+        }
+    }
 }

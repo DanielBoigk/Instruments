@@ -21,7 +21,7 @@ pub struct CoeffSet {
 }
 
 impl CoeffSet {
-    /// Builds the set for `fs`. Modes at or above Nyquist are left out (format v1: culled at
+    /// Builds the set for `fs`. Modes at or above Nyquist are left out (format v2: culled at
     /// `activate`, as the Julia reference does). Allocates.
     pub fn new(model: &PianoModel, fs: f64) -> Self {
         let kept: Vec<Vec<usize>> = model

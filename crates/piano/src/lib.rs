@@ -1,6 +1,6 @@
 //! **Instruments Piano** — the CLAP plugin of the physical-model piano (Spec 001).
 //!
-//! It plays `instruments_dsp::PianoEngine` (stage 1: the measured modal model of format v1) with
+//! It plays `instruments_dsp::PianoEngine` (stage 1: the measured modal model of format v2) with
 //! the committed `salamander-c5` model compiled in (T-009). CLAP is written directly with clack
 //! (ADR-0001), the DSP core is framework-free (ADR-0002), the egui GUI is embedded in the host's
 //! window (ADR-0006); notes are sample-accurate, the sustain pedal is MIDI CC 64, and a smoothed
@@ -22,7 +22,7 @@ use clack_extensions::state::{PluginState, PluginStateImpl};
 use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::prelude::*;
 use clack_plugin::stream::{InputStream, OutputStream};
-use instruments_model_format::piano::PianoModelV1;
+use instruments_model_format::piano::PianoModelV2;
 use std::ffi::CStr;
 use std::fmt::Write as _;
 use std::io::{Read, Write as _};
@@ -89,7 +89,7 @@ impl DefaultPluginFactory for PianoPlugin {
 pub struct PianoShared {
     params: Arc<SharedParams>,
     /// The built-in model, parsed once per process.
-    model: &'static PianoModelV1,
+    model: &'static PianoModelV2,
 }
 
 impl PluginShared<'_> for PianoShared {}

@@ -1,11 +1,11 @@
-//! T-015: the v1 piano model file. A small valid model built in memory loads; every validation
+//! T-015, T-042: the v2 piano model file. A small valid model built in memory loads; every validation
 //! rule refuses one broken fixture with `Error::Invalid` (or `Error::Manifest` for schema
 //! errors); the committed `salamander-c5` model and its golden vectors load.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use instruments_model_format::piano::{EventKind, PianoGolden, PianoModelV1};
+use instruments_model_format::piano::{EventKind, PianoGolden, PianoModelV2};
 use instruments_model_format::{Error, Result};
 use safetensors::Dtype;
 use safetensors::tensor::TensorView;
@@ -67,7 +67,7 @@ struct Fixture {
 
 const MANIFEST: &str = r#"
 format = "piano-modal"
-format_version = 1
+format_version = 2
 model = "measured-modal"
 name = "small"
 model_version = "2026-12-01"
@@ -85,7 +85,7 @@ license = "CC-BY-4.0"
 first_midi = 21
 count = 88
 [excitation]
-kind = "impulse"
+kind = "hann_contact"
 below_first_layer_db_per_decade = 40.0
 [output]
 kind = "re_complex_gain"
@@ -155,6 +155,10 @@ impl Fixture {
                 &(0..K).map(|k| u8::from(k + 21 < 90)).collect::<Vec<_>>(),
             ),
         );
+        let contact: Vec<f32> = (0..V * K)
+            .map(|i| 0.004 - 0.00003 * (i % K) as f32)
+            .collect();
+        model.insert("key.contact_s".into(), f32s(&[V, K], &contact));
         model.insert("string.n_partials".into(), u16s(&[K, S], &np));
         model.insert("partial.freq_hz".into(), f32s(&[K, S, Q, P], &f));
         model.insert("partial.decay".into(), f32s(&[K, S, Q, P], &d));
@@ -204,8 +208,8 @@ impl Fixture {
         toml::to_string(&m).unwrap()
     }
 
-    fn model(&self) -> Result<PianoModelV1> {
-        PianoModelV1::from_bytes(&self.manifest_text(), &serialize(&self.model))
+    fn model(&self) -> Result<PianoModelV2> {
+        PianoModelV2::from_bytes(&self.manifest_text(), &serialize(&self.model))
     }
 
     fn golden(&self) -> Result<PianoGolden> {
@@ -243,9 +247,11 @@ fn small_model_loads() {
         &[-13.0, -16.0, -19.0, -22.0]
     );
     assert_eq!(m.velocity_layers().data(), &[40.0, 100.0]);
+    assert_eq!(m.contact_s().shape(), &[V, K]);
+    assert_eq!(m.contact_s().at(&[1, 0]), 0.004);
     assert_eq!(m.curves()["cents_et"].knots.len(), K);
-    assert_eq!(PianoModelV1::key_index(21), Some(0));
-    assert_eq!(PianoModelV1::key_index(109), None);
+    assert_eq!(PianoModelV2::key_index(21), Some(0));
+    assert_eq!(PianoModelV2::key_index(109), None);
     let g = fx.golden().unwrap();
     assert_eq!(g.events().len(), 4);
     assert_eq!(g.events()[1].kind, EventKind::NoteOn);
@@ -286,6 +292,31 @@ const BROKEN: &[(&str, bool, Mutation)] = &[
     }),
     ("wrong version", false, |f| {
         f.manifest.insert("format_version".into(), 0.into());
+    }),
+    ("version 1", false, |f| {
+        f.manifest.insert("format_version".into(), 1.into());
+    }),
+    ("impulse excitation", false, |f| {
+        f.manifest["excitation"]
+            .as_table_mut()
+            .unwrap()
+            .insert("kind".into(), "impulse".into());
+    }),
+    ("missing contact", false, |f| {
+        f.model.remove("key.contact_s");
+    }),
+    ("contact shape", false, |f| {
+        f.model
+            .insert("key.contact_s".into(), f32s(&[K], &[0.002; K]));
+    }),
+    ("contact 0", false, |f| {
+        f.set_f32("key.contact_s", &[1, 5], 0.0)
+    }),
+    ("contact too long", false, |f| {
+        f.set_f32("key.contact_s", &[0, 5], 0.02)
+    }),
+    ("contact NaN", false, |f| {
+        f.set_f32("key.contact_s", &[0, 87], f32::NAN)
     }),
     ("wrong model kind", false, |f| {
         f.manifest.insert("model".into(), "physical".into());
@@ -411,7 +442,23 @@ const EXPECT: &[(&str, &str)] = &[
     ),
     ("manifest/header mismatch", "[tensors] table"),
     ("wrong format", "format must be"),
-    ("wrong version", "format_version must be 1"),
+    ("wrong version", "format_version must be 2"),
+    ("version 1", "format_version must be 2"),
+    (
+        "impulse excitation",
+        "excitation.kind must be \"hann_contact\"",
+    ),
+    ("missing contact", "missing tensor `key.contact_s`"),
+    (
+        "contact shape",
+        "`key.contact_s` has shape [88], expected [2, 88]",
+    ),
+    ("contact 0", "key.contact_s at layer 2, key 26 is 0"),
+    (
+        "contact too long",
+        "key.contact_s at layer 1, key 26 is 0.02",
+    ),
+    ("contact NaN", "key.contact_s at layer 1, key 108 is NaN"),
     ("wrong model kind", "model must be"),
     ("unknown field", "status"),
     ("unknown sub-field", "rule"),
@@ -506,19 +553,19 @@ fn malformed_safetensors_is_refused() {
     let mut bytes = serialize(&fx.model);
     bytes.truncate(bytes.len() - 1);
     assert!(matches!(
-        PianoModelV1::from_bytes(&fx.manifest_text(), &bytes),
+        PianoModelV2::from_bytes(&fx.manifest_text(), &bytes),
         Err(Error::SafeTensors { .. })
     ));
 }
 
 fn salamander() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models/piano/salamander-c5/2026-12-01-r2")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models/piano/salamander-c5/2026-12-02")
 }
 
 #[test]
 fn committed_salamander_model_loads() {
     let dir = salamander();
-    let m = PianoModelV1::load(&dir).unwrap();
+    let m = PianoModelV2::load(&dir).unwrap();
     let man = m.manifest();
     assert_eq!(
         (man.name.as_str(), man.max_strings, man.polarisations),
@@ -542,9 +589,23 @@ fn committed_salamander_model_loads() {
     let t60 = 3.0 * 10f32.ln() / m.damped_decay().at(&[39, 1, 0]); // C4, slow component, partial 1
     assert!((1.0..3.0).contains(&t60), "C4 damped T60 = {t60}");
     assert_eq!(m.curves().len(), 8);
+    // hammer contact (T-042's law): 4 ms at A0 to 1 ms at C8, longer for the quietest layer
+    let tc = m.contact_s();
+    assert_eq!(tc.shape(), &[4, 88]);
+    assert!(tc.at(&[0, 0]) > tc.at(&[3, 0]) && tc.at(&[1, 0]) > tc.at(&[1, 87]));
+    assert!(
+        (0.0025..=0.005).contains(&tc.at(&[1, 0])),
+        "A0 {}",
+        tc.at(&[1, 0])
+    );
+    assert!(
+        (0.0007..=0.0015).contains(&tc.at(&[1, 87])),
+        "C8 {}",
+        tc.at(&[1, 87])
+    );
 
     let g = PianoGolden::load(&dir, &m).unwrap();
-    assert_eq!(g.events().len(), 19);
+    assert_eq!(g.events().len(), 23);
     assert_eq!(g.output().shape(), &[96000, 2]);
     assert_eq!(g.spec().block_sizes, vec![1, 64, 513]);
     let peak = g.output().data().iter().fold(0f32, |a, x| a.max(x.abs()));
@@ -554,7 +615,7 @@ fn committed_salamander_model_loads() {
 #[test]
 fn missing_directory_is_an_io_error() {
     assert!(matches!(
-        PianoModelV1::load(&salamander().join("nope")),
+        PianoModelV2::load(&salamander().join("nope")),
         Err(Error::Io { .. })
     ));
 }

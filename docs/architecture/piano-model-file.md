@@ -5,10 +5,7 @@ title: "Piano model file — the contract between the Julia fit and the Rust eng
 
 The piano's instance of the general model file of [[model-pipeline|Model pipeline]] ([[adr-0003-julia-trains-rust-infers-via-safetensors|ADR-0003]]). Julia writes it ([[piano-12-fitting-to-recordings|Piano 12]]); Rust reads and validates it ([[piano-13-real-time-implementation|Piano 13]]). Anything not in this file is not part of the model. The current format is **v2**: the stage-1 *measured modal* model of [[t-007-modal-reference-piano|T-007]] in the layout of v1 ([[t-015-piano-model-file-v1|T-015]]), with the hammer contact of [[t-042-hammer-contact-onset|T-042]] replacing v1's impulse excitation (v1 made every note click).
 
-**Code:** writer and validator `InstrumentsTraining.PianoModelFile` (`write_piano_model`, `validate_piano_model`; `training/src/PianoModelFile.jl`, v2 only); reader `instruments-model-format` (`crates/model-format`: `piano::PianoModelV1`, `piano::PianoGolden`). Both apply the checks under *Validation*; keep the two lists equal. The engine: `instruments_dsp::PianoEngine` ([[t-008-rust-engine-stage-1|T-008]]), checked against the golden vectors. The models: `models/piano/salamander-c5/2026-12-02/` (v2, T-042) and `2026-12-01-r2/` (v1, r2: the fitted dampers of [[t-039-release-fit|T-039]]); a committed model directory never changes, a new fit gets a new directory.
-
-> [!warning] Until T-042's Rust part
-> Julia writes and accepts **v2 only**; Rust still reads **v1 only** and the plugin, the engine's golden test and the demos use `2026-12-01-r2`. T-042's Rust part moves the reader, the engine and the plugin to v2 and `2026-12-02`.
+**Code:** writer and validator `InstrumentsTraining.PianoModelFile` (`write_piano_model`, `validate_piano_model`; `training/src/PianoModelFile.jl`, v2 only); reader `instruments-model-format` (`crates/model-format`: `piano::PianoModelV2`, `piano::PianoGolden`; v2 only). Both apply the checks under *Validation*; keep the two lists equal. The engine: `instruments_dsp::PianoEngine` ([[t-008-rust-engine-stage-1|T-008]], the contact: [[t-042-hammer-contact-onset|T-042]]), checked against the golden vectors. The model: `models/piano/salamander-c5/2026-12-02/` (v2, T-042; the v1 model `2026-12-01-r2/` is in Git history); a committed model directory never changes, a new fit gets a new directory.
 
 ## Layout
 
