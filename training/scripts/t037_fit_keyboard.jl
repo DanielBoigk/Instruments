@@ -22,6 +22,7 @@ include(joinpath(@__DIR__, "t036_fit_real_note.jl"))       # T-006 tables, start
 using InstrumentsTraining.NoteAnalysis: median, decay_model_db, decay_law, fit_piecewise, eval_piecewise, et_frequency, partial_envelopes
 using InstrumentsTraining.KeyboardFit
 using InstrumentsTraining.KeyboardFit: KeyboardFit, coef_index, NCURVE
+using InstrumentsTraining.TailFit: fade_start
 using TOML: TOML
 
 const NAMES37 = [n * string(o) for o in 0:8 for n in ("C", "D#", "F#", "A")
@@ -112,7 +113,7 @@ function prepare(note, vel; maxdur = MAXDUR, span_edges = (), fade = false)
     s0 = max(1, minimum(ons) - round(Int, PRE * fs48))
     stop = L - round(Int, min(2fs48, 0.3L))
     if fade
-        f = InstrumentsTraining.TailFit.fade_start(x, fs48)
+        f = fade_start(x, fs48)
         f === nothing || (stop = min(stop, f))
     end
     n48 = min(round(Int, min(maxdur, 1e4) * fs48), stop - s0 + 1)
