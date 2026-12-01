@@ -12,10 +12,11 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Next task
 
-The maintainer picks. Candidates: **T-016** (parameter changes with lock-free swap), **T-025** (`crates/params`, needed by T-020 GUI), **T-010** (noises incl. `rel1–88`, sympathetic resonance, the release residual). None has a page yet: write it first.
+**[[t-040-demo-renders|T-040]]**: demo renders of 5–6 MIDI pieces with the current piano, Ogg Vorbis on the `listening` branch, refreshed by every task that changes the sound. The page has D1–D4, all accepted. After it, the maintainer picks among T-016, T-025 and T-010.
 
-- **Read for that (T-016):** [[piano-13-real-time-implementation|Piano 13]] (control classes, recompute, swap), [[plugin-formats|Plugin formats]] (audio-thread rules), [[t-008-rust-engine-stage-1|T-008]] and [[t-009-piano-clap-plugin|T-009]] (engine and plugin as built).
-- Also open: the manual DAW checks of T-003 and T-009, and listening to `data/t039/release_*.wav` (placeholder, then fitted).
+- **Read for that:** [[t-040-demo-renders|T-040]], [[t-009-piano-clap-plugin|T-009]] (engine and model in the plugin), [[t-008-rust-engine-stage-1|T-008]] (`PianoEngine`), [[adr-0007-licences-of-data-and-fitted-parameters|ADR-0007]].
+- New tools: a MIDI crate (check its real docs in `~/.cargo/registry/src/`) and an Ogg Vorbis encoder in the flake (e.g. `vorbis-tools`). The `listening` branch exists already (an orphan with `t039/` and a README); push it from a worktree.
+- Also open: the manual DAW checks of T-003 and T-009.
 
 ## Hints for the next session
 
