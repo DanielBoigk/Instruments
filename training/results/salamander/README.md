@@ -172,3 +172,30 @@ one row per sample; envelope RMS dB 0.3–6 s and 6 s–end of T-038's per-sampl
 of T-037, T-038, the reference and without the key (`stft_*`); attack level error in dB
 (`attack_*`, model − recording, each partial's peak in the first 0.5 s through
 `partial_envelopes`, level-weighted median; counts the hammer knock in the treble).
+
+## T-039 — the damper law (t039_damper.toml, t039_damper.csv, t039_samples.csv)
+
+From Salamander's string-release samples `harmL<note>`, `harmS<note>`, `harmV3<note>` (23 keys
+A0–D#6, three layers; *not* `rel1–88`, which are key noises). Written by
+
+```sh
+julia --project=training -t 4 training/scripts/t039_release_fit.jl fit    # ~1 min with loading
+```
+
+**t039_damper.toml** — the law (H3 on the T-039 page): $\log\sigma_d = a(k) + b \log f$ (1/s,
+Hz), one `a` per sampled key (`keys`), one `b` for all keys (stored per key), `f` clamped to
+`f_min_hz`…`f_max_hz` (the key's measured range); `a`, `log f_min`, `log f_max` linear between
+keys, held outside. `t007_reference_piano.jl build` reads it for `partial.damped_decay`.
+
+**t039_damper.csv** — one row per sample, mic and partial: `note`, `layer` (L, S, V3),
+`channel`, `n`, `f_hz` (the reference's prompt frequency), `sigma_damped` (1/s, a line over the
+first 30 dB after the damping onset, NaN if not measurable), `t60_damped_s`, `level_db` (dB at
+the first frame after the onset), `drop_db` (span the line covers), `npoints` (10 ms frames),
+`sigma_free` (the reference's slow rate), `sigma_law`, `rms_law_db` and `rms_placeholder_db`
+(envelope RMS over the fitted frames of a line at the law's / T-007's placeholder's rate, started
+at the first frame). The law uses the rows with `drop_db` ≥ 20 within 40 dB of the sample's
+strongest partial.
+
+**t039_samples.csv** — one row per sample and mic: `onset_s` (damping onset in the file, from
+both mics), `slope_db_per_s` (broadband, after the onset), `residual_1s_db` (broadband level
+1 s after the onset relative to it), `residual_slope_db_per_s` (0.6–1.4 s after the onset).

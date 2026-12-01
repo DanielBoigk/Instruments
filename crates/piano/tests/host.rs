@@ -139,11 +139,11 @@ fn plays_notes_and_follows_gain() {
     let soft = peak(&left[BLOCK * 150..]); // after 200 ms = 10 time constants
     assert!(soft < loud * 0.02, "-40 dB gain: {soft} vs {loud}");
 
-    // The placeholder dampers have a T60 of 0.3 s: the key is quiet well within 1.5 s and the
-    // plugin goes back to sleep.
-    let (left, _, status) = run(&mut processor, &note_off(60), blocks(1.5));
+    // The fitted dampers (T-039) give C4 a damped T60 of about 1.5 s: the key is quiet well
+    // within 4 s and the plugin goes back to sleep.
+    let (left, _, status) = run(&mut processor, &note_off(60), blocks(4.0));
     assert!(
-        peak(&left[blocks(1.2) * BLOCK..]) < 1e-6,
+        peak(&left[blocks(3.7) * BLOCK..]) < 1e-6,
         "released key must die away"
     );
     assert_eq!(status, ProcessStatus::Sleep, "released key: sleep again");
@@ -151,8 +151,9 @@ fn plays_notes_and_follows_gain() {
     plugin.deactivate(processor.stop_processing());
 }
 
-/// Strikes C4, releases it after 0.2 s and returns the RMS of the left channel between 0.5 s
-/// and 0.7 s after the release, with or without the sustain pedal (MIDI CC 64) held.
+/// Strikes C4, releases it after 0.2 s and returns the RMS of the left channel between 2.0 s
+/// and 2.2 s after the release (damped T60 about 1.5 s, T-039), with or without the sustain
+/// pedal (MIDI CC 64) held.
 fn tail_after_release(pedal: bool) -> f32 {
     let (_entry, mut plugin) = load();
     let processor = plugin.activate(|_, _| HostAudio, config(48_000.0)).unwrap();
@@ -161,8 +162,8 @@ fn tail_after_release(pedal: bool) -> f32 {
         run(&mut processor, &midi([0xB0, 64, 127]), 1);
     }
     run(&mut processor, &note_on(60, 0.8), blocks(0.2));
-    let (left, _, _) = run(&mut processor, &note_off(60), blocks(0.7));
-    let tail = rms(&left[blocks(0.5) * BLOCK..]);
+    let (left, _, _) = run(&mut processor, &note_off(60), blocks(2.2));
+    let tail = rms(&left[blocks(2.0) * BLOCK..]);
     plugin.deactivate(processor.stop_processing());
     tail
 }
@@ -186,8 +187,8 @@ fn pedal_up_damps_again() {
     run(&mut processor, &midi([0xB0, 64, 127]), 1);
     run(&mut processor, &note_on(60, 0.8), blocks(0.2));
     run(&mut processor, &note_off(60), blocks(0.2));
-    let (left, _, status) = run(&mut processor, &midi([0xB0, 64, 0]), blocks(1.5));
-    assert!(peak(&left[blocks(1.2) * BLOCK..]) < 1e-6, "pedal up damps");
+    let (left, _, status) = run(&mut processor, &midi([0xB0, 64, 0]), blocks(4.0));
+    assert!(peak(&left[blocks(3.7) * BLOCK..]) < 1e-6, "pedal up damps");
     assert_eq!(status, ProcessStatus::Sleep);
     plugin.deactivate(processor.stop_processing());
 }

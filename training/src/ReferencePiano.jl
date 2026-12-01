@@ -22,8 +22,9 @@ mic ratio cannot depend on how the mode was struck. The fitted per-mic amplitude
 **Velocity** (H3): ``E`` in dB linear in the MIDI velocity between the layers (`layer_vel`),
 held above the loudest, and the quietest layer times ``(v/v_1)^2`` in amplitude below it.
 
-**Dampers** (H5, placeholder): a released key with a damper, with the pedal up, switches its
-modes to `damped` (T60 `DAMPED_T60` s, or the free rate if that is faster).
+**Dampers**: a released key with a damper, with the pedal up, switches its modes to `damped`:
+the fitted damper law of T-039 at the partial's frequency (`expand(...; damped_rate)`), or
+the free rate if that is faster; without a law, T-007's placeholder (T60 `DAMPED_T60` s).
 
 Build the tables with [`expand`](@ref), render with [`render_events`](@ref).
 """
@@ -38,7 +39,7 @@ export SampleFit, PianoTables, Event, expand, render_events, excitation_db, onse
 const FIRST_KEY = 21
 const NKEYS = 88
 const NCOMP = 3
-const DAMPED_T60 = 0.3                       # H5 placeholder (s)
+const DAMPED_T60 = 0.3                       # T-007 H5 placeholder (s), without a fitted law
 const BELOW_FIRST_DB_PER_DECADE = 40.0       # H3: E(first) + 40 log10(vel / first) below the first layer
 const COMPONENTS = ["prompt", "slow", "slow_partner"]
 const FIRST_UNDAMPED = 90                    # F#6: Yamaha C5, no dampers from here up
@@ -242,11 +243,14 @@ between the two at the nearest key that has both. Between sampled keys: `E` and 
 linear over the key per partial number and component, phases and beat rates from the nearer
 key, partial count of the nearer key (partials only the nearer key has keep its values).
 Frequencies from the tuning and ``B`` curves, rates from the laws and deviations; partials at
-or above `fs_ref/2` are dropped, a partner at or above it is silenced. Also returns the
-per-key factorisation residuals (dB).
+or above `fs_ref/2` are dropped, a partner at or above it is silenced. `damped_rate(key, f_hz)`
+gives a partial's rate with the damper down (T-039; all three components of the partial get it,
+or their free rate if that is faster); without it, the placeholder `DAMPED_T60`. Also returns
+the per-key factorisation residuals (dB).
 """
 function expand(samples::Vector{SampleFit}, C::Curves; layers = [4, 8, 12, 16],
-                layer_vel = [40.0, 60.5, 92.5, 124.0], fs_ref = 48000.0, nch = 2, factor = :partial)
+                layer_vel = [40.0, 60.5, 92.5, 124.0], fs_ref = 48000.0, nch = 2, factor = :partial,
+                damped_rate = nothing)
     skeys = sort(unique(s.key for s in samples))
     kf = Dict(k => keyfit(filter(s -> s.key == k, samples); nch, factor) for k in skeys)
     # per sampled key, full excitation tables for every layer: [V][S, m]
@@ -304,7 +308,8 @@ function expand(samples::Vector{SampleFit}, C::Curves; layers = [4, 8, 12, 16],
                 σ = s == 1 ? σp : σs
                 freq[i, s, n] = f
                 decay[i, s, n] = σ
-                damped[i, s, n] = has_damper[i] ? max(σ, σd) : σ
+                σdn = damped_rate === nothing ? σd : damped_rate(k, fn)    # one rate per partial (T-039 H4)
+                damped[i, s, n] = has_damper[i] ? max(σ, σdn) : σ
                 for v in 1:V
                     e1 = n <= kf[k1].m ? Efull[k1][v][s, n] : NaN
                     e2 = n <= kf[k2].m ? Efull[k2][v][s, n] : NaN
@@ -497,7 +502,7 @@ P = `pmax`, C = channels, V = layers): `string.n_partials` [K, S] `u16`, `key.ha
 `partial.excite_db` [V, K, S, Q, P], `partial.out_gain` [C, K, S, Q, P, 2] (re, im),
 `velocity.layers` [V], and the curves at the 88 keys (`curve.<name>.knots`, `.values`).
 """
-function piano_tensors(T::PianoTables, C::Curves)
+function piano_tensors(T::PianoTables, C::Curves; extra_curves = Dict{String,Any}())
     K, S, P = size(T.freq)
     q(A) = Float32.(reshape(A, size(A)[1:end-1]..., 1, size(A)[end]))
     G = zeros(Float32, nchannels(T), K, S, 1, P, 2)
@@ -522,6 +527,7 @@ function piano_tensors(T::PianoTables, C::Curves)
     for (j, n) in enumerate(("log_alpha_s", "log_beta_s", "log_alpha_d", "log_beta_d"))
         curves[n] = k -> loglaws(C, k)[j]
     end
+    merge!(curves, extra_curves)
     for (name, f) in curves
         d["curve.$name.knots"] = Float32.(keys_)
         d["curve.$name.values"] = Float32.(f.(keys_))
@@ -536,7 +542,7 @@ The manifest of a v1 piano model file (T-015, `InstrumentsTraining.PianoModelFil
 tables `T`; `golden` is the `[golden]` table when a golden file is written.
 """
 function piano_manifest(T::PianoTables; name, model_version, channel_names, license, sources, fit,
-        golden = nothing)
+        golden = nothing, damper = Dict("placeholder" => true, "damped_t60_s" => DAMPED_T60))
     m = Dict{String,Any}(
         "format" => "piano-modal", "format_version" => 1, "model" => "measured-modal",
         "name" => name, "model_version" => model_version, "units" => "SI",
@@ -547,7 +553,7 @@ function piano_manifest(T::PianoTables; name, model_version, channel_names, lice
         "channels" => nchannels(T), "channel_names" => channel_names, "components" => COMPONENTS,
         "excitation" => Dict("kind" => "impulse", "below_first_layer_db_per_decade" => BELOW_FIRST_DB_PER_DECADE),
         "output" => Dict("kind" => "re_complex_gain"),
-        "damper" => Dict("placeholder" => true, "damped_t60_s" => DAMPED_T60),
+        "damper" => damper,
         "license" => license, "sources" => sources, "fit" => fit)
     golden === nothing || (m["golden"] = golden)
     return m

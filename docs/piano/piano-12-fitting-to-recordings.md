@@ -30,7 +30,7 @@ For each isolated note and velocity (Julia, `training/`):
 3. **Decay.** For each partial fit the dB envelope with a **two-slope** model (two decay rates, the knee, the beat rate where visible) → mode-pair parameters ([[piano-07-unisons-and-coupled-strings|07]]).
 4. **Velocity dependence.** Compare the spectra of the same note at different velocities: the change in spectral slope fits the hammer felt ($K$, $p$; [[piano-05-the-hammer|05]]); comb notches in the initial amplitudes give the strike position.
 5. **Residual.** Subtract the resynthesised partials from the recording. What remains — hammer knock, key thump, soundboard ring, room — is the material for the soundboard response and the noises ([[piano-06-bridge-and-soundboard|06]], [[piano-10-mechanical-noises|10]]).
-6. **Release.** From release samples: damped decay rates per partial ([[piano-09-dampers-pedals-sympathetic|09]]).
+6. **Release.** From release samples: damped decay rates per partial ([[piano-09-dampers-pedals-sympathetic|09]]). **Done for Salamander in [[t-039-release-fit|T-039]]** from the string-release samples `harmL/S/V3` (`rel1–88` are key noises): the damped rate hardly depends on the partial's frequency, T60 1.1–1.5 s up to C4 and 1.7–2.7 s above over the first 30 dB, then a slow residual.
 
 **Done for Salamander in [[t-006-per-note-analysis-of-salamander|T-006]]** (items 1–3; code `InstrumentsTraining.NoteAnalysis`, tables in `training/results/salamander/`, CC BY 4.0). What the data changed:
 

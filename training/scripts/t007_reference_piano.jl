@@ -17,11 +17,12 @@ using InstrumentsTraining.PianoModelFile: write_piano_model, validate_piano_mode
 using InstrumentsTraining.ReferencePiano
 using InstrumentsTraining.ReferencePiano: Curves, PianoTables, onset_s, NCOMP, FIRST_KEY
 using InstrumentsTraining.Wav: write_wav
+using InstrumentsTraining.ReleaseFit: ReleaseFit, DamperLaw, damper_rate
 using SHA: sha256
 
 const OUT7 = joinpath(ROOT, "data", "t007")
 const PARTIALS38 = joinpath(T006, "t038_partials.csv")
-const MODEL_VERSION = "2026-12-01"
+const MODEL_VERSION = "2026-12-01-r2"           # r2: T-039's fitted dampers
 const MODEL_DIR = joinpath(ROOT, "models", "piano", "salamander-c5", MODEL_VERSION)
 const LAYER_VEL = [40.0, 60.5, 92.5, 124.0]        # H3: middle of each layer's MIDI range (SFZ)
 const FS = 48000
@@ -83,7 +84,21 @@ function load_samples38()
     return out
 end
 
-build_tables(samples = load_samples38(), C = curves()) = expand(samples, C; layers = LAYERS, layer_vel = LAYER_VEL, fs_ref = FS)
+# T-039: the damper law (`t039_release_fit.jl fit`); without it, T-007's placeholder dampers
+const DAMPER_LAW = joinpath(T006, "t039_damper.toml")
+damper_law() = isfile(DAMPER_LAW) ? DamperLaw(TOML.parsefile(DAMPER_LAW)) : nothing
+
+function build_tables(samples = load_samples38(), C = curves(); law = damper_law())
+    rate = law === nothing ? nothing : (k, f) -> damper_rate(law, k, f)
+    return expand(samples, C; layers = LAYERS, layer_vel = LAYER_VEL, fs_ref = FS, damped_rate = rate)
+end
+
+"The damper law's a and b at every key (`curve.damper_a`, `curve.damper_b` in the model file)."
+function damper_curves(law = damper_law())
+    law === nothing && return Dict{String,Any}()
+    return Dict{String,Any}("damper_a" => k -> ReleaseFit.interp(law.keys, law.a, k),
+                            "damper_b" => k -> ReleaseFit.interp(law.keys, law.b, k))
+end
 
 # ---------------------------------------------------------------------------------------
 # build: tables, model directory with golden vectors (H6, H7), renders for listening
@@ -119,10 +134,12 @@ function manifest(T)
                         "url" => "https://sfzinstruments.github.io/pianos/salamander",
                         "sha256" => "ae30854d2cb686f81dbfae3c0475173838b0053454feb28df0ec425fdc64ad1e",
                         "attribution" => "Salamander Grand Piano V3 by Alexander Holm (CC BY 3.0)")],
-        fit = Dict("commit" => git_commit(), "tasks" => ["T-006", "T-037", "T-038", "T-007"],
+        fit = Dict("commit" => git_commit(), "tasks" => ["T-006", "T-037", "T-038", "T-007", "T-039"],
                    "julia_manifest_sha256" => file_sha(joinpath(ROOT, "training", "Manifest.toml"))),
         golden = Dict("rate_hz" => FS, "seconds" => GOLDEN_SECONDS, "max_abs_error_rel_peak" => 1e-4,
-                      "block_sizes" => [1, 64, 513]))
+                      "block_sizes" => [1, 64, 513]),
+        damper = damper_law() === nothing ? Dict("placeholder" => true, "damped_t60_s" => DAMPED_T60) :
+                 Dict("placeholder" => false))
 end
 
 function render_wav(T, name, events, seconds)
@@ -174,7 +191,7 @@ function build()
     golden, y = golden_set(T)
     @printf("\ngolden: %d events, %.1f s, peak %.4f\n", length(golden["events.sample"]), GOLDEN_SECONDS, maximum(abs, y))
     rm(MODEL_DIR; recursive = true, force = true)
-    write_piano_model(MODEL_DIR; tensors = piano_tensors(T, C), manifest = manifest(T), golden)
+    write_piano_model(MODEL_DIR; tensors = piano_tensors(T, C; extra_curves = damper_curves()), manifest = manifest(T), golden)
     r = validate_piano_model(MODEL_DIR)
     @assert r.golden["output"] == golden["output"]
     for f in readdir(MODEL_DIR)

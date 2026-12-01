@@ -7,7 +7,7 @@ license = "CC-BY-4.0"
 max_partials = 60
 max_strings = 3
 model = "measured-modal"
-model_version = "2026-12-01"
+model_version = "2026-12-01-r2"
 name = "salamander-c5"
 polarisations = 1
 reference_rate_hz = 48000
@@ -15,17 +15,16 @@ units = "SI"
 velocity_layers = 4
 
 [damper]
-damped_t60_s = 0.3
-placeholder = true
+placeholder = false
 
 [excitation]
 below_first_layer_db_per_decade = 40.0
 kind = "impulse"
 
 [fit]
-commit = "3b1c1613ed21f507c6bf943d7e7eca454cc295ce"
-julia_manifest_sha256 = "c3e55adbae857d67a2e7281dec68ffe2a6b15c651841b4285d07e308a6c7fce9"
-tasks = ["T-006", "T-037", "T-038", "T-007"]
+commit = "747ee059fa2fa64c6d1bb651593fce8723ceb7ed"
+julia_manifest_sha256 = "d10a434766cc81aaa664429f62c757cf749b7a05963e7eb64728e27fa9000578"
+tasks = ["T-006", "T-037", "T-038", "T-007", "T-039"]
 
 [golden]
 block_sizes = [1, 64, 513]
@@ -53,6 +52,22 @@ dtype = "F32"
 shape = [88]
 
 [tensors."curve.cents_et.values"]
+dtype = "F32"
+shape = [88]
+
+[tensors."curve.damper_a.knots"]
+dtype = "F32"
+shape = [88]
+
+[tensors."curve.damper_a.values"]
+dtype = "F32"
+shape = [88]
+
+[tensors."curve.damper_b.knots"]
+dtype = "F32"
+shape = [88]
+
+[tensors."curve.damper_b.values"]
 dtype = "F32"
 shape = [88]
 

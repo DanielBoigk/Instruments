@@ -12,7 +12,7 @@ use instruments_model_format::piano::{EventKind, PianoGolden, PianoModelV1};
 static ALLOC: AllocDisabler = AllocDisabler;
 
 fn model_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models/piano/salamander-c5/2026-12-01")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models/piano/salamander-c5/2026-12-01-r2")
 }
 
 fn model() -> &'static (PianoModelV1, PianoGolden) {
@@ -156,8 +156,10 @@ fn tail_energy(key: u8, release: &[Event]) -> f64 {
     let rate = 48_000.0;
     let mut events = vec![(0, note_on(key, 100.0))];
     events.extend(release.iter().map(|&e| (9_600, e)));
-    let y = render(&mut engine(rate), 64, 48_000, &events);
-    energy(&y[0][43_200..])
+    // 3 s, the last 0.2 s: 2.6 s after the release, a damped C4 (T60 about 1.5 s, T-039) has
+    // fallen by about 100 dB
+    let y = render(&mut engine(rate), 64, 144_000, &events);
+    energy(&y[0][134_400..])
 }
 
 #[test]
@@ -190,8 +192,8 @@ fn a_released_key_goes_inactive() {
         &[(0, note_on(60, 100.0)), (2_400, Event::NoteOff { key: 60 })],
     );
     assert_eq!(e.active_keys(), 1);
-    // the placeholder damper (T60 0.3 s) reaches −110 dBFS well within 2 s
-    render(&mut e, 512, 96_000, &[]);
+    // the fitted damper (T-039, C4: T60 about 1.5 s) reaches −110 dBFS well within 4 s
+    render(&mut e, 512, 192_000, &[]);
     assert!(!e.is_active(), "still {} keys active", e.active_keys());
 }
 

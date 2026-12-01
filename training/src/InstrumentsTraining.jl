@@ -162,6 +162,7 @@ include("Wav.jl")
 include("NoteAnalysis.jl")
 include("TailFit.jl")
 include("ReferencePiano.jl")
+include("ReleaseFit.jl")
 include("Datasets.jl")
 
 end # module

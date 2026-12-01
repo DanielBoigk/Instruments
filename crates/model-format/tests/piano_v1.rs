@@ -512,7 +512,7 @@ fn malformed_safetensors_is_refused() {
 }
 
 fn salamander() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models/piano/salamander-c5/2026-12-01")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models/piano/salamander-c5/2026-12-01-r2")
 }
 
 #[test]
@@ -536,8 +536,12 @@ fn committed_salamander_model_loads() {
     // no dampers from F#6 (MIDI 90) up
     assert_eq!(m.has_damper().at(&[68]), 1);
     assert_eq!(m.has_damper().at(&[69]), 0);
-    assert!(m.manifest().damper.placeholder);
-    assert_eq!(m.curves().len(), 6);
+    // fitted dampers (T-039): damped T60 of about 1–3 s, and the law's curves
+    assert!(!m.manifest().damper.placeholder);
+    assert_eq!(m.manifest().damper.damped_t60_s, None);
+    let t60 = 3.0 * 10f32.ln() / m.damped_decay().at(&[39, 1, 0]); // C4, slow component, partial 1
+    assert!((1.0..3.0).contains(&t60), "C4 damped T60 = {t60}");
+    assert_eq!(m.curves().len(), 8);
 
     let g = PianoGolden::load(&dir, &m).unwrap();
     assert_eq!(g.events().len(), 19);

@@ -5,7 +5,7 @@ title: "Piano model file — the contract between the Julia fit and the Rust eng
 
 The piano's instance of the general model file of [[model-pipeline|Model pipeline]] ([[adr-0003-julia-trains-rust-infers-via-safetensors|ADR-0003]]). Julia writes it ([[piano-12-fitting-to-recordings|Piano 12]]); Rust reads and validates it ([[piano-13-real-time-implementation|Piano 13]]). Anything not in this file is not part of the model. The current format is **v1** ([[t-015-piano-model-file-v1|T-015]]): the stage-1 *measured modal* model of [[t-007-modal-reference-piano|T-007]].
 
-**Code:** writer and validator `InstrumentsTraining.PianoModelFile` (`write_piano_model`, `validate_piano_model`; `training/src/PianoModelFile.jl`); reader `instruments-model-format` (`crates/model-format`: `piano::PianoModelV1`, `piano::PianoGolden`). Both apply the checks under *Validation*; keep the two lists equal. The engine that plays v1: `instruments_dsp::PianoEngine` ([[t-008-rust-engine-stage-1|T-008]]), checked against the golden vectors. The model: `models/piano/salamander-c5/2026-12-01/`.
+**Code:** writer and validator `InstrumentsTraining.PianoModelFile` (`write_piano_model`, `validate_piano_model`; `training/src/PianoModelFile.jl`); reader `instruments-model-format` (`crates/model-format`: `piano::PianoModelV1`, `piano::PianoGolden`). Both apply the checks under *Validation*; keep the two lists equal. The engine that plays v1: `instruments_dsp::PianoEngine` ([[t-008-rust-engine-stage-1|T-008]]), checked against the golden vectors. The model: `models/piano/salamander-c5/2026-12-01-r2/` (r2: the fitted dampers of [[t-039-release-fit|T-039]]; a committed model directory never changes, a new fit gets a new directory).
 
 ## Layout
 
@@ -38,7 +38,7 @@ format = "piano-modal"
 format_version = 1                  # bump on any change that alters meaning or shapes
 model = "measured-modal"            # v2 adds "physical"
 name = "salamander-c5"
-model_version = "2026-12-01"        # date of the fit
+model_version = "2026-12-01-r2"     # date of the fit, -rN for a revision of that date
 units = "SI"                        # Hz, 1/s, s
 reference_rate_hz = 48000           # all frequencies are below its Nyquist
 keys = { first_midi = 21, count = 88 }
@@ -59,8 +59,8 @@ below_first_layer_db_per_decade = 40.0
 kind = "re_complex_gain"
 
 [damper]
-placeholder = true                  # until the release fit (T-039)
-damped_t60_s = 0.3                  # optional: the placeholder's T60
+placeholder = false                 # fitted (T-039); T-007's model had true …
+                                    # … and damped_t60_s = 0.3, the placeholder's T60 (optional)
 
 [[sources]]                         # name, license; optional author, url, sha256, attribution
 name = "Salamander Grand Piano V3"
@@ -89,11 +89,11 @@ Row-major, little-endian, with the Julia shape ([[model-pipeline|Model pipeline]
 | `string.n_partials` | [K, S] `u16` | valid partials per string, 1…P |
 | `partial.freq_hz` | [K, S, Q, P] `f32` | $f_n$ per component (includes inharmonicity and the beat offset) |
 | `partial.decay` | [K, S, Q, P] `f32` | free decay rate $\sigma_n$ (1/s) |
-| `partial.damped_decay` | [K, S, P] `f32` | decay with the damper down; ≥ `decay` |
+| `partial.damped_decay` | [K, S, P] `f32` | decay with the damper down; ≥ `decay`. Salamander: T-039's damper law at $f_n$, the same for the three components of a partial |
 | `partial.excite_db` | [V, K, S, Q, P] `f32` | excitation $E$ (dB) per velocity layer |
 | `partial.out_gain` | [C, K, S, Q, P, 2] `f32` | complex response $G_c$ (re, im) per channel; velocity-independent |
 | `velocity.layers` | [V] `f32` | MIDI velocity of each layer, strictly increasing in (0, 127] |
-| `curve.<name>.knots`, `curve.<name>.values` | [J] `f32` | smooth per-key curves the tables came from (tuning, $\log_{10} B$, decay laws); documentation and editing, the engine uses the tables |
+| `curve.<name>.knots`, `curve.<name>.values` | [J] `f32` | smooth per-key curves the tables came from (tuning, $\log_{10} B$, decay laws, the damper law's `damper_a`, `damper_b`: $\log\sigma_d = a + b \log f$); documentation and editing, the engine uses the tables |
 
 **Invalid partials** (index ≥ `n_partials`) are exactly zero in every table and never computed. Size of the Salamander model: 0.7 MB, golden 0.8 MB.
 
