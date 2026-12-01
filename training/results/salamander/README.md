@@ -117,8 +117,8 @@ key's $f_0$ (tuning curve of `curves.toml`).
 ## T-038 — the slow tail beyond 6 s (t038_curves.toml, t038_keys.csv)
 
 `InstrumentsTraining.TailFit`: T-037's model fitted in the **envelope domain** to the whole
-usable length of each sample (up to its measured fade-out), with the spans 0–2 s, 2–6 s and
-6 s–end weighted a third each, and **per-partial deviations** of the decay rates for partials
+usable length of each sample (up to its measured fade-out), with the spans 0–0.5 s, 0.5–2 s,
+2–6 s and 6 s–end weighted a quarter each (T-007 H8; T-038 itself used 0–2, 2–6, 6 s–end), and **per-partial deviations** of the decay rates for partials
 1–8 as curves over the key (pulled towards the law by a penalty). Checked against the audio
 domain on 7 samples (level-weighted slow T60 of partials 1–8 within 10 %). Method and
 results: `docs/backlog/t-038-slow-tail-beyond-six-seconds.md`. Regenerate (about 5 minutes
@@ -160,5 +160,15 @@ One row per sample, mic and partial: `f_hz` (the sample's own $f_n$), `t_on_ms` 
 mic's onset, ms from T-037's window start), then per component its amplitude in dB and phase
 in radians **at that onset** and its rate: prompt `a_p_db`, `sigma_p`, `phi_p`; slow `a_s_db`,
 `sigma_s`, `phi_s`; partner `a_b_db`, `beat_hz`, `phi_b` (rate `sigma_s`). Full precision.
-**Known issue:** levels at the attack are 5–10 dB low in the middle register and some treble
-samples are 7–30 dB high (T-007 page, *Results so far*).
+Since T-007's H8/H9 these come from T-038's fit rerun with an attack span (spans 0–0.5,
+0.5–2, 2–6 s, 6 s–end a quarter each) and treble levels started from the recording's first
+frame; `t038_curves.toml` and `t038_keys.csv` are from the same run. C7 v8 and A7 v8 stay too
+loud and are left out by the reference (not by this file).
+
+**t007_check.csv** — the reference against the recordings (`t007_reference_piano.jl check`, 1 min):
+one row per sample; envelope RMS dB 0.3–6 s and 6 s–end of T-038's per-sample fit
+(`env_*_t038`), the reference (`env_*_ref`) and the reference without the sample's key
+(`env_*_loo`, F#1, D#3, C4, A4, F#5 only); STFT loss on T-037's 6 s windows (mean of the mics)
+of T-037, T-038, the reference and without the key (`stft_*`); attack level error in dB
+(`attack_*`, model − recording, each partial's peak in the first 0.5 s through
+`partial_envelopes`, level-weighted median; counts the hammer knock in the treble).

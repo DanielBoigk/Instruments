@@ -3,7 +3,7 @@ title: "T-007 — Modal reference piano: the fitted piano rendered offline in Ju
 ---
 # T-007 — Modal reference piano: the fitted piano rendered offline in Julia, with golden vectors
 
-**Status:** in progress — H1–H7 accepted (maintainer, Dec 2026); code and tests done; stopped on the levels of the fitted amplitudes, decisions H8–H10 await the maintainer · **Area:** julia, piano · **Depends on:** T-037, T-038
+**Status:** done — reference piano, `models/piano/salamander-c5/2026-12-01/` (format v0) with golden vectors; H1–H10 and the per-partial factorisation accepted (maintainer, Dec 2026) · **Area:** julia, piano · **Depends on:** T-037, T-038
 
 **Read for that:** [[piano-12-fitting-to-recordings|Piano 12]] (steps 1–3), the [[t-038-slow-tail-beyond-six-seconds|T-038 page]] (final fit), `training/results/salamander/README.md`, the [[piano-model-file|Piano model file]] page, [[piano-13-real-time-implementation|Piano 13]] (key states, delta-form resonator, stage 1), [[model-pipeline|Model pipeline]] (reference recurrence, golden vectors).
 
@@ -36,11 +36,13 @@ Tests first: the renderer matches the closed form of a single note (prompt + bea
 
 A results section here: the per-key comparison with the recordings (envelope error, STFT loss, against T-038's per-sample fits), the leave-one-key-out cost of H3, render timings, notes from listening; `models/piano/salamander-c5/<date>/` with manifest, tables, golden vectors, LICENSE and ATTRIBUTION; `t038_partials.csv` with README; the Piano model file page updated (H2, H6); Piano 12 and Piano 13 updated where the reference changes them; T-039 (release fit) in the backlog.
 
-## Results so far (interim: stopped on the levels)
+## Results
 
-Code: `training/src/ReferencePiano.jl` (submodule `InstrumentsTraining.ReferencePiano`, tested in `training/test/referencepiano.jl`, 754 tests of the package green): `expand` (tables), `render_events` (88 key states, delta form, events at sample offsets), `joint_theta` (one note as a T-037 θ: the test oracle with `render_joint_closed!`, and the way to score the reference with T-037's and T-038's losses), `piano_tensors`, `golden_events`. Driver `training/scripts/t007_reference_piano.jl` (modes `export`, `build`, `check`). `t038_partials.csv` (T-038 stage EB's per-sample parameters, amplitudes and phases at each sample's onset) is in `results/`. The model directory `models/piano/salamander-c5/2026-12-01/` is written by `build` (model.safetensors 0.7 MB, golden 0.8 MB) but **not committed** until the levels are settled.
+### First build (stopped on the levels)
 
-**A consequence of H2 + H3 (implementation, for the maintainer to confirm).** Every mode has one state that both mics hear, and a second strike adds to it, so the per-mic output gain cannot depend on the velocity: velocity must sit in a real **excitation** per mode, and the fitted amplitudes $A_{L,c,s,n}$ (layer, mic, component, partial) must be factored as excitation × response. Two factorisations were tried:
+Code: `training/src/ReferencePiano.jl` (submodule `InstrumentsTraining.ReferencePiano`, tested in `training/test/referencepiano.jl`, 754 tests of the package green): `expand` (tables), `render_events` (88 key states, delta form, events at sample offsets), `joint_theta` (one note as a T-037 θ: the test oracle with `render_joint_closed!`, and the way to score the reference with T-037's and T-038's losses), `piano_tensors`, `golden_events`. Driver `training/scripts/t007_reference_piano.jl` (modes `export`, `build`, `check`). `t038_partials.csv` (T-038 stage EB's per-sample parameters, amplitudes and phases at each sample's onset) is in `results/`. The model directory `models/piano/salamander-c5/2026-12-01/` is written by `build` (model.safetensors 0.7 MB, golden 0.8 MB) but was not committed until the levels were settled (below).
+
+**A consequence of H2 + H3 (accepted by the maintainer).** Every mode has one state that both mics hear, and a second strike adds to it, so the per-mic output gain cannot depend on the velocity: velocity must sit in a real **excitation** per mode, and the fitted amplitudes $A_{L,c,s,n}$ (layer, mic, component, partial) must be factored as excitation × response. Two factorisations were tried:
 
 | | excitation | response `out_gain` | residual (dB), strong components (within 30 dB of the sample's peak): median / p90, A0–G#2, A2–B3, C4–F#5, G5–C8 | single notes peaking above 1 (recordings < 1) |
 | --- | --- | --- | --- | --- |
@@ -85,3 +87,33 @@ The golden vectors and the renders (`data/t007/`: scale, velocities, chords, rep
 | **H8** | The middle register's quiet attack (cause 1) | (a) rerun T-038's envelope fit (stages EA, EB; ~6 min) with the attack as its own span (edges 0.5, 2, 6 s, four spans a quarter each), regenerate `t038_curves.toml` and `t038_partials.csv`, and recheck the slow T60 against T-038's (stop if it moves by more than 10 % in the middle); (b) prompt law from T-037 (right at the attack), slow law and deviations from T-038, then an audio-domain refit of amplitudes and phases with all rates held (~2 h); (c) keep the levels and fix them in a later task | **(a)**: one consistent fit, minutes, and the envelope domain is level-calibrated (it corrected the treble); the attack metric of this page becomes its check (target: within 3 dB in the middle, as T-037) |
 | **H9** | Treble samples with inflated levels (cause 2) | (a) in that rerun, start the treble samples' amplitudes from the recording's measured envelopes (each partial's components scaled to its first frames) instead of T-037; (b) treat a layer whose attack error exceeds 6 dB as missing and fill it from the key's other layers; (c) keep | **(a)**, with (b) as the fallback for samples still above 6 dB |
 | **H10** | C2–F#3's fast fundamental (cause 3) | (a) record it as an open question (problem log) and keep three components; (b) a fourth, fast component for partials 1–2 where needed; (c) free per-sample prompt rates for n = 1 | **(a)**: it concerns the fundamental of a few keys, its cause is open (a soundboard or bridge resonance near 65–185 Hz is a candidate, [[piano-06-bridge-and-soundboard\|Piano 06]]), and T-012 (soundboard responses) is where it belongs |
+
+### Final: H8–H10 (maintainer, Dec 2026: all three proposals and the per-partial factorisation accepted)
+
+**H8:** T-038's envelope fit rerun with the attack as its own span (edges 0.5, 2, 6 s; `EDGES` in `t038_slow_tail.jl`, 6 min), its tables regenerated (`t038_curves.toml`, `t038_keys.csv`, `t038_partials.csv`; the G5–G7 run is kept in `data/t038/v2/`). The slow T60 at f0 moves by 6–8 % in the middle (C4 20.8 → 19.2 s, D#4 19.9 → 18.4, A4 17.5 → 16.4; rule 10 %), 1–3 % elsewhere; the prompt curve now follows the samples (C4 6.5 → 4.1 s, per sample 3.9 s). G1's ratios against the earlier audio fits stay 0.93–1.06; G3 keeps three components (4–17 % of partials > 3 dB above the tail).
+
+**H9:** from A5 (key 81) up, stage EA starts with each partial's components levelled to the recording's first frame (`level_start`). Two layers stayed far too loud (C7 v8 +21.5, A7 v8 +34.6 dB) and are **left out** of the reference (`EXCLUDED` in the driver; filled from their key's other layers); `check` lists any sample above +6 dB.
+
+**H10:** the fast fundamental of C2–F#3 is [[problem-log|P-007]].
+
+**Attack level error** (as above, dB, median [min, max] over samples; `t007_check.csv`):
+
+| keys | T-037 | T-038 (rerun) | reference |
+| --- | --- | --- | --- |
+| A0–B1 | −0.2 [−2, 0] | −0.3 [−1, 0] | −0.3 [−3, +1] |
+| C2–F#3 | −3.3 [−24, 0] | −2.6 [−15, 0] | −2.7 [−15, 0] |
+| A3–F#5 | −0.8 [−6, +6] | −3.1 [−6, +1] | −3.1 [−6, +1] |
+| A5–F#6 | +12.6 [+9, +33] | −5.2 [−7, −2] | −5.1 [−7, −2] |
+| A6–C8 | +33.6 [+19, +57] | −11.0 [−18, +35] | −10.9 [−15, −6] |
+
+The middle moved from −7.0 to −3.1 dB, about at H8's target of 3 dB. **The treble's negative numbers are mostly the hammer knock**, which this measure counts: from A5 up the peak is searched within ± f0/4 (± 500 Hz at C7), and the first frames hold the knock. On the strongest partial between 0.1 and 0.3 s the rerun is within ±2 dB of the recording (A6: +3 … +6), against −5 … −14 dB in the first 50 ms.
+
+**Envelope error and STFT loss** after the rerun (medians over layers; `t007_check.csv`): envelope RMS 0.3–6 s of the reference 1.6–3.6 dB in the bass, 3.3–4.9 dB from A3 to A5, 2.9–5.5 dB in the treble (C7 and A7: 4.3 dB with their v8 layers left out), about 1 dB above T-038's own per-sample fits. Leave one key out: 5.7–7.8 dB (upper bound, 6 semitones apart).
+
+**The model directory** `models/piano/salamander-c5/2026-12-01/` (`format_version = 0`, CC BY 4.0): `model.safetensors` 0.7 MB (88 keys, 3 components, up to 60 partials, 4 velocity layers, 2 mics), `golden.safetensors` 0.8 MB (the 19 events of H7, 2 s at 48 kHz, peak 0.85), manifest with the excitation, output and damper rules and the tolerance (max abs error 1e-4 of the peak at block sizes 1, 64, 513). The loudest single note peaks at 1.02 (A2 at v16); no other key above 1.
+
+**Timings** (4-vCPU VM): tables 0.4 s; the Julia renderer (not optimised) 34–38 s for the 28 s chromatic scale, 1.4–1.8 s for a 7 s pedalled arpeggio over 12 keys; `check` 70 s for 119 samples.
+
+**Listening** (`data/t007/`: scale, velocities, chords, repeated note, pedalled arpeggio, recording-then-reference for C2, C4, A4 v8): not yet listened to by the maintainer; the reference has no hammer knock, soundboard or room, so the attack is clean and the tone is the strings' alone.
+
+**Follow-ups:** T-039 (release fit, replaces H5's placeholder); P-007 (fast fundamental, T-012); T-015 makes format v0 the model file v1 (Rust reader, validation); T-008 builds the engine against the golden vectors.

@@ -3,7 +3,7 @@ title: "T-038 — The slow tail beyond 6 s: which slow decay the curves carry"
 ---
 # T-038 — The slow tail beyond 6 s: which slow decay the curves carry
 
-**Status:** done — curves with per-partial deviations (G5) and fade-aware windows (G7); G1 check passed (G6: 0.94–1.09 on 7 samples) · **Area:** julia, piano · **Depends on:** T-037
+**Status:** done — curves with per-partial deviations (G5) and fade-aware windows (G7); G1 check passed (G6: 0.94–1.09 on 7 samples). **Rerun by [[t-007-modal-reference-piano|T-007]] (H8, H9):** the committed `t038_*` tables now come from the fit with an attack span (0–0.5 s) and levelled treble starts; slow T60 in the middle 6–8 % shorter, prompt curve faster (C4 4.1 s); the tables below are the G5–G7 run (`data/t038/v2/`) · **Area:** julia, piano · **Depends on:** T-037
 
 **Read for that:** the [[t-037-keyboard-wide-differentiable-fit|T-037 page]] (model, curves, results), the [[t-006-per-note-analysis-of-salamander|T-006 page]] (decay model, envelopes, known issues), [[piano-12-fitting-to-recordings|Piano 12]] step 3, [[piano-07-unisons-and-coupled-strings|Piano 07]].
 

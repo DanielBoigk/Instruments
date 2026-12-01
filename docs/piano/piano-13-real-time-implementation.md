@@ -128,6 +128,6 @@ Real-time rules from [[plugin-formats|Plugin formats]] apply: everything preallo
 
 ## Stages
 
-1. **Stage 1 — "it sounds like a piano":** 88 key states with separate strings filled from fitted mode pairs; precomputed velocity-dependent hammer pulses; dampers; zero-latency convolution soundboard; stereo virtual mics; stretched tuning.
+1. **Stage 1 — "it sounds like a piano":** (first reached as the *measured modal* reference of [[t-007-modal-reference-piano|T-007]]: each partial struck by an impulse whose size depends on velocity, its components heard by two mics through fixed complex gains; hammer pulses and the convolution soundboard replace these gains later) 88 key states with separate strings filled from fitted mode pairs; precomputed velocity-dependent hammer pulses; dampers; zero-latency convolution soundboard; stereo virtual mics; stretched tuning.
 2. **Stage 2 — "it plays like a piano":** coupled nonlinear hammer; sympathetic resonance and pedals through the key states; noises; phantom partials in the bass.
 3. **Stage 3 — refinements:** modal soundboard with feedback into the strings; una corda; half-pedalling; duplex; multithreading if needed.

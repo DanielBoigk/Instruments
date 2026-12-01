@@ -3,7 +3,7 @@ title: "Problem log — open questions and their next steps"
 ---
 # Problem log — open questions and their next steps
 
-One row per problem; the next free number is **P-007**. A problem gets a page (`problems/p-nnn-<slug>.md`, template: [[p-nnn|P template]]) once it needs more than a row.
+One row per problem; the next free number is **P-008**. A problem gets a page (`problems/p-nnn-<slug>.md`, template: [[p-nnn|P template]]) once it needs more than a row.
 
 | P | Problem | Next step |
 | --- | --- | --- |
@@ -13,3 +13,4 @@ One row per problem; the next free number is **P-007**. A problem gets a page (`
 | P-004 | **Risk: CPU budget** — retired on the desktop by T-011: `f32` delta-form complex one-poles with a pulp SIMD kernel take ~0.07 ns per resonator-sample (AVX-512); Ultra's dense pedalled passage uses 6–8 % of one core, precision at A0 better than 0.01 %. Still open: the Raspberry Pi 5 (projected ~5× slower, all levels on one core) | Maintainer runs `cargo run --release -p modal-bench --bin scenario` on a Pi 5 and enters the tables on the [[t-011-spike-cpu-benchmark-of-the-modal-strings\|T-011 page]]; T-024 (threads) only if it falls short |
 | P-005 | **Risk: soundboard response.** No measured radiation response is available; quality of the whole instrument depends on it | Spike T-012: extract from Salamander's stereo pair as the residual after resynthesised partials; compare with a designed modal response |
 | P-006 | **Risk: fitting convergence** — rescoped by T-013. On a synthetic C4 the fit recovers every parameter ($f_0$ < 0.01 cent, decays < 3 %, amplitudes < 0.2 dB), as long as it has the partial-frequency term and starts from the step-1 analysis; the STFT loss alone gets stuck. Enzyme through the recurrence works: stable over 480k samples, gradients equal to the closed form's. Still open: **real recordings** (beating pairs, noise, room, model mismatch) and the cost of the keyboard-wide joint fit | T-036: the same fit on Salamander notes, started from T-006's analysis (`training/results/salamander/`); measure loss, parameter spread across velocities, time per note |
+| P-007 | **Fast fundamental in the low middle** ([[t-007-modal-reference-piano\|T-007]], H10): at C2–F#3 the recordings' fundamental starts loud and falls fast (C3 v8: −12 dB at the onset, −44 dB within 0.8 s), faster than any fit's prompt component; the reference is 3–15 dB low at the attack there (level-weighted, median −2.7 dB). Candidate cause: a soundboard or bridge resonance near 65–185 Hz | T-012 (soundboard responses): look for a resonance there in the residual; only if none explains it, a fourth, fast component for partials 1–2 |

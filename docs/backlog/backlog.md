@@ -3,7 +3,7 @@ title: "Backlog — all tasks, dependencies, and the flow per item"
 ---
 # Backlog — all tasks, dependencies, and the flow per item
 
-One page per task in this folder, following the [[t-nnn|task template]], and one row per task below; the next free number is **T-039**.
+One page per task in this folder, following the [[t-nnn|task template]], and one row per task below; the next free number is **T-040**.
 
 **Session rule:** one task per session, the one [[status|Status]] names. If the next task has only a row and no page yet, the first step is to write its page (template: [[t-nnn|task template]]: *Read for that*, *What*, *Done when*) and stop for the maintainer's review if anything in it is a real decision.
 
@@ -16,7 +16,7 @@ The flow per task: **tests first** → implement until the gates are green (`car
 | [[t-004-julia-project-and-model-file-export\|T-004]] | Julia project in `training/` with the generic model-file export (safetensors + manifest + golden vectors) | julia | — | done |
 | T-005 | Golden-vector test in Rust; optional `ccall` parity test from Julia | rust, julia | T-003, T-004 | open |
 | [[t-006-per-note-analysis-of-salamander\|T-006]] | Piano M1: per-note analysis of Salamander in Julia: onset, $f_0$, $B$, two-slope decays with beat rates per partial, both mics; smoothed over the keyboard ([[piano-12-fitting-to-recordings\|Piano 12]] step 1 items 1–3, step 2); results committed (CC BY 4.0) | julia, piano | T-004, T-014 | done |
-| [[t-007-modal-reference-piano\|T-007]] | Piano M2: modal reference piano in Julia (offline render), golden vectors | julia, piano | T-037, T-038 | in progress (code done; levels: H8–H10 pending) |
+| [[t-007-modal-reference-piano\|T-007]] | Piano M2: modal reference piano in Julia (offline render), golden vectors | julia, piano | T-037, T-038 | done |
 | T-008 | Piano M3: Rust engine stage 1 in `crates/dsp` (88 key states, complex one-pole strings, precomputed hammer, dampers, soundboard convolution, stretched tuning); golden-vector tests ([[piano-13-real-time-implementation\|Piano 13]]) | rust, piano | T-003, T-007, T-011, T-015, T-017 | open |
 | T-009 | Piano M3: the piano CLAP plugin with an egui GUI | rust, piano | T-008 | open |
 | T-010 | Piano M4/M5: coupled hammer, pedals, sympathetic resonance, noises, phantom partials; differentiable refinement and MAESTRO validation | julia, rust, piano | T-009 | open |
@@ -48,3 +48,4 @@ The flow per task: **tests first** → implement until the gates are green (`car
 | [[t-036-differentiable-fit-on-real-notes\|T-036]] | Piano: the [[t-013-spike-differentiable-fit-of-one-note\|T-013]] differentiable fit on real notes (Salamander C4 first), started from T-006; adds mode pairs (beating), onset, noise floor ([[piano-12-fitting-to-recordings\|Piano 12]] step 3) | julia, piano | T-006 | done |
 | [[t-037-keyboard-wide-differentiable-fit\|T-037]] | Piano: the keyboard-wide differentiable fit over curves (Piano 12 step 3): decay laws, $f_0$, $B$ as curves over the keys; both mics jointly with shared frequencies and rates; laws started from each sample's T-006 rates ([[t-036-differentiable-fit-on-real-notes\|T-036]] results) | julia, piano | T-036 | done |
 | [[t-038-slow-tail-beyond-six-seconds\|T-038]] | Piano: the slow tail beyond 6 s: fit longer windows (bass and middle have 12–25 s before the fade) to reconcile T-037's slow T60 (~20 s at A0–C3, ~17 s at C4) with T-006's (30–45 s); decide which the curves carry ([[t-037-keyboard-wide-differentiable-fit\|T-037]] results) | julia, piano | T-037 | done |
+| T-039 | Piano: release fit from Salamander's 88 release samples (`rel1–88`): damped decay rates per partial and the damper's timing; replaces T-007's placeholder (T60 0.3 s) in the reference and the model file ([[piano-12-fitting-to-recordings\|Piano 12]] step 1 item 6, [[t-007-modal-reference-piano\|T-007]] H5) | julia, piano | T-007 | open |
