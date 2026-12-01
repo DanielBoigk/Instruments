@@ -29,12 +29,21 @@ Out of scope: CI (T-021), the model file (T-015), the piano engine (T-008).
 
 - **Workspace**: `crates/dsp` (`instruments-dsp`), `crates/piano` (`instruments-piano`, `cdylib`), `crates/xtask`; `.cargo/config.toml` aliases `cargo xtask`. Pinned majors: clack-plugin/-extensions 0.2, egui-baseview 0.9 (baseview 0.4, egui 0.37), clack-host 0.2 (tests).
 - **DSP API** as implemented (ADR-0002 updated): `Processor { prepare, reset, event, render, is_active }`; the plugin renders up to each event's sample offset (clack's event batcher). The placeholder `SineVoices` keeps one state per key, as Piano 13 plans.
-- **Plugin**: note port (CLAP + MIDI dialects; MIDI note on/off and all-notes-off), stereo output, *Gain* (dB, −60…+6, smoothed 20 ms, automatable, gestures from the GUI reported to the host), versioned state (`[1][f32 dB]`, host told to rescan values after load), embedded egui editor (fixed size 420×160 logical, scaled by `gui.set_scale`). Processing sleeps when silent unless the editor is open (so GUI edits reach the host).
+- **Plugin**: note port (CLAP + MIDI dialects; MIDI note on/off and all-notes-off), stereo output, *Gain* (dB, −60…+6, smoothed 20 ms, automatable, gestures from the GUI reported to the host), versioned state (exactly `[1][f32 dB]`, five bytes; host told to rescan values after load), embedded egui editor (fixed size 420×160 logical, scaled by `gui.set_scale`). Processing sleeps when silent unless the editor is open (so GUI edits reach the host).
 - **Gates**: fmt, clippy (`-D warnings`), 9 tests (4 DSP incl. block-size independence and no allocation; 2 parameter/state units; 3 in-process host tests).
 - **clap-validator 0.4.1** on the release bundle: 44 tests, 35 passed, 0 failed, 9 skipped (all for optional extensions we don't implement: preset discovery, 64-bit audio, configurable/activatable ports).
 - **GUI smoke test** on Xvfb + Mesa llvmpipe (`scripts/gui-smoke-test.sh` in `.#gui-test`): editor embeds as a child of the parent X11 window, renders (title, note, slider), and is removed by `destroy`.
 - **Findings**: egui 0.37 has no fonts unless the `default_fonts` feature is on (text rendered as boxes) — enabled in the workspace. Outside NixOS, Nix's Mesa needs `LIBGL_DRIVERS_PATH` and `__EGL_VENDOR_LIBRARY_FILENAMES` set (baseview tries EGL first) — done in the `gui-test` shell. Editor errors are printed to stderr for the host's log.
 - **Not done here**: the manual check in a DAW (no DAW in a cloud session).
+
+## Fixes after review (Dec 2026)
+
+Found in a review of the plugin code (issues #2–#5 on GitHub), fixed with tests:
+
+- **Zero-velocity note-on** (`crates/dsp`, PR #6): `SineVoices` treats a `NoteOn` with velocity ≤ 0 as a note-off. Before, such a key stayed active forever and the plugin never slept. The MIDI path already mapped `0x90` with `data2 == 0` to note-off; CLAP note-ons with velocity 0 now behave the same.
+- **Strict state decode** (PR #7): `params::state::decode` accepts exactly five bytes; trailing bytes are rejected. A longer format must bump the version, never extend version 1.
+- **Gesture retry** (PR #8): `sync_gesture` only records a gesture begin/end as reported once `try_push` succeeded, so a full output buffer delays the event to the next block instead of dropping it.
+- **Host-change flag** (PR #9, open): host-side gain changes made on the main thread (inactive `flush`, state load) set a flag the audio thread takes, instead of the audio thread comparing `f32` values; the audio thread's own write-back after automation (`publish_gain_db`) sets none.
 
 ## Manual check (maintainer)
 

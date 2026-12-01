@@ -8,7 +8,7 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Last done
 
-**[[t-015-piano-model-file-v1|T-015]] done.** Piano model file **v1** (D1–D7 accepted): the spec on [[piano-model-file|Piano model file]] (mechanisms, structured manifest, tables, golden columns, the validation list; physical tables planned for v2); Julia `InstrumentsTraining.PianoModelFile` (`write_piano_model` validates before writing, `validate_piano_model`); Rust crate `crates/model-format` (`PianoModelV1`, `PianoGolden`, same checks, every rule tested with a broken fixture whose error message is checked, on both sides). `models/piano/salamander-c5/2026-12-01/` rewritten as v1; tensors equal v0's except `excite_db` beyond `n_partials`, now zero instead of −200 dB (found by the validation).
+**Plugin fixes from review merged** (no backlog task; recorded on [[t-003-cargo-workspace-and-first-clap-plugin|T-003]] under *Fixes after review*): PRs #6 (zero-velocity note-on is a note-off), #7 (state must be exactly five bytes), #8 (a gesture event the output buffer could not take is retried). All gates green incl. bundle + `clap-validator` (35/0/9). **Still open for the maintainer:** PR #9 (host-change flag; reviewed and fixed, ready to merge) and PR #10 (CI on GitHub Actions, part of T-021; when it merges update `AGENTS.md` "no CI yet", the T-021 row and this page). Before that: **[[t-015-piano-model-file-v1|T-015]] done** (piano model file v1, `crates/model-format`, salamander-c5 as v1).
 
 ## Next task
 
@@ -29,4 +29,5 @@ title: "Status — handover: what was last done and what comes next"
 - `Pkg.test()` loads Enzyme (first run precompiles for minutes; tests ~1 min). T-013's driver: `julia --project=training -t 4 training/scripts/t013_fit_one_note.jl` (~6 min).
 - For plots in a session: a Python venv in the scratchpad with matplotlib works (`python3 -m venv`, `pip install matplotlib`); nothing is installed globally.
 - The cloud VM (4 vCPU) is noisy: ±20 % on timings. Plugin gates only when Rust plugin code changes (bundle + `clap-validator`; GUI: `scripts/nix-develop-git.sh .#gui-test -c scripts/gui-smoke-test.sh`).
+- GitHub issues #1–#5 are titled literally `$1` (a script did not substitute the title); the real titles are in the PR bodies. Issue #11 (Julia ≥ 1.10 claims are stale; the code needs ≥ 1.11) is open without a PR.
 - The git remote reports that the repository moved to `DanielBoigk/Instruments`; pushes still work.
