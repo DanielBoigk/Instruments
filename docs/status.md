@@ -8,13 +8,13 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Last done
 
-**[[t-038-slow-tail-beyond-six-seconds|T-038]] done.** Following the maintainer's G5–G7, the envelope fit now has per-partial deviations of the decay rates (partials 1–8, curves over the key, penalised towards the law), and every window stops at the sample's measured fade-out. 39 of 119 samples had faded inside the old window. The G1 check passes: the level-weighted slow T60 of partials 1–8 agrees within 0.94–1.09 between the audio and envelope domains on 7 samples. Slow T60 at f0 (law): 30–36 s in the bass, 20–22 s in the middle; fundamentals 40–52 s in the low bass, 25 s at C4. Results in `training/results/salamander/t038_curves.toml`, `t038_keys.csv` with README; Piano 12 step 3 updated.
+**[[t-007-modal-reference-piano|T-007]] page written, no code yet.** The task holds seven real decisions (H1–H7): what the reference contains (measured modal stage 1 vs physical hammer/soundboard), how prompt + beating slow pair map onto the model file's string × polarisation axis with per-mic complex output gains (`partial.out_gain`), filling the 58 unsampled keys and in-between velocities, which amplitudes match T-038's rates (stage EB's per-sample parameters), a placeholder damper law (release fit split off as T-039), a draft model directory (`format_version = 0`) ahead of T-015, and the golden event list. Before that: [[t-038-slow-tail-beyond-six-seconds|T-038]] done (slow-tail curves with per-partial deviations).
 
 ## Next task
 
-**T-007: Piano M2, modal reference piano in Julia (offline render) and golden vectors.** It has no page yet: write it first (template, *Read for that*, *What*, *Done when*) and stop for review if it holds real decisions. It uses T-038's curves (laws + deviations), T-037's per-partial amplitudes and beats, and T-006's tuning and B curves.
+**T-007: Piano M2, modal reference piano** — **waits for the maintainer's answers to H1–H7** on its page; then implement as written there (tests first).
 
-- **Read for that:** [[piano-12-fitting-to-recordings|Piano 12]] (steps 1–3), the [[t-038-slow-tail-beyond-six-seconds|T-038 page]] (final fit), `training/results/salamander/README.md`, the [[piano-model-file|Piano model file]] page.
+- **Read for that:** the [[t-007-modal-reference-piano|T-007 page]] and its *Read for that*.
 
 ## Hints for the next session
 

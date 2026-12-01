@@ -16,7 +16,7 @@ The flow per task: **tests first** → implement until the gates are green (`car
 | [[t-004-julia-project-and-model-file-export\|T-004]] | Julia project in `training/` with the generic model-file export (safetensors + manifest + golden vectors) | julia | — | done |
 | T-005 | Golden-vector test in Rust; optional `ccall` parity test from Julia | rust, julia | T-003, T-004 | open |
 | [[t-006-per-note-analysis-of-salamander\|T-006]] | Piano M1: per-note analysis of Salamander in Julia: onset, $f_0$, $B$, two-slope decays with beat rates per partial, both mics; smoothed over the keyboard ([[piano-12-fitting-to-recordings\|Piano 12]] step 1 items 1–3, step 2); results committed (CC BY 4.0) | julia, piano | T-004, T-014 | done |
-| T-007 | Piano M2: modal reference piano in Julia (offline render), golden vectors | julia, piano | T-037 | open |
+| [[t-007-modal-reference-piano\|T-007]] | Piano M2: modal reference piano in Julia (offline render), golden vectors | julia, piano | T-037, T-038 | open (page written; decisions H1–H7 pending) |
 | T-008 | Piano M3: Rust engine stage 1 in `crates/dsp` (88 key states, complex one-pole strings, precomputed hammer, dampers, soundboard convolution, stretched tuning); golden-vector tests ([[piano-13-real-time-implementation\|Piano 13]]) | rust, piano | T-003, T-007, T-011, T-015, T-017 | open |
 | T-009 | Piano M3: the piano CLAP plugin with an egui GUI | rust, piano | T-008 | open |
 | T-010 | Piano M4/M5: coupled hammer, pedals, sympathetic resonance, noises, phantom partials; differentiable refinement and MAESTRO validation | julia, rust, piano | T-009 | open |
