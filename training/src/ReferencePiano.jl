@@ -12,12 +12,21 @@ one-pole in delta form (as `NoteFit.resonate!`, Piano 13) with one state shared 
 output channels.
 
 **Excitation and output.** A note-on adds the real excitation ``E(v)`` of each mode to its
-state (an impulse: nothing else of the key changes, so a struck key that still rings keeps
-ringing underneath); channel `c` hears ``\\operatorname{Re}(G_c z)``. ``E`` depends on the
+state (nothing else of the key changes, so a struck key that still rings keeps ringing
+underneath); channel `c` hears ``\\operatorname{Re}(G_c z)``. ``E`` depends on the
 velocity, ``G_c`` (a complex gain per mic, `out_gain`) does not: with one state per mode, the
 mic ratio cannot depend on how the mode was struck. The fitted per-mic amplitudes
 ``A_{L,c}`` of velocity layer ``L`` are factored as ``E_L |G_c|`` in dB (least squares, ``\\sum_c
 \\log|G_c| = 0``); the phase of ``G_c`` is the one of the reference layer (v8).
+
+**Hammer contact** (T-042): the strike is spread over the contact time ``T_c`` (`contact`,
+per layer and key, linear in velocity between the layers, held outside). The excitation goes
+into a **pending** state ``u`` that rings with the mode's own coefficient; at each sample of
+contact the mode takes a share of it, so that a single strike's state is
+``a\\,p^n\\,C(n/L)`` with ``L = T_c f_s`` and ``C(x) = x - \\sin(2\\pi x)/(2\\pi)``, the running
+integral of a Hann pulse: each mode rises to exactly the amplitude and phase an impulse gives,
+and after contact the output is the impulse's (T-042 D1, D2). See [`contact_share`](@ref).
+``T_c = 0`` is the impulse of format v1.
 
 **Velocity** (H3): ``E`` in dB linear in the MIDI velocity between the layers (`layer_vel`),
 held above the loudest, and the quietest layer times ``(v/v_1)^2`` in amplitude below it.
@@ -34,7 +43,8 @@ using ..KeyboardFit: KeyboardFit, JointConfig, nglobal, nper, joint_index
 
 export SampleFit, PianoTables, Event, expand, render_events, excitation_db, onset_s, joint_theta,
        sample_amplitudes, mode_freq, ON, OFF, PEDAL_DOWN, PEDAL_UP, piano_tensors, golden_events,
-       DAMPED_T60, FIRST_KEY, NKEYS, piano_manifest, golden_tensors
+       DAMPED_T60, FIRST_KEY, NKEYS, piano_manifest, golden_tensors, contact_s, contact_share,
+       hann_rise, with_contact
 
 const FIRST_KEY = 21
 const NKEYS = 88
@@ -146,7 +156,13 @@ struct PianoTables
     damped::Array{Float64,3}            # [K, S, P] rate with the damper down
     excite_db::Array{Float64,4}         # [V, K, S, P] excitation E in dB
     out_gain::Array{ComplexF64,4}       # [C, K, S, P] G_c
+    contact::Matrix{Float64}            # [V, K] hammer contact time T_c (s); 0 = impulse
 end
+
+"The tables `T` with the contact times `contact` [V, K] (s)."
+with_contact(T::PianoTables, contact::AbstractMatrix) =
+    PianoTables(T.fs_ref, T.layer_vel, T.layers, T.npart, T.has_damper, T.freq, T.decay, T.damped,
+                T.excite_db, T.out_gain, Matrix{Float64}(contact))
 
 nchannels(T::PianoTables) = size(T.out_gain, 1)
 pmax(T::PianoTables) = size(T.freq, 3)
@@ -324,7 +340,7 @@ function expand(samples::Vector{SampleFit}, C::Curves; layers = [4, 8, 12, 16],
         end
     end
     T = PianoTables(fs_ref, collect(Float64, layer_vel), collect(Int, layers), npart, has_damper, freq, decay, damped,
-                    excite, gain)
+                    excite, gain, zeros(V, K))
     return T, Dict(k => kf[k].resid for k in skeys)
 end
 
@@ -348,6 +364,45 @@ function excitation_db(T::PianoTables, key, vel)
     return (1 - w) .* E[j, i, :, :] .+ w .* E[j+1, i, :, :]
 end
 
+"""
+    contact_s(T, key, vel) -> T_c (s)
+
+The hammer contact time of MIDI `key` struck at MIDI velocity `vel`: linear in velocity
+between the layers, held below the first and above the last (T-042 D3).
+"""
+function contact_s(T::PianoTables, key, vel)
+    i = key - FIRST_KEY + 1
+    lv = T.layer_vel
+    vel <= lv[1] && return T.contact[1, i]
+    vel >= lv[end] && return T.contact[end, i]
+    j = findlast(<=(vel), lv)
+    w = (vel - lv[j]) / (lv[j+1] - lv[j])
+    return (1 - w) * T.contact[j, i] + w * T.contact[j+1, i]
+end
+
+"The running integral of a Hann pulse on [0, 1]: ``C(x) = x - \\sin(2\\pi x)/(2\\pi)``, clamped."
+hann_rise(x) = x <= 0 ? 0.0 : x >= 1 ? 1.0 : x - sinpi(2x) / (2π)
+
+"""
+    contact_share(k, L) -> r
+
+The share of the pending state a mode takes at contact step `k` (0-based: the update after
+the note-on's own sample) of a contact `L = T_c f_s` samples long:
+``r_k = 1 - C(1 - (k+1)/L) / C(1 - k/L)``, using ``1 - C(x) = C(1 - x)`` (no cancellation
+near the end). With ``z \\mathrel{+}= r_k u,\\ u \\mathrel{-}= r_k u`` after each sample's
+update, a strike's mode state is ``a\\,p^n\\,C(n/L)``. `r = 1` at the last step
+(`k + 1 ≥ L`), 0 after; `L ≤ 0` is the impulse (`r = 1` at once).
+"""
+function contact_share(k, L)
+    L <= 0 && return k == 0 ? 1.0 : 0.0
+    k >= L && return 0.0
+    k + 1 >= L && return 1.0
+    return 1 - hann_rise(1 - (k + 1) / L) / hann_rise(1 - k / L)
+end
+
+"Number of contact steps of a contact `L` samples long (the steps with `r > 0`)."
+contact_steps(L) = L <= 0 ? 1 : ceil(Int, L)
+
 # ---------------------------------------------------------------------------------------
 # Rendering
 
@@ -365,6 +420,10 @@ Event(t, kind, key = 0) = Event(t, kind, key, 0.0)
 mutable struct KeyState
     zr::Matrix{Float64}      # [S, P]
     zi::Matrix{Float64}
+    ur::Matrix{Float64}      # [S, P] pending state (T-042)
+    ui::Matrix{Float64}
+    k::Int                   # contact step (0 at the note-on)
+    L::Float64               # contact length in samples
     struck::Bool
     held::Bool
     damped::Bool
@@ -380,11 +439,15 @@ end
 function advance!(y, ks::KeyState, T::PianoTables, i, a, b, fs)
     nch = nchannels(T)
     rate = ks.damped ? T.damped : T.decay
+    nsteps = contact_steps(ks.L)
+    incontact = ks.k < nsteps
+    r = incontact ? [contact_share(ks.k + (t - a), ks.L) for t in a:b] : Float64[]
     @inbounds for n in 1:T.npart[i], s in 1:NCOMP
         f = T.freq[i, s, n]
         f < fs / 2 || continue
         cr, ci = coeff(rate[i, s, n], f, fs)
         zr = ks.zr[s, n]; zi = ks.zi[s, n]
+        ur = ks.ur[s, n]; ui = ks.ui[s, n]
         g = ntuple(c -> T.out_gain[min(c, nch), i, s, n], 2)
         for t in a:b
             for c in 1:nch
@@ -393,8 +456,21 @@ function advance!(y, ks::KeyState, T::PianoTables, i, a, b, fs)
             dr = cr * zr - ci * zi
             di = cr * zi + ci * zr
             zr += dr; zi += di
+            if incontact
+                vr = cr * ur - ci * ui
+                vi = cr * ui + ci * ur
+                ur += vr; ui += vi
+                q = r[t-a+1]
+                zr += q * ur; zi += q * ui
+                ur -= q * ur; ui -= q * ui
+            end
         end
         ks.zr[s, n] = zr; ks.zi[s, n] = zi
+        ks.ur[s, n] = ur; ks.ui[s, n] = ui
+    end
+    ks.k += b - a + 1
+    if incontact && ks.k >= nsteps          # contact over: nothing is pending
+        ks.ur .= 0; ks.ui .= 0
     end
     return nothing
 end
@@ -403,14 +479,16 @@ end
     render_events(T, events, nsamples; fs = T.fs_ref) -> y [nsamples, C]
 
 The reference piano: 88 key states, events applied at their sample (before its output), the
-states advanced in delta form between events. A note-on adds the excitation; a key is damped
+states advanced in delta form between events. A note-on adds the excitation to the pending
+state and (re)starts the hammer contact (a contact of 0 adds it at once); a key is damped
 while it has a damper, is not held and the pedal is up.
 """
 function render_events(T::PianoTables, events::AbstractVector{Event}, nsamples::Integer; fs = T.fs_ref)
     nch = nchannels(T)
     y = zeros(nsamples, nch)
     P = pmax(T)
-    st = [KeyState(zeros(NCOMP, P), zeros(NCOMP, P), false, false, false) for _ in 1:NKEYS]
+    st = [KeyState(zeros(NCOMP, P), zeros(NCOMP, P), zeros(NCOMP, P), zeros(NCOMP, P), 0, 0.0, false, false, false)
+          for _ in 1:NKEYS]
     pedal = false
     ev = sort(collect(events); by = e -> e.t, alg = Base.Sort.DEFAULT_STABLE)
     t = 0
@@ -422,8 +500,17 @@ function render_events(T::PianoTables, events::AbstractVector{Event}, nsamples::
                 i = e.key - FIRST_KEY + 1
                 E = excitation_db(T, e.key, e.vel)
                 ks = st[i]
-                for n in 1:T.npart[i], s in 1:NCOMP
-                    ks.zr[s, n] += exp10(E[s, n] / 20)
+                ks.L = contact_s(T, e.key, e.vel) * fs
+                if ks.L <= 0                                   # impulse (format v1)
+                    for n in 1:T.npart[i], s in 1:NCOMP
+                        ks.zr[s, n] += exp10(E[s, n] / 20)
+                    end
+                    ks.k = typemax(Int) ÷ 2
+                else                                           # a re-strike takes what is still pending along
+                    for n in 1:T.npart[i], s in 1:NCOMP
+                        ks.ur[s, n] += exp10(E[s, n] / 20)
+                    end
+                    ks.k = 0
                 end
                 ks.struck = true; ks.held = true
             elseif e.kind == OFF
@@ -491,7 +578,7 @@ function joint_theta(T::PianoTables, C::Curves, key, vel, t_on; fs = T.fs_ref, m
 end
 
 # ---------------------------------------------------------------------------------------
-# Export (H6): tensors of the model directory, format_version 0
+# Export (H6): tensors of the model directory, format_version 2 (T-042)
 
 """
     piano_tensors(T, C) -> Dict of tensors
@@ -500,7 +587,7 @@ The tables in the model file's layout (Piano model file page; K = 88, S = 3 comp
 P = `pmax`, C = channels, V = layers): `string.n_partials` [K, S] `u16`, `key.has_damper` [K]
 `u8`, `partial.freq_hz`, `partial.decay` [K, S, Q, P], `partial.damped_decay` [K, S, P],
 `partial.excite_db` [V, K, S, Q, P], `partial.out_gain` [C, K, S, Q, P, 2] (re, im),
-`velocity.layers` [V], and the curves at the 88 keys (`curve.<name>.knots`, `.values`).
+`velocity.layers` [V], `key.contact_s` [V, K] (T-042), and the curves at the 88 keys (`curve.<name>.knots`, `.values`).
 """
 function piano_tensors(T::PianoTables, C::Curves; extra_curves = Dict{String,Any}())
     K, S, P = size(T.freq)
@@ -521,6 +608,7 @@ function piano_tensors(T::PianoTables, C::Curves; extra_curves = Dict{String,Any
         "partial.excite_db" => E,
         "partial.out_gain" => G,
         "velocity.layers" => Float32.(T.layer_vel),
+        "key.contact_s" => Float32.(T.contact),
     )
     curves = Dict("cents_et" => k -> evalseg(C.tuning["cents_et"]["segments"], k),
                   "log10_B" => k -> evalseg(C.tuning["log10_B"]["segments"], k))
@@ -538,20 +626,20 @@ end
 """
     piano_manifest(T; name, model_version, channel_names, license, sources, fit, golden = nothing)
 
-The manifest of a v1 piano model file (T-015, `InstrumentsTraining.PianoModelFile`) for the
+The manifest of a v2 piano model file (T-015, `InstrumentsTraining.PianoModelFile`) for the
 tables `T`; `golden` is the `[golden]` table when a golden file is written.
 """
 function piano_manifest(T::PianoTables; name, model_version, channel_names, license, sources, fit,
         golden = nothing, damper = Dict("placeholder" => true, "damped_t60_s" => DAMPED_T60))
     m = Dict{String,Any}(
-        "format" => "piano-modal", "format_version" => 1, "model" => "measured-modal",
+        "format" => "piano-modal", "format_version" => 2, "model" => "measured-modal",
         "name" => name, "model_version" => model_version, "units" => "SI",
         "reference_rate_hz" => round(Int, T.fs_ref),
         "keys" => Dict("first_midi" => FIRST_KEY, "count" => NKEYS),
         "max_strings" => NCOMP, "polarisations" => 1, "max_partials" => pmax(T),
         "velocity_layers" => length(T.layer_vel),
         "channels" => nchannels(T), "channel_names" => channel_names, "components" => COMPONENTS,
-        "excitation" => Dict("kind" => "impulse", "below_first_layer_db_per_decade" => BELOW_FIRST_DB_PER_DECADE),
+        "excitation" => Dict("kind" => "hann_contact", "below_first_layer_db_per_decade" => BELOW_FIRST_DB_PER_DECADE),
         "output" => Dict("kind" => "re_complex_gain"),
         "damper" => damper,
         "license" => license, "sources" => sources, "fit" => fit)
@@ -559,7 +647,7 @@ function piano_manifest(T::PianoTables; name, model_version, channel_names, lice
     return m
 end
 
-"The golden tensors of a v1 piano model file: the events in columns and the output [N, C]."
+"The golden tensors of a piano model file: the events in columns and the output [N, C]."
 golden_tensors(events::AbstractVector{Event}, y::AbstractMatrix) = Dict{String,Array}(
     "events.sample" => UInt32[e.t for e in events], "events.kind" => UInt8[e.kind for e in events],
     "events.key" => UInt8[e.key for e in events], "events.velocity" => Float32[e.vel for e in events],
@@ -585,6 +673,11 @@ function golden_events(fs = 48000)
         Event(s(1.00), OFF, 60),                # release with the pedal up
         Event(s(1.10), OFF, 100),               # no damper: rings on
         Event(s(1.20), ON, 33, 64.0),           # A1
+        # T-042: within the hammer contact (1–5 ms, 48–240 samples at 48 kHz)
+        Event(s(1.30), ON, 72, 70.0),           # C5 …
+        Event(s(1.30) + 40, ON, 72, 110.0),     # … struck again 40 samples later, still in contact
+        Event(s(1.40), ON, 50, 90.0),           # D3 …
+        Event(s(1.40) + 30, OFF, 50),           # … released in contact, pedal up: damps at once
         Event(s(1.50), PEDAL_DOWN),
         Event(s(1.60), OFF, 33),                # held by the pedal
         Event(s(1.80), PEDAL_UP),               # A1 damps

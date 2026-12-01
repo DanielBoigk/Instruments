@@ -51,7 +51,7 @@ Code: `training/src/ReferencePiano.jl` (submodule `InstrumentsTraining.Reference
 
 Per partial keeps each layer's balance of prompt, slow and partner as v8 has it. That matters because 9 % of the strong bass partials are **near-cancelling** pairs in the fits (the largest component 2–10× the partial's sum at the onset): factoring them per component broke the cancellation and gave peaks up to 24. Physically it is the natural split too: the hammer excites a partial, and how that splits into components and reaches each mic belongs to the string and the soundboard.
 
-**The onset gate is not in the reference** (H1's impulse): every mode starts at full amplitude at the note-on, where the fits had a rise of τ = 0.002–8 ms per mic and the later mic's onset up to 10 ms after the earlier one. The reference starts both mics at the earlier onset.
+**The onset gate is not in the reference** (H1's impulse): every mode starts at full amplitude at the note-on, where the fits had a rise of τ = 0.002–8 ms per mic and the later mic's onset up to 10 ms after the earlier one. The reference starts both mics at the earlier onset. Every note therefore clicks; [[t-042-hammer-contact-onset|T-042]] replaces the impulse by a hammer contact (format v2).
 
 **Check against the recordings** (`check`, 119 samples in 1 min; medians over layers; envelope error as T-038's, the STFT loss as T-037's on its 6 s windows):
 

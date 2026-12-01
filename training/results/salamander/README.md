@@ -199,3 +199,30 @@ strongest partial.
 **t039_samples.csv** — one row per sample and mic: `onset_s` (damping onset in the file, from
 both mics), `slope_db_per_s` (broadband, after the onset), `residual_1s_db` (broadband level
 1 s after the onset relative to it), `residual_slope_db_per_s` (0.6–1.4 s after the onset).
+
+## T-042 — hammer contact (t042_rise.csv, t042_check.csv)
+
+Written by `training/scripts/t042_contact.jl` (needs the samples; ~1 min each):
+
+```sh
+julia --project=training -t 4 training/scripts/t042_contact.jl measure
+julia --project=training -t 4 training/scripts/t042_contact.jl check
+```
+
+**t042_rise.csv** — D3 (a)'s measurement, one row per sample and mic: the onset rise of the
+recording (`rec_t30_ms`, `rec_t50_ms`, `rec_t90_ms`: from the 10 % point to the 30, 50, 90 %
+points of the amplitude envelope of the signal high-passed at 500 Hz and smoothed over 0.5 ms,
+relative to its peak within 30 ms of the onset), the same 10→50 % time of the reference struck
+by an impulse (`impulse_t50_ms`), and the contact time at which the reference's 10→50 % time
+equals the recording's (`contact_ms`, NaN if no contact up to 10 ms reaches it). The two mics
+of one sample disagree by a median factor of 2–3, and in the bass the build-up takes ~10 ms:
+the measurement sees the soundboard and the room, not the hammer, so the model uses D3's
+fallback law (T-042 page).
+
+**t042_check.csv** — the reference with contact (model `2026-12-02`) against the impulse, one
+row per sample (its key and layer velocity): `contact_ms`; `attack_shift_db` (T-007's attack
+level, contact − impulse, through `partial_envelopes`); `first_impulse`, `first_contact` (the
+note's first sample as a share of its peak); `step_impulse`, `step_contact`, `step_recording`
+(the largest sample-to-sample step from silence to the end of the contact time against the
+largest after it, to 300 ms; the recording's from its onset).
+

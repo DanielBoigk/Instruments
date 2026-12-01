@@ -164,8 +164,62 @@ onset_sample(θ) = round(Int, ReferencePiano.onset_s(θ) * 48000)
         end
     end
 
+    @testset "hammer contact (T-042)" begin
+        @test hann_rise(0.0) == 0 && hann_rise(1.0) == 1 && hann_rise(0.5) ≈ 0.5
+        @test isapprox(hann_rise(0.2589), 0.1; atol = 1e-3) && isapprox(hann_rise(0.7411), 0.9; atol = 1e-3)   # 10–90 % in 0.48 T_c
+        # the shares reproduce C: the pending part after step k is 1 − C((k+1)/L)
+        for L in (1.0, 7.3, 48.0, 96.5)
+            rem = 1.0
+            for k in 0:ceil(Int, L) + 2
+                rem *= 1 - contact_share(k, L)
+                @test rem ≈ 1 - hann_rise((k + 1) / L) atol = 1e-12
+            end
+        end
+        cont = [0.004 - 0.00002 * (i - 1) + 0.0005 * (4 - v) for v in 1:4, i in 1:88]
+        Tc = with_contact(T, cont)
+        @test contact_s(Tc, 60, LVEL[2]) == cont[2, 40]
+        @test contact_s(Tc, 60, (LVEL[2] + LVEL[3]) / 2) ≈ (cont[2, 40] + cont[3, 40]) / 2
+        @test contact_s(Tc, 60, 10.0) == cont[1, 40] && contact_s(Tc, 60, 127.0) == cont[4, 40]
+
+        # one strike: every mode of the key rises along C, so the output is the impulse's times C
+        for (key, vel, fs) in ((60, 70.0, 48000.0), (93, 110.0, 44100.0), (21, 30.0, 48000.0))
+            t0 = 37
+            y0 = render_events(T, [Event(t0, ON, key, vel)], 3000; fs)
+            y = render_events(Tc, [Event(t0, ON, key, vel)], 3000; fs)
+            L = contact_s(Tc, key, vel) * fs
+            g = [hann_rise((t - 1 - t0) / L) for t in 1:3000]
+            @test maximum(abs.(y .- g .* y0)) < 1e-12 * maximum(abs, y0)
+            @test y[t0+1, :] == [0.0, 0.0]                                   # silent at the note-on
+            @test y[t0+ceil(Int, L)+1:end, :] ≈ y0[t0+ceil(Int, L)+1:end, :] rtol = 1e-12
+        end
+
+        # a re-strike inside the contact: what is still pending follows the new pulse
+        t1 = 37 + 60
+        ya = render_events(T, [Event(37, ON, 60, 70.0)], 3000)
+        yb = render_events(T, [Event(t1, ON, 60, 110.0)], 3000)
+        y = render_events(Tc, [Event(37, ON, 60, 70.0), Event(t1, ON, 60, 110.0)], 3000)
+        L1 = contact_s(Tc, 60, 70.0) * 48000; L2 = contact_s(Tc, 60, 110.0) * 48000
+        @test t1 - 37 < L1
+        c1 = hann_rise((t1 - 37) / L1)
+        yc = [t - 1 < t1 ? hann_rise((t - 1 - 37) / L1) * ya[t, c] :
+              c1 * ya[t, c] + hann_rise((t - 1 - t1) / L2) * ((1 - c1) * ya[t, c] + yb[t, c]) for t in 1:3000, c in 1:2]
+        @test maximum(abs.(y .- yc)) < 1e-12 * maximum(abs, yc)
+
+        # a release during the contact damps both parts, without a step
+        fs = 48000
+        held = render_events(Tc, [Event(0, ON, 60, 80.0)], 4000)
+        off = render_events(Tc, [Event(0, ON, 60, 80.0), Event(50, OFF, 60)], 4000)
+        @test off[1:50, :] == held[1:50, :]
+        steps(y, r) = maximum(abs.(diff(y[r, 1])))
+        Lr = contact_s(Tc, 60, 80.0) * fs
+        @test steps(off, 1:ceil(Int, Lr)) <= steps(held, ceil(Int, Lr):4000)
+        @test sum(abs2, off[2000:end, :]) < sum(abs2, held[2000:end, :])
+    end
+
     @testset "export and golden vectors" begin
+        T = with_contact(T, fill(0.002, 4, 88))
         d = piano_tensors(T, C)
+        @test d["key.contact_s"] == fill(0.002f0, 4, 88)
         @test size(d["partial.freq_hz"]) == (88, 3, 1, 5)
         @test size(d["partial.excite_db"]) == (4, 88, 3, 1, 5)
         @test size(d["partial.out_gain"]) == (2, 88, 3, 1, 5, 2)
@@ -181,7 +235,8 @@ onset_sample(θ) = round(Int, ReferencePiano.onset_s(θ) * 48000)
                                            "block_sizes" => [1, 64, 513]))
         write_piano_model(dir; tensors = d, manifest = man, golden = golden_tensors(ev, y))
         r = validate_piano_model(dir)
-        @test r.manifest["format_version"] == 1
+        @test r.manifest["format_version"] == 2
+        @test r.manifest["excitation"]["kind"] == "hann_contact"
         @test r.tensors["partial.out_gain"] == d["partial.out_gain"]
         @test r.golden["events.sample"] == UInt32[e.t for e in ev]
         @test r.golden["events.velocity"] == Float32[e.vel for e in ev]

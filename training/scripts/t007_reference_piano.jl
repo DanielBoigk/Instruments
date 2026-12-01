@@ -22,7 +22,7 @@ using SHA: sha256
 
 const OUT7 = joinpath(ROOT, "data", "t007")
 const PARTIALS38 = joinpath(T006, "t038_partials.csv")
-const MODEL_VERSION = "2026-12-01-r2"           # r2: T-039's fitted dampers
+const MODEL_VERSION = "2026-12-02"              # format v2: T-042's hammer contact (r2: T-039's fitted dampers)
 const MODEL_DIR = joinpath(ROOT, "models", "piano", "salamander-c5", MODEL_VERSION)
 const LAYER_VEL = [40.0, 60.5, 92.5, 124.0]        # H3: middle of each layer's MIDI range (SFZ)
 const FS = 48000
@@ -88,9 +88,29 @@ end
 const DAMPER_LAW = joinpath(T006, "t039_damper.toml")
 damper_law() = isfile(DAMPER_LAW) ? DamperLaw(TOML.parsefile(DAMPER_LAW)) : nothing
 
-function build_tables(samples = load_samples38(), C = curves(); law = damper_law())
+# T-042 D3: hammer contact time. The recordings do not resolve it (`t042_contact.jl measure`: the
+# onset build-up at the mics is the soundboard's and the room's, the two mics disagree by up to
+# 6×), so every key takes D3's fallback law: 4 ms at A0 to 1 ms at C8, log-linear over the keys,
+# ×1.3 at the quietest layer to ×0.8 at the loudest (log-linear in velocity), clamped to 0.3–5 ms.
+const CONTACT_A0_S = 0.004
+const CONTACT_C8_S = 0.001
+const CONTACT_SOFT, CONTACT_HARD = 1.3, 0.8
+const CONTACT_RANGE_S = (0.0003, 0.005)
+
+"Contact time (s) of MIDI `key` at MIDI velocity `vel` (T-042 D3 (b))."
+function contact_law(key, vel)
+    t = CONTACT_A0_S * (CONTACT_C8_S / CONTACT_A0_S)^((key - 21) / 87)
+    w = clamp((vel - LAYER_VEL[1]) / (LAYER_VEL[end] - LAYER_VEL[1]), 0, 1)
+    return clamp(t * CONTACT_SOFT * (CONTACT_HARD / CONTACT_SOFT)^w, CONTACT_RANGE_S...)
+end
+
+"The contact table [V, K] at the layers' velocities, rounded to `Float32` as the model file holds it."
+contact_table() = [Float64(Float32(contact_law(k, v))) for v in LAYER_VEL, k in FIRST_KEY:FIRST_KEY+87]
+
+function build_tables(samples = load_samples38(), C = curves(); law = damper_law(), contact = true)
     rate = law === nothing ? nothing : (k, f) -> damper_rate(law, k, f)
-    return expand(samples, C; layers = LAYERS, layer_vel = LAYER_VEL, fs_ref = FS, damped_rate = rate)
+    T, resid = expand(samples, C; layers = LAYERS, layer_vel = LAYER_VEL, fs_ref = FS, damped_rate = rate)
+    return (contact ? with_contact(T, contact_table()) : T), resid
 end
 
 "The damper law's a and b at every key (`curve.damper_a`, `curve.damper_b` in the model file)."
@@ -134,7 +154,7 @@ function manifest(T)
                         "url" => "https://sfzinstruments.github.io/pianos/salamander",
                         "sha256" => "ae30854d2cb686f81dbfae3c0475173838b0053454feb28df0ec425fdc64ad1e",
                         "attribution" => "Salamander Grand Piano V3 by Alexander Holm (CC BY 3.0)")],
-        fit = Dict("commit" => git_commit(), "tasks" => ["T-006", "T-037", "T-038", "T-007", "T-039"],
+        fit = Dict("commit" => git_commit(), "tasks" => ["T-006", "T-037", "T-038", "T-007", "T-039", "T-042"],
                    "julia_manifest_sha256" => file_sha(joinpath(ROOT, "training", "Manifest.toml"))),
         golden = Dict("rate_hz" => FS, "seconds" => GOLDEN_SECONDS, "max_abs_error_rel_peak" => 1e-4,
                       "block_sizes" => [1, 64, 513]),

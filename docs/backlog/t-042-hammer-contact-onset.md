@@ -3,7 +3,7 @@ title: "T-042 — Hammer contact at the onset: spread each strike over the conta
 ---
 # T-042 — Hammer contact at the onset: spread each strike over the contact time instead of an impulse, so notes stop clicking
 
-**Status:** open — D1–D6 proposed, awaiting the maintainer · **Area:** julia, rust, piano · **Depends on:** T-007, T-008, T-009
+**Status:** in progress — D1–D6 accepted (maintainer, Dec 2026); Julia part done, Rust part next · **Area:** julia, rust, piano · **Depends on:** T-007, T-008, T-009
 
 **Read for that:** [[piano-05-the-hammer|Piano 05]] (contact time, the pulse as a low-pass, *precomputed excitation*), [[piano-model-file|Piano model file]] (v1: excitation, validation, the format-version rule), [[t-007-modal-reference-piano|T-007]] (H1's impulse; *the onset gate is not in the reference*; the attack-level check), [[t-008-rust-engine-stage-1|T-008]] (*Outcome*: `CoeffSet`, `Bank`, the kernel), [[t-040-demo-renders|T-040]] (refreshing the demos), `training/src/ReferencePiano.jl` (`render_events`, `advance!`), `crates/dsp/src/piano/{engine,resonator,coeffs}.rs`.
 
@@ -41,7 +41,7 @@ The model's excitation $E$ and gains $G_c$ were fitted to the recordings' partia
 5. **Rust engine:** `PianoEngine` implements the same (D5); the plugin compiles in the new model.
 6. **Pages:** [[piano-model-file|Piano model file]] (v2), [[piano-13-real-time-implementation|Piano 13]] (what exists), [[t-007-modal-reference-piano|T-007]] gets a pointer here; demo renders refreshed (T-040).
 
-## Decisions
+## Decisions (accepted as proposed)
 
 | | Question | Options | Proposal |
 | --- | --- | --- | --- |
@@ -51,6 +51,36 @@ The model's excitation $E$ and gains $G_c$ were fitted to the recordings' partia
 | **D4** | Where $T_c$ lives | (a) **in the model file**: format **v2** = v1 + `[excitation] kind = "hann_contact"` + `key.contact_s` [V, K] `f32` (positive, ≤ 10 ms); Rust reads v2 only, as the page's rule says (one supported version), and the committed model is rebuilt as `models/piano/salamander-c5/<date>/` with `MODEL_VERSION` bumped; (b) as constants of the engine and the reference (the model file unchanged) | **(a)**: $T_c$ is fitted from the recordings, so it is model data, and Julia and Rust must agree on it through the file, not through two copies of a law |
 | **D5** | How the engine runs the contact | (a) **pending state:** a second complex state per mode, `ur`/`ui` in the `Bank`, advanced with the same coefficient (free or damped) as $z$; per key a contact counter and length; keys in contact go through an **attack variant of the pulp kernel** (two states per mode, the share $\Delta C_n$ per sample computed once per sample per key: one `sin`), all other keys through today's kernel unchanged; a **re-strike during contact** adds to $u$ and restarts the counter (the first strike's remainder follows the new pulse; no step); a **release** during contact uses the damped coefficient for both states; the activity bound includes $u$; (b) as (a), but keys in contact run the scalar reference loop (simpler; slower for chords) | **(a)**, with the scalar version as the test oracle, as T-008 did. Cost: about 2× per mode, for 1–5 ms per strike; the chord benchmark below decides whether that matters |
 | **D6** | Golden vectors and the order of work | (a) **Julia first:** reference, $T_c$ fit, model v2 and golden vectors (the existing event list plus a re-strike inside the contact and a release during the contact), then Rust against them; tolerance unchanged (1e-4 of the peak at block sizes 1, 64, 513); (b) Rust first with constants, Julia after | **(a)**: the golden vectors stay the contract between the two; Rust never defines what the piano sounds like |
+
+## Julia part (done)
+
+**Code.** `ReferencePiano` (`training/src/ReferencePiano.jl`): `PianoTables.contact` [V, K], `with_contact`, `contact_s(T, key, vel)`, `hann_rise` ($C$), `contact_share(k, L)` ($r_k$); `KeyState` holds the pending state `ur`/`ui`, the contact step and length; `advance!` and `render_events` run the contact (a contact of 0 is v1's impulse); `piano_tensors`/`piano_manifest` write format v2. `PianoModelFile` accepts v2 only (`key.contact_s` in (0, 10 ms], `excitation.kind = "hann_contact"`). The exact recurrence is on the [[piano-model-file|Piano model file]] page, so Rust can follow it. `golden_events` gains four events: C5 struck again 40 samples into its contact, D3 released 30 samples into its contact with the pedal up (23 events). Model `models/piano/salamander-c5/2026-12-02/` (`t007_reference_piano.jl build`, `MODEL_VERSION`); Rust still reads `2026-12-01-r2` until the Rust part.
+
+**Tests** (`training/test/referencepiano.jl`, *hammer contact*; `pianomodelfile.jl`): the shares reproduce $1 - C$ to 1e-12 for fractional and whole $L$; a single strike at three keys and two rates equals the impulse's output times $C$ (1e-12 of the peak), silent at the note-on, identical after the contact; a re-strike inside the contact equals its closed form (the first strike's remainder follows the new pulse); a release during contact has no step larger than the held note's after contact; v1, the impulse kind, and a missing, misshapen, zero, too long or NaN `key.contact_s` are refused.
+
+**D3: the recordings do not resolve the contact.** `t042_contact.jl measure` (`training/results/salamander/t042_rise.csv`): the 10–90 % rise of the recordings' broadband envelope is 2–23 ms (the whole radiated sound builds up after the hammer has left), so the measure became the **10→50 %** rise of the envelope high-passed at 500 Hz, matched through the same analysis on the reference (the contact at which the reference's rise equals the recording's):
+
+| keys | 10→50 % rise of the recording (ms, median) | contact that matches it (ms): median [q25, q75] (reached / measured) | ratio of the two mics' contacts (median) |
+| --- | --- | --- | --- |
+| A0–B1 | 10.0 | 0.5 [0.4, 1.2] (3 / 38) | — |
+| C2–F#3 | 4.4 | 5.1 [1.6, 7.6] (33 / 56) | 2.2 |
+| A3–F#5 | 3.5 | 1.9 [1.2, 2.8] (30 / 64) | 3.0 |
+| A5–F#6 | 0.9 | 2.8 [1.5, 3.5] (31 / 32) | 2.2 |
+| A6–C8 | 1.6 | 3.2 [2.1, 4.4] (30 / 48) | 2.0 |
+
+The two mics of one sample disagree by a factor of 2–3 (F#3: 1.6 ms on one, 9.4 ms on the other, in every layer), the bass's build-up (~10 ms) is longer than any contact reaches, and no velocity trend shows. What the mics record at the onset is the soundboard's and the room's build-up, not the hammer; every key is "unreliable" by D3's rule, so **D3 (b) applies to all keys**: 4 ms at A0 to 1 ms at C8 (log-linear over the keys), ×1.3 at the quietest layer to ×0.8 at the loudest (log-linear in velocity), clamped to 0.3–5 ms (`contact_law` in `t007_reference_piano.jl`; 0.8–5.0 ms over the table). D3's check (rise within 30 % of the recordings') is replaced by the onset check below. The middle and treble medians (2–3 ms) suggest the treble's contact may be longer than the law's 1 ms; that is for the listening test, and for T-035/T-010, which model the hammer.
+
+**Check** (`t042_contact.jl check`, `t042_check.csv`; 119 samples, each at its key and layer velocity):
+
+| keys | contact (ms) | first sample, share of the note's peak: impulse / contact (median [max]) | largest step from silence to the end of contact ÷ largest after it: impulse / contact / recording (median) | attack level shift, contact − impulse (dB) |
+| --- | --- | --- | --- | --- |
+| A0–B1 | 2.6–5.0 | 49 % [70] / 0 % | 11.1 / 0.48 / 0.12 | 0.00 |
+| C2–F#3 | 1.9–4.1 | 63 % [85] / 0 % | 8.3 / 0.64 / 0.09 | 0.00 |
+| A3–F#5 | 1.3–2.9 | 68 % [99] / 0 % | 6.4 / 0.72 / 0.01 | 0.00 |
+| A5–F#6 | 1.1–2.0 | 72 % [96] / 0 % | 3.6 / 0.79 / 0.01 | 0.00 |
+| A6–C8 | 0.8–1.7 | 53 % [95] / 0 % | 1.7 / 0.94 / 0.00 | 0.00 |
+
+The step at the onset (the click) falls below the note's own later steps everywhere; T-007's attack level (each partial's peak in the first 0.5 s) does not move (|shift| < 0.005 dB), so the attack-level table of T-007 stands. The golden output of `2026-12-02` equals `2026-12-01-r2`'s exactly from the end of each contact on. The recordings start more gently still (ratio 0.00–0.12): their attack builds up over several ms at the mics.
 
 ## Done when
 

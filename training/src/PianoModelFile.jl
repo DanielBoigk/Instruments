@@ -1,8 +1,9 @@
 """
     PianoModelFile
 
-The piano model file, `format = "piano-modal"`, `format_version = 1`, `model = "measured-modal"`
-(T-015; spec on docs/architecture/piano-model-file.md). [`write_piano_model`](@ref) validates and
+The piano model file, `format = "piano-modal"`, `format_version = 2`, `model = "measured-modal"`
+(T-015; v2 adds the hammer contact of T-042: `excitation.kind = "hann_contact"` and
+`key.contact_s`; spec on docs/architecture/piano-model-file.md). Only v2 is accepted. [`write_piano_model`](@ref) validates and
 writes a directory through `write_model`; [`validate_piano_model`](@ref) checks one on disk. The
 Rust reader (`crates/model-format`) applies the same rules; keep the two lists equal.
 
@@ -17,7 +18,8 @@ using ..InstrumentsTraining: write_model, read_model, tensor_list, DTYPE_NAMES
 export write_piano_model, validate_piano_model, validate_piano, PIANO_FORMAT_VERSION
 
 const PIANO_FORMAT = "piano-modal"
-const PIANO_FORMAT_VERSION = 1
+const PIANO_FORMAT_VERSION = 2
+const MAX_CONTACT_S = 0.010
 const PIANO_MODEL_KIND = "measured-modal"
 const FIRST_MIDI = 21
 const NKEYS = 88
@@ -43,7 +45,7 @@ const SOURCE_FIELDS = Dict("name" => true, "license" => true, "author" => false,
 
 const ON, OFF, PEDAL_DOWN, PEDAL_UP = 1, 2, 3, 4
 
-invalid(msg) = throw(ArgumentError("piano model v1: " * msg))
+invalid(msg) = throw(ArgumentError("piano model v$PIANO_FORMAT_VERSION: " * msg))
 
 function check_fields(d, spec, where)
     d isa AbstractDict || invalid("`$where` must be a table")
@@ -61,7 +63,7 @@ posreal(x) = num(x) && isfinite(x) && x > 0
 str(x) = x isa AbstractString && !isempty(strip(x))
 strings(x, n) = x isa AbstractVector && length(x) == n && all(str, x)
 
-function check_manifest_v1(m)
+function check_manifest(m)
     check_fields(m, TOP_FIELDS, "manifest")
     for (k, spec) in SUB_FIELDS
         haskey(m, k) && check_fields(m[k], spec, k)
@@ -80,7 +82,7 @@ function check_manifest_v1(m)
     end
     strings(m["channel_names"], m["channels"]) || invalid("channel_names must name each of the `channels`")
     strings(m["components"], m["max_strings"]) || invalid("components must name each of the `max_strings`")
-    m["excitation"]["kind"] == "impulse" || invalid("excitation.kind must be \"impulse\"")
+    m["excitation"]["kind"] == "hann_contact" || invalid("excitation.kind must be \"hann_contact\"")
     x = m["excitation"]["below_first_layer_db_per_decade"]
     num(x) && isfinite(x) && x >= 0 || invalid("excitation.below_first_layer_db_per_decade must be finite and ≥ 0")
     m["output"]["kind"] == "re_complex_gain" || invalid("output.kind must be \"re_complex_gain\"")
@@ -106,7 +108,7 @@ function check_manifest_v1(m)
     end
 end
 
-"The tensors v1 expects (besides `curve.*`): name => (eltype, Julia shape)."
+"The tensors v2 expects (besides `curve.*`): name => (eltype, Julia shape)."
 function expected_tensors(m)
     K, S, Q, P = NKEYS, m["max_strings"], m["polarisations"], m["max_partials"]
     V, C = m["velocity_layers"], m["channels"]
@@ -118,7 +120,8 @@ function expected_tensors(m)
         "partial.damped_decay" => (Float32, (K, S, P)),
         "partial.excite_db" => (Float32, (V, K, S, Q, P)),
         "partial.out_gain" => (Float32, (C, K, S, Q, P, 2)),
-        "velocity.layers" => (Float32, (V,)))
+        "velocity.layers" => (Float32, (V,)),
+        "key.contact_s" => (Float32, (V, K)))
 end
 
 curve_part(name) = (m = match(r"^curve\.([A-Za-z0-9_]+)\.(knots|values)$", name); m === nothing ? nothing : (m[1], m[2]))
@@ -179,6 +182,8 @@ function check_values(m, t)
     end
     L = t["velocity.layers"]
     all(v -> 0 < v <= 127, L) && all(diff(L) .> 0) || invalid("velocity.layers must increase strictly within (0, 127]")
+    all(x -> isfinite(x) && 0 < x <= MAX_CONTACT_S, t["key.contact_s"]) ||
+        invalid("key.contact_s must be in (0, $MAX_CONTACT_S] s")
 end
 
 function check_golden(m, g)
@@ -212,11 +217,11 @@ end
 """
     validate_piano(manifest, tensors, golden = nothing)
 
-Check a v1 piano model (manifest with its `[tensors]` table, model tensors, optional golden
+Check a v2 piano model (manifest with its `[tensors]` table, model tensors, optional golden
 tensors) against the format; throws `ArgumentError` on the first violation.
 """
 function validate_piano(manifest, tensors, golden = nothing)
-    check_manifest_v1(manifest)
+    check_manifest(manifest)
     check_structure(manifest, tensors)
     check_values(manifest, tensors)
     golden === nothing ? (haskey(manifest, "golden") && invalid("[golden] table without golden.safetensors")) :
@@ -227,7 +232,7 @@ end
 """
     write_piano_model(dir; tensors, manifest, golden = nothing)
 
-Validate and write a v1 piano model directory. `manifest` is without `[tensors]`
+Validate and write a v2 piano model directory. `manifest` is without `[tensors]`
 (generated); `golden` holds `events.sample` (U32, 0-based), `events.kind` (U8: 1 note-on,
 2 note-off, 3 pedal down, 4 pedal up), `events.key` (U8, MIDI; 0 for pedal events),
 `events.velocity` (F32) and `output` [N, C] (F32). Nothing is written if a check fails.
@@ -243,7 +248,7 @@ end
 """
     validate_piano_model(dir) -> (; tensors, manifest, golden)
 
-Read a model directory and validate it as a v1 piano model (also that the manifest's
+Read a model directory and validate it as a v2 piano model (also that the manifest's
 `[tensors]` table equals the file's header); throws `ArgumentError` if it fails.
 """
 function validate_piano_model(dir::AbstractString)
