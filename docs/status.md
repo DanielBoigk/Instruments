@@ -8,17 +8,17 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Last done
 
-**[[t-041-piano-review-fixes|T-041]] done:** addressed note releases and chokes, zero-velocity CLAP strikes, idle Gain updates, editor visibility, and allocation-free rendering after cloning. The changes cover GitHub issues #12–#16. The fitted damper model remains in `models/piano/salamander-c5/2026-12-01-r2/` ([[t-039-release-fit|T-039]]).
+**[[t-041-piano-review-fixes|T-041]] merged** (PR #17, rebased onto `main`; closes issues #12–#16: choke/wildcard release addressing, zero-velocity CLAP note-on, idle Gain flush, editor show/hide, allocation-free render after clone). All gates green; clap-validator 35/0/9; GUI smoke test passes.
 
-**[[t-040-demo-renders|T-040]] done:** `cargo xtask render-demos` renders the demo set of `demos/midi/` (4 public-domain Mutopia pieces + 3 written in the repo: boogie, ballad/jazz voicings, a velocity/register test) through `PianoEngine` with the plugin's compiled-in model, 48 kHz, 64-sample blocks, fixed gain −6 dB, to WAV + Ogg Vorbis q 6 in `target/demos/` (3.6 s of rendering, 26 s with encoding). `scripts/publish-demos.sh` force-pushes them to the `listening` branch (`demos/current/` + `demos/previous/`, one commit). Sources and licences in `demos/README.md`, refreshes in `demos/CHANGES.md`. New crate `crates/demos` (midly 0.5), `vorbis-tools` in the flake; `instruments_piano::model` is public. All gates green; clap-validator 35/0/9.
+**[[t-042-hammer-contact-onset|T-042]] page written** after the maintainer's listening to the T-040 demos: they sound like a piano, but every note clicks. Cause measured: v1's impulse excitation puts up to 99 % of a note's peak into its first sample (A4), 7–17× the largest later step in the middle register.
 
 ## Next task
 
-**[[t-016-parameter-changes-and-coefficient-swap|T-016]]**: the page is written, **D1–D7 await the maintainer** (no code before they accept). Proposed: *Sustain* and *A4* as the first recompute-class controls; mode states split out of `Bank`; `rtrb` rings carry `Box<CoeffSet>` both ways; a polling worker thread per engine (5 ms); swap at the start of `render`, no crossfade; layout changes (model switch, quality levels) only written down; parameter ids 2 and 3, state version 2.
+**[[t-042-hammer-contact-onset|T-042]]** (the maintainer chose the hammer-pulse route over a plain onset gate): **D1–D6 await the maintainer**, no code before they accept. Proposed: each mode rises along a Hann pulse's running integral to its fitted amplitude and phase over the contact time (a physical pulse on top of the fit would filter it twice: Hann 2 ms is −73 dB at 1 kHz); $T_c$ per key and layer measured from the recordings' onset rise; model format v2 with `key.contact_s`; a pending state per mode and an attack kernel in the engine; Julia reference and golden vectors first.
 
-- **Read for that:** [[t-016-parameter-changes-and-coefficient-swap|T-016]], [[piano-13-real-time-implementation|Piano 13]] (*Changing parameters while playing*), [[t-008-rust-engine-stage-1|T-008]], [[t-009-piano-clap-plugin|T-009]], [[plugin-formats|Plugin formats]].
-- A full `prepare` (7,904 modes) takes 0.37 ms in release: recompute cost is not the issue.
-- Also open: the manual DAW checks of T-003 and T-009; the maintainer listening to the first demo renders (T-040).
+- **Read for that:** [[t-042-hammer-contact-onset|T-042]], [[piano-05-the-hammer|Piano 05]], [[piano-model-file|Piano model file]], [[t-007-modal-reference-piano|T-007]], [[t-008-rust-engine-stage-1|T-008]], `training/src/ReferencePiano.jl`.
+- D3's fit needs the Salamander samples (`instruments` environment, `download.jl salamander`).
+- Also waiting: [[t-016-parameter-changes-and-coefficient-swap|T-016]] D1–D7; the manual DAW checks of T-003 and T-009.
 
 ## Hints for the next session
 
