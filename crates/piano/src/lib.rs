@@ -233,7 +233,7 @@ impl PluginStateImpl for PianoMainThread<'_> {
         let gain_db = params::state::decode(&bytes).ok_or(PluginError::Message(
             "Unknown or corrupt Instruments Piano state",
         ))?;
-        self.shared.params.set_gain_db_from_host(gain_db);
+        self.shared.params.load_gain_db(gain_db);
         if let Some(host_params) = self.host.get_extension::<HostParams>() {
             host_params.rescan(&self.host, ParamRescanFlags::VALUES);
         }

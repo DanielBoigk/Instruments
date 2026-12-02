@@ -92,6 +92,13 @@ impl SharedParams {
         self.host_changed.store(true, Ordering::Release);
     }
 
+    /// Sets the gain from a loaded state: the loaded value replaces any GUI edit that has not
+    /// reached the host yet, which would otherwise override it at the next flush.
+    pub fn load_gain_db(&self, db: f32) {
+        self.gui_gain.store(NO_GUI_GAIN, Ordering::Release);
+        self.set_gain_db_from_host(db);
+    }
+
     /// Publishes the gain the audio thread has already applied (host automation in `process`
     /// or the active `flush`), so the GUI and a state save see it. Sets no flag: the audio
     /// thread would only re-apply its own value.
@@ -317,6 +324,24 @@ mod tests {
                 .is_some()
         );
         assert!(events.next().is_none());
+    }
+
+    #[test]
+    fn state_load_discards_the_pending_gui_gain() {
+        let params = SharedParams::default();
+        params.set_gain_db_from_gui(-12.0);
+        params.load_gain_db(-3.0);
+        assert_eq!(params.gain_db(), -3.0);
+        assert!(params.take_host_change());
+
+        let mut events = EventBuffer::new();
+        assert_eq!(params.emit_gui_change(&mut events.as_output()), None);
+        assert!(
+            events
+                .iter()
+                .all(|event| event.as_event::<ParamValueEvent>().is_none())
+        );
+        assert_eq!(params.applied_gain_db(), -3.0);
     }
 
     #[test]
