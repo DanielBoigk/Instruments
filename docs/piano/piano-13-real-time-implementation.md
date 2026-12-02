@@ -95,6 +95,8 @@ Some controls are cheap to apply per sample; others change thousands of coeffici
 
 Recomputing the full set (88 keys × ≤ 3 strings × 2 polarisations × up to a few hundred partials) is milliseconds of work, fast enough for interactive tuning without blocking the audio thread.
 
+**Built (T-016, [[t-016-parameter-changes-and-coefficient-swap|T-016]]):** the recompute path exists in `crates/dsp` for *Sustain* (free decay ×0.25 … ×4) and *A4* (415–466 Hz): a worker thread per engine polls the requests every 5 ms and builds a `CoeffSet`; two wait-free `rtrb` rings carry new sets to the audio thread and old ones back; the swap happens once at the start of a block, the mode states stay (no crossfade), and a change lands ~10 ms after it is requested. Layout changes (model switch, quality levels) are not built yet: the rule for them is D6 on T-016's page.
+
 ## Soundboard convolution without latency
 
 The radiation responses ([[piano-06-bridge-and-soundboard|page 06]], two virtual mics) are a few hundred ms long. Plain FFT convolution adds one block of latency. **Non-uniformly partitioned convolution** (a short direct-form head, growing FFT partitions after it; Gardner 1995) gives zero added latency at modest CPU; it has to be written or adopted. Fallback: uniform partitions with the latency reported to the host through CLAP's latency extension.

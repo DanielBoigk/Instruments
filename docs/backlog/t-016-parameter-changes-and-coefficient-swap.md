@@ -3,7 +3,7 @@ title: "T-016 — Parameter changes while playing: recompute coefficients off th
 ---
 # T-016 — Parameter changes while playing: recompute coefficients off the audio thread and swap them in without a lock or a free
 
-**Status:** open — D1–D7 proposed, awaiting the maintainer · **Area:** rust, piano · **Depends on:** T-008, T-009
+**Status:** done — D1–D7 accepted as proposed (maintainer, 2026-12-02) · **Area:** rust, piano · **Depends on:** T-008, T-009
 
 **Read for that:** [[piano-13-real-time-implementation|Piano 13]] (*Changing parameters while playing*: the three control classes), [[t-008-rust-engine-stage-1|T-008]] (*Outcome*: `CoeffSet`, `Bank`, `Span`), [[t-009-piano-clap-plugin|T-009]] (how the plugin drives the engine, the gain parameter and its state), [[plugin-formats|Plugin formats]] (audio-thread rules), `crates/dsp/src/piano/{coeffs,resonator,engine}.rs`, `crates/piano/src/{audio,params}.rs`.
 
@@ -19,7 +19,7 @@ title: "T-016 — Parameter changes while playing: recompute coefficients off th
 4. **The plugin**: the two parameters of D1 (ids, ranges, automation and state per D7), applied through this path.
 5. **Pages:** Piano 13's table names what exists; [[plugin-formats|Plugin formats]] gets the rule "recompute-class parameters apply at a block boundary, ~10 ms after the change".
 
-## Decisions
+## Decisions (accepted as proposed)
 
 | | Question | Options | Proposal |
 | --- | --- | --- | --- |
@@ -44,3 +44,15 @@ Tests first.
 Pages: this page's *Outcome*, Piano 13's *Changing parameters while playing* (what is built), [[plugin-formats|Plugin formats]] (block-accurate recompute parameters), backlog rows of T-016 and T-018 (A4 moved here if D1 (a)), [[status|Status]].
 
 Out of scope: stretch, temperaments and MTS-ESP (T-018), layout changes (D6: T-019/T-029/T-030), `crates/params` (T-025), GUI controls for the new parameters (T-020; until then the host's generic parameter view shows them).
+
+## Outcome (done, 2026-12-02)
+
+Implemented by Codex (gpt-6.2-sol) from this page; reviewed by Mistral Large 4 (no defects; static only, its sandbox refused cargo) and by the maintainer's session.
+
+- **dsp** (`crates/dsp/src/piano/`): `ModeState` (`zr`, `zi` and the pending contact state `ur`, `ui`) lives in the engine; `Bank` holds only coefficients and gains. `CoeffSet::new(model, rate, &Settings)` with `Settings { sustain, a4_hz }` (`coeffs.rs`): free decay rate ÷ *Sustain*, damped rate `max(damped, free)`, every frequency × A4/440; the layout comes from the untuned frequencies (D2), a mode tuned to or above Nyquist is `muted` (zero coefficients and gains, no excitation, state zeroed at the swap). Default `Settings` reproduce the old coefficients exactly (golden test unchanged: 3.70e-5 / 4.75e-5 of the peak at block sizes 1, 64, 513).
+- **Exchange and worker** (`exchange.rs`): `SettingsRequests` (atomics plus a generation counter, clamped, NaN → default) is written by any thread; `Worker` (thread `piano-coefficients`, started by `PianoEngine::activate`, stopped and joined at deactivate or drop) polls every 5 ms, builds with the latest values when the generation moved, and frees retired sets; at shutdown it also takes the current set and drains both rings. `AudioExchange::swap` (two `rtrb` rings, new 1, retired 2) runs in `begin_block`: it takes a waiting set only when the retire ring has room. `render` = `begin_block` + `render_segment`; the plugin calls `begin_block` once per host block and `render_segment` per event batch, so a block keeps one set.
+- **Plugin**: parameters 2 *Sustain* (×0.25 … ×4) and 3 *A4* (415–466 Hz), automatable; the host's events reach `SettingsRequests` from `process`, both `flush`es and state load. State **version 2** = `[2][gain][sustain][a4]` (little-endian f32); version 1 loads with both at their defaults.
+- **Tests** (`crates/dsp/src/piano/engine/tests.rs`, `crates/piano/tests/host.rs`, `no_alloc.rs`): identical swap mid-note bit-identical (with hammer contact pending); *Sustain* ×2 → held C4 partial's decay rate ratio **0.4999989** from the next block, no larger step at the swap; *A4* 466 Hz → **+0.000024 cent** off the ratio, a mode above Nyquist silent and finite; damped ≥ free at ×4; a full retire ring defers the swap without allocating or freeing; one host block keeps one set when split by events; worker latency **7.7 ms** (bound 20 ms), a burst of 100 requests → **1 build**, last values win; 2 s stress (one thread renders, one requests): 393 builds, all 393 freed on the worker, finite output. Plugin: *Sustain* lengthens a held tail, *A4* moves a struck key's pitch, state v2 round-trips and v1 loads with defaults, ids/ranges/flags; the plugin's no-alloc test sends *Sustain* and *A4* and swaps under `assert_no_alloc`.
+- **Gates:** fmt, clippy, nextest 88 passed / 1 skipped; `clap-validator` 35 / 0 / 9; GUI smoke test passed. The default sound is unchanged, so no demo refresh.
+- Left as they are: re-`activate` drops the previous set on the main thread (never the audio thread); `PianoEngine::prepare` (used by the demos) stops a worker and builds default settings.
+

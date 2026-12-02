@@ -42,7 +42,15 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
             eprintln!("{}: cannot play the piano model: {e}", crate::PLUGIN_NAME);
             PluginError::Message("Cannot play the piano model")
         })?;
-        engine.prepare(config.sample_rate, config.max_frames_count as usize);
+        engine
+            .activate(config.sample_rate, shared.params.recompute.clone())
+            .map_err(|e| {
+                eprintln!(
+                    "{}: cannot start the coefficient worker: {e}",
+                    crate::PLUGIN_NAME
+                );
+                PluginError::Message("Cannot start the piano coefficient worker")
+            })?;
         let gain_db = shared.params.gain_db();
         engine.event(Event::Gain(db_to_gain(gain_db)));
         engine.reset(); // start at the target gain, no fade-in
@@ -75,24 +83,27 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
             .ok_or(PluginError::Message("Expected at least one output channel"))?;
         let mut right = if stereo { rest.channel_mut(0) } else { None };
 
+        self.engine.begin_block();
         let since = self.sync_gain(events.output);
 
-        let mut host_changed_params = false;
+        let mut host_changed_gain = false;
         for batch in events.input.batch() {
             for event in batch.events() {
-                host_changed_params |= self.handle_event(event);
+                host_changed_gain |= self.handle_event(event);
             }
             let range = batch.sample_bounds();
             match right.as_deref_mut() {
-                Some(right) => self.engine.render(&mut left[range], &mut right[range]),
+                Some(right) => self
+                    .engine
+                    .render_segment(&mut left[range], &mut right[range]),
                 None => render_mono(&mut self.engine, &mut left[range]),
             }
         }
 
-        if host_changed_params {
+        if host_changed_gain {
             self.shared.params.publish_gain_db(self.gain_db, since);
         }
-        if host_changed_params || self.shared.params.needs_gui_flush() {
+        if host_changed_gain || self.shared.params.needs_gui_flush() {
             self.host.request_callback(); // Main thread repaints or schedules another flush.
         }
 
@@ -101,6 +112,11 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
         } else {
             ProcessStatus::Sleep
         })
+    }
+
+    fn deactivate(self, _main_thread: &PianoMainThread<'a>) {
+        // Dropping the engine here joins its coefficient worker on the main thread.
+        drop(self);
     }
 
     fn stop_processing(&mut self) {
@@ -120,7 +136,7 @@ fn render_mono(engine: &mut PianoEngine, out: &mut [f32]) {
     let mut scratch = [0.0f32; 64];
     for chunk in out.chunks_mut(64) {
         let n = chunk.len();
-        engine.render(chunk, &mut scratch[..n]);
+        engine.render_segment(chunk, &mut scratch[..n]);
     }
 }
 
@@ -198,7 +214,7 @@ impl PianoAudioProcessor<'_> {
         }
     }
 
-    /// Applies one input event. Returns `true` if the host changed a parameter.
+    /// Applies one input event. Returns `true` if the host changed Gain.
     fn handle_event(&mut self, event: &UnknownEvent) -> bool {
         match event.as_core_event() {
             Some(CoreEventSpace::NoteOn(e)) => {
@@ -231,9 +247,15 @@ impl PianoAudioProcessor<'_> {
                     _ => {}
                 }
             }
-            Some(CoreEventSpace::ParamValue(e)) if e.param_id() == PARAM_GAIN => {
-                self.apply_gain(e.value() as f32);
-                return true;
+            Some(CoreEventSpace::ParamValue(e)) => {
+                let value = e.value() as f32;
+                if e.param_id() == PARAM_GAIN {
+                    self.apply_gain(value);
+                    return true;
+                }
+                self.shared
+                    .params
+                    .set_recompute_from_host(e.param_id(), value);
             }
             _ => {}
         }
@@ -245,14 +267,14 @@ impl PluginAudioProcessorParams for PianoAudioProcessor<'_> {
     /// Parameter changes while active but not processing.
     fn flush(&mut self, input: &InputEvents, output: &mut OutputEvents) {
         let since = self.sync_gain(output);
-        let mut changed = false;
+        let mut host_changed_gain = false;
         for event in input {
-            changed |= self.handle_event(event);
+            host_changed_gain |= self.handle_event(event);
         }
-        if changed {
+        if host_changed_gain {
             self.shared.params.publish_gain_db(self.gain_db, since);
         }
-        if changed || self.shared.params.needs_gui_flush() {
+        if host_changed_gain || self.shared.params.needs_gui_flush() {
             self.host.request_callback();
         }
     }

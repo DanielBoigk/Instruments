@@ -11,9 +11,12 @@
 mod coeffs;
 pub mod contact;
 mod engine;
+mod exchange;
 mod key;
 mod model;
 pub mod resonator;
 
+pub use coeffs::Settings;
 pub use engine::{ACTIVITY_THRESHOLD, PianoEngine};
+pub use exchange::SettingsRequests;
 pub use model::ModelError;

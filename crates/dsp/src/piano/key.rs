@@ -1,5 +1,5 @@
 //! One key's playing state (Piano 13: 88 key states, not a voice pool). Its modes' complex
-//! states live in the engine's [`Bank`](super::resonator::Bank), in the key's span.
+//! states live in the engine's [`ModeState`](super::resonator::ModeState), in the key's span.
 
 #[cfg(doc)]
 use super::contact;

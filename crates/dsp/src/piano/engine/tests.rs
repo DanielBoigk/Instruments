@@ -1,0 +1,323 @@
+use std::sync::atomic::Ordering;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use assert_no_alloc::{AllocDisabler, assert_no_alloc};
+
+use super::*;
+use crate::piano::exchange::{AudioExchange, SettingsRequests};
+use crate::piano::model::{KeyModel, Mode};
+
+#[cfg(debug_assertions)]
+#[global_allocator]
+static ALLOC: AllocDisabler = AllocDisabler;
+
+const RATE: f64 = 44_100.0;
+const C4: f64 = 261.625_565;
+const DECAY: f64 = 8.0;
+const STRIKE: Event = Event::NoteOn {
+    key: 60,
+    velocity: 1.0,
+};
+
+fn partial(frequency: f64) -> PianoEngine {
+    let mut keys = vec![KeyModel::default(); KEYS];
+    keys[39] = KeyModel {
+        has_damper: true,
+        modes: vec![Mode {
+            freq: frequency,
+            decay: DECAY,
+            damped: DECAY * 2.0,
+            gain: [1.0, 0.0, 0.0, -1.0],
+        }],
+        excite_db: vec![0.0],
+        contact_s: vec![0.005],
+    };
+    let mut engine = PianoEngine::from_model(PianoModel {
+        keys,
+        layers: vec![127.0],
+        below_first_db_per_decade: 20.0,
+    });
+    engine.prepare(RATE, 512);
+    engine
+}
+
+fn block(engine: &mut PianoEngine) -> [[f32; 512]; 2] {
+    let (mut l, mut r) = ([0.0; 512], [0.0; 512]);
+    assert_no_alloc(|| engine.render(&mut l, &mut r));
+    [l, r]
+}
+
+fn set(engine: &PianoEngine, settings: Settings) -> Box<CoeffSet> {
+    Box::new(CoeffSet::new(&engine.model, RATE, &settings))
+}
+
+#[test]
+fn identical_swap_preserves_hammer_contact_and_ringing() {
+    let mut engine = partial(C4);
+    let mut control = engine.clone();
+    let (audio, mut incoming, mut retired) = AudioExchange::new();
+    engine.exchange = Some(audio);
+    for engine in [&mut engine, &mut control] {
+        assert_no_alloc(|| {
+            engine.event(STRIKE);
+            engine.render(&mut [0.0; 32], &mut [0.0; 32]);
+        });
+    }
+    incoming.push(set(&engine, Settings::default())).unwrap();
+    for _ in 0..4 {
+        assert_eq!(block(&mut engine), block(&mut control));
+    }
+    assert!(retired.pop().is_ok());
+}
+
+fn amplitude(frame: [f32; 2]) -> f64 {
+    f64::from(frame[0]).hypot(f64::from(frame[1]))
+}
+
+#[test]
+fn sustain_halves_the_held_decay_at_the_swap_without_a_click() {
+    let mut engine = partial(C4);
+    let (audio, mut incoming, _retired) = AudioExchange::new();
+    engine.exchange = Some(audio);
+    engine.event(STRIKE);
+    block(&mut engine); // complete the hammer contact
+    let before = block(&mut engine);
+    incoming
+        .push(set(
+            &engine,
+            Settings {
+                sustain: 2.0,
+                ..Settings::default()
+            },
+        ))
+        .unwrap();
+    let after = block(&mut engine);
+    let amp = |samples: &[[f32; 512]; 2], i| amplitude([samples[0][i], samples[1][i]]);
+    let rate = |samples| (amp(samples, 0) / amp(samples, 511)).ln() * RATE / 511.0;
+    let ratio = rate(&after) / rate(&before);
+    eprintln!("decay rate ratio: {ratio:.7}");
+    assert!((rate(&before) / DECAY - 1.0).abs() < 0.0001);
+    assert!((ratio - 0.5).abs() < 0.0001);
+    let boundary = amp(&before, 511) * (-DECAY / RATE).exp();
+    assert!((amp(&after, 0) - boundary).abs() < 1e-6);
+    for (before, after) in before.iter().zip(&after) {
+        let max_step = |samples: &[f32]| {
+            samples
+                .windows(2)
+                .map(|w| (w[1] - w[0]).abs())
+                .fold(0.0, f32::max)
+        };
+        let mut around = [0.0; 9];
+        around[..4].copy_from_slice(&before[508..]);
+        around[4..].copy_from_slice(&after[..5]);
+        assert!(max_step(&around) <= max_step(&before[..508]));
+    }
+}
+
+#[test]
+fn tuning_moves_a_partial_and_silences_modes_above_nyquist() {
+    let tuned = Settings {
+        a4_hz: 466.0,
+        ..Settings::default()
+    };
+    let mut engine = partial(C4);
+    let (audio, mut incoming, _retired) = AudioExchange::new();
+    engine.exchange = Some(audio);
+    engine.event(STRIKE);
+    block(&mut engine);
+    incoming.push(set(&engine, tuned)).unwrap();
+    let [l, r] = block(&mut engine);
+    let angle = |i: usize| f64::from(r[i]).atan2(f64::from(l[i]));
+    let phase: f64 = (1..l.len())
+        .map(|i| (angle(i) - angle(i - 1)).rem_euclid(std::f64::consts::TAU))
+        .sum();
+    let hz = phase * RATE / ((l.len() - 1) as f64 * std::f64::consts::TAU);
+    let cents = 1200.0 * (hz / (C4 * 466.0 / 440.0)).log2();
+    eprintln!("tuning error: {cents:.7} cents");
+    assert!(cents.abs() <= 0.1);
+
+    let mut engine = partial(21_500.0);
+    let (audio, mut incoming, mut retired) = AudioExchange::new();
+    engine.exchange = Some(audio);
+    engine.event(STRIKE);
+    engine.render(&mut [0.0; 32], &mut [0.0; 32]);
+    incoming.push(set(&engine, tuned)).unwrap();
+    assert!(block(&mut engine).iter().flatten().all(|&s| s == 0.0));
+    for state in [
+        &engine.state.zr,
+        &engine.state.zi,
+        &engine.state.ur,
+        &engine.state.ui,
+    ] {
+        assert!(state.iter().all(|&s| s == 0.0));
+    }
+    engine.event(STRIKE);
+    assert!(block(&mut engine).iter().flatten().all(|&s| s == 0.0));
+    retired.pop().unwrap();
+    incoming.push(set(&engine, Settings::default())).unwrap();
+    assert!(block(&mut engine).iter().flatten().all(|&s| s == 0.0));
+
+    let culled = partial(22_500.0);
+    let lower = Settings {
+        a4_hz: 415.0,
+        ..Settings::default()
+    };
+    assert_eq!(set(&culled, lower).bank.len(), 0);
+}
+
+#[test]
+fn damped_decay_remains_at_least_the_free_decay() {
+    let engine = partial(C4);
+    let bank = |settings| set(&engine, settings).bank;
+    let magnitude = |r: f32, i: f32| (1.0 + f64::from(r)).hypot(f64::from(i));
+    let slow = bank(Settings {
+        sustain: 4.0,
+        ..Settings::default()
+    });
+    assert!(magnitude(slow.dr[0], slow.di[0]) <= magnitude(slow.cr[0], slow.ci[0]));
+    assert_eq!(slow.dr[0], engine.set.bank.dr[0]);
+    assert_eq!(slow.di[0], engine.set.bank.di[0]);
+    let fast = bank(Settings {
+        sustain: 0.25,
+        ..Settings::default()
+    });
+    assert_eq!((fast.dr[0], fast.di[0]), (fast.cr[0], fast.ci[0]));
+}
+
+#[test]
+fn full_retire_ring_defers_the_swap_without_allocating_or_freeing() {
+    let mut engine = partial(C4);
+    let (audio, mut incoming, mut retired) = AudioExchange::new();
+    engine.exchange = Some(audio);
+    for sustain in [2.0, 3.0] {
+        incoming
+            .push(set(
+                &engine,
+                Settings {
+                    sustain,
+                    ..Settings::default()
+                },
+            ))
+            .unwrap();
+        block(&mut engine);
+        assert_eq!(engine.set.settings.sustain, sustain);
+    }
+    incoming
+        .push(set(
+            &engine,
+            Settings {
+                sustain: 4.0,
+                ..Settings::default()
+            },
+        ))
+        .unwrap();
+    block(&mut engine);
+    assert_eq!(engine.set.settings.sustain, 3.0);
+    assert!(incoming.is_full());
+    retired.pop().unwrap();
+    block(&mut engine);
+    assert_eq!(engine.set.settings.sustain, 4.0);
+}
+
+#[test]
+fn segmented_host_block_keeps_the_same_coefficients_until_the_next_block() {
+    let mut engine = partial(C4);
+    let (audio, mut incoming, mut retired) = AudioExchange::new();
+    engine.exchange = Some(audio);
+    engine.begin_block();
+    incoming
+        .push(set(
+            &engine,
+            Settings {
+                sustain: 2.0,
+                ..Settings::default()
+            },
+        ))
+        .unwrap();
+
+    assert_no_alloc(|| {
+        for _ in 0..3 {
+            engine.render_segment(&mut [0.0; 64], &mut [0.0; 64]);
+        }
+    });
+    assert_eq!(engine.set.settings, Settings::default());
+    assert!(incoming.is_full());
+    assert!(retired.pop().is_err());
+
+    block(&mut engine);
+    assert_eq!(engine.set.settings.sustain, 2.0);
+    assert!(retired.pop().is_ok());
+}
+
+#[test]
+fn worker_applies_the_last_request_and_coalesces_a_burst() {
+    let mut engine = PianoEngine::new(
+        &PianoModelV2::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../models/piano/salamander-c5/2026-12-02"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let requests = Arc::new(SettingsRequests::default());
+    engine.activate(RATE, requests.clone()).unwrap();
+    let stats = engine.worker.as_ref().unwrap().stats.clone();
+    let start = Instant::now();
+    for i in 0..100 {
+        requests.request(Settings {
+            sustain: 1.0 + i as f32 * 0.01,
+            a4_hz: 440.0 + i as f32 * 0.25,
+        });
+    }
+    while engine.set.settings != requests.settings() && start.elapsed() < Duration::from_millis(20)
+    {
+        block(&mut engine);
+        thread::sleep(Duration::from_micros(100));
+    }
+    let elapsed = start.elapsed();
+    let builds = stats.built.load(Ordering::Relaxed);
+    eprintln!("worker latency: {elapsed:?}; builds per 100 requests: {builds}");
+    assert_eq!(engine.set.settings, requests.settings());
+    assert!(elapsed <= Duration::from_millis(20));
+    assert!((1..10).contains(&builds));
+    drop(engine);
+    assert_eq!(
+        stats.built.load(Ordering::Relaxed),
+        stats.freed.load(Ordering::Relaxed)
+    );
+}
+
+#[test]
+fn concurrent_requests_render_finitely_and_worker_frees_every_set_on_shutdown() {
+    let mut engine = partial(C4);
+    let requests = Arc::new(SettingsRequests::default());
+    engine.activate(RATE, requests.clone()).unwrap();
+    let stats = engine.worker.as_ref().unwrap().stats.clone();
+    let end = Instant::now() + Duration::from_secs(2);
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut n = 0;
+            while Instant::now() < end {
+                requests.set_sustain(1.0 + (n % 300) as f32 * 0.01);
+                requests.set_a4_hz(415.0 + (n % 52) as f32);
+                n = (n + 1) % 15_600;
+            }
+        });
+        let mut finite = true;
+        while Instant::now() < end {
+            assert_no_alloc(|| engine.event(STRIKE));
+            finite &= block(&mut engine).iter().flatten().all(|s| s.is_finite());
+        }
+        assert!(finite);
+    });
+    drop(engine);
+    let built = stats.built.load(Ordering::Relaxed);
+    eprintln!(
+        "stress shutdown: {built} builds, {} freed on worker",
+        stats.freed.load(Ordering::Relaxed) - stats.freed_elsewhere.load(Ordering::Relaxed)
+    );
+    assert!(built > 10, "{built} builds");
+    assert_eq!(built, stats.freed.load(Ordering::Relaxed));
+    assert_eq!(stats.freed_elsewhere.load(Ordering::Relaxed), 0);
+}

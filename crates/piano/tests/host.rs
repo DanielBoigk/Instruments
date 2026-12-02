@@ -3,6 +3,7 @@
 
 use clack_extensions::audio_ports::PluginAudioPorts;
 use clack_extensions::note_ports::PluginNotePorts;
+use clack_extensions::params::{ParamInfoBuffer, ParamInfoFlags, PluginParams};
 use clack_extensions::state::PluginState;
 use clack_host::events::Match;
 use clack_host::events::event_types::{MidiEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent};
@@ -250,16 +251,128 @@ fn plays_at_other_rates() {
     }
 }
 
+fn parameter(id: u32, value: f64) -> EventBuffer {
+    let mut events = EventBuffer::new();
+    events.push(&ParamValueEvent::new(
+        0,
+        ClapId::new(id),
+        Pckn::match_all(),
+        value,
+    ));
+    events
+}
+
 #[test]
-fn state_round_trips() {
+fn recompute_parameters_have_stable_host_metadata() {
+    let (_entry, mut plugin) = load();
+    let handle = plugin.plugin_handle();
+    let params = handle.get_extension::<PluginParams>().unwrap();
+    assert_eq!(params.count(&handle), 3);
+    let mut info = ParamInfoBuffer::new();
+    for (index, id, name, min, max, default) in [
+        (1, 2, b"Sustain".as_slice(), 0.25, 4.0, 1.0),
+        (2, 3, b"A4".as_slice(), 415.0, 466.0, 440.0),
+    ] {
+        let info = params.get_info(&handle, index, &mut info).unwrap();
+        assert_eq!(info.id, ClapId::new(id));
+        assert_eq!(info.name, name);
+        assert_eq!(info.flags, ParamInfoFlags::IS_AUTOMATABLE);
+        assert_eq!(
+            (info.min_value, info.max_value, info.default_value),
+            (min, max, default)
+        );
+    }
+}
+
+fn automated_note(id: u32, value: f64, key: u16) -> Vec<f32> {
+    let (_entry, mut plugin) = load();
+    let processor = plugin.activate(|_, _| HostAudio, config(48_000.0)).unwrap();
+    let mut processor = processor.start_processing().unwrap();
+    run(&mut processor, &note_on(key, 0.8), blocks(0.1));
+    run(&mut processor, &parameter(id, value), 1);
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    let samples = run(&mut processor, &EventBuffer::new(), blocks(1.0)).0;
+    plugin.deactivate(processor.stop_processing());
+    samples
+}
+
+#[test]
+fn host_sustain_automation_lengthens_a_held_tail() {
+    let original = automated_note(2, 1.0, 60);
+    let longer = automated_note(2, 4.0, 60);
+    let tail = blocks(0.9) * BLOCK;
+    assert!(rms(&longer[tail..]) > 1.25 * rms(&original[tail..]));
+}
+
+#[test]
+fn host_a4_automation_changes_a_struck_keys_pitch() {
+    let pitch = |samples: &[f32]| {
+        let window = &samples[..16_384];
+        (4250..4800)
+            .map(|bin| {
+                let hz = f64::from(bin) / 10.0;
+                let step = hz * std::f64::consts::TAU / 48_000.0;
+                let (re, im) = window
+                    .iter()
+                    .enumerate()
+                    .fold((0.0, 0.0), |(re, im), (i, &v)| {
+                        let phase = i as f64;
+                        let hann =
+                            0.5 - 0.5 * (phase * std::f64::consts::TAU / window.len() as f64).cos();
+                        let (sin, cos) = (phase * step).sin_cos();
+                        let v = f64::from(v) * hann;
+                        (re + v * cos, im + v * sin)
+                    });
+                (hz, re.hypot(im))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap()
+            .0
+    };
+    let original = pitch(&automated_note(3, 440.0, 69));
+    let tuned = pitch(&automated_note(3, 466.0, 69));
+    assert!(
+        (tuned / original - 466.0 / 440.0).abs() < 0.002,
+        "{original} Hz -> {tuned} Hz"
+    );
+}
+
+#[test]
+fn state_v2_round_trips_and_v1_restores_defaults() {
     let (_entry, mut plugin) = load();
     let handle = plugin.plugin_handle();
     let state = handle.get_extension::<PluginState>().unwrap();
+    let params = handle.get_extension::<PluginParams>().unwrap();
+
+    let mut initial = Vec::new();
+    state.save(&handle, &mut initial).unwrap();
+    assert_eq!(initial[0], 2, "state version");
+    let mut inactive = plugin.inactive_plugin_handle().unwrap();
+    let mut output = EventBuffer::new();
+    for (id, value) in [(1, -7.0), (2, 2.5), (3, 450.0)] {
+        params.flush(
+            &mut inactive,
+            &parameter(id, value).as_input(),
+            &mut output.as_output(),
+        );
+    }
+    let handle = plugin.plugin_handle();
     let mut saved = Vec::new();
     state.save(&handle, &mut saved).unwrap();
-    assert_eq!(saved[0], 1, "state version");
-    assert!(state.load(&handle, &mut saved.as_slice()).is_ok());
+    state.load(&handle, &mut initial.as_slice()).unwrap();
+    state.load(&handle, &mut saved.as_slice()).unwrap();
+    for (id, value) in [(1, -7.0), (2, 2.5), (3, 450.0)] {
+        assert_eq!(params.get_value(&handle, ClapId::new(id)), Some(value));
+    }
+
+    let mut v1 = vec![1];
+    v1.extend_from_slice(&(-3.0f32).to_le_bytes());
+    state.load(&handle, &mut v1.as_slice()).unwrap();
+    for (id, value) in [(1, -3.0), (2, 1.0), (3, 440.0)] {
+        assert_eq!(params.get_value(&handle, ClapId::new(id)), Some(value));
+    }
     assert!(state.load(&handle, &mut [9u8, 0, 0].as_slice()).is_err());
+    assert!(state.load(&handle, &mut [2u8, 0, 0].as_slice()).is_err());
 }
 
 #[test]

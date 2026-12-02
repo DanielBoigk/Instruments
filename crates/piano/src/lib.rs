@@ -3,8 +3,8 @@
 //! It plays `instruments_dsp::PianoEngine` (stage 1: the measured modal model of format v2) with
 //! the committed `salamander-c5` model compiled in (T-009). CLAP is written directly with clack
 //! (ADR-0001), the DSP core is framework-free (ADR-0002), the egui GUI is embedded in the host's
-//! window (ADR-0006); notes are sample-accurate, the sustain pedal is MIDI CC 64, and a smoothed
-//! gain parameter has automation and state.
+//! window (ADR-0006). Notes are sample-accurate, the sustain pedal is MIDI CC 64, and Gain,
+//! Sustain and A4 have automation and state.
 
 mod audio;
 mod gui;
@@ -29,7 +29,7 @@ use std::io::{Read, Write as _};
 
 pub use audio::PianoAudioProcessor;
 use gui::PianoGui;
-use params::{GAIN_DEFAULT_DB, GAIN_MAX_DB, GAIN_MIN_DB, PARAM_GAIN, SharedParams};
+use params::{PARAM_GAIN, PARAMETERS, SharedParams};
 
 /// The CLAP plugin id. Never change it: hosts store projects by it.
 pub const PLUGIN_ID: &str = "io.github.danielboigk.instruments.piano";
@@ -161,26 +161,26 @@ impl PluginNotePortsImpl for PianoMainThread<'_> {
 
 impl PluginMainThreadParams for PianoMainThread<'_> {
     fn count(&self) -> u32 {
-        1
+        PARAMETERS.len() as u32
     }
 
     fn get_info(&self, param_index: u32, info: &mut ParamInfoWriter) {
-        if param_index == 0 {
+        if let Some(param) = PARAMETERS.get(param_index as usize) {
             info.set(&ParamInfo {
-                id: PARAM_GAIN,
+                id: param.id,
                 flags: ParamInfoFlags::IS_AUTOMATABLE,
                 cookie: Default::default(),
-                name: b"Gain",
+                name: param.name,
                 module: b"",
-                min_value: GAIN_MIN_DB as f64,
-                max_value: GAIN_MAX_DB as f64,
-                default_value: GAIN_DEFAULT_DB as f64,
+                min_value: f64::from(param.min),
+                max_value: f64::from(param.max),
+                default_value: f64::from(param.default),
             });
         }
     }
 
     fn get_value(&self, param_id: ClapId) -> Option<f64> {
-        (param_id == PARAM_GAIN).then(|| self.shared.params.gain_db() as f64)
+        self.shared.params.value(param_id).map(f64::from)
     }
 
     fn value_to_text(
@@ -189,19 +189,21 @@ impl PluginMainThreadParams for PianoMainThread<'_> {
         value: f64,
         writer: &mut ParamDisplayWriter,
     ) -> std::fmt::Result {
+        let param = PARAMETERS
+            .iter()
+            .find(|param| param.id == param_id)
+            .ok_or(std::fmt::Error)?;
         if param_id == PARAM_GAIN {
-            write!(writer, "{value:.1} dB")
+            write!(writer, "{value:.1} {}", param.unit)
         } else {
-            Err(std::fmt::Error)
+            write!(writer, "{value:.2} {}", param.unit)
         }
     }
 
     fn text_to_value(&self, param_id: ClapId, text: &CStr) -> Option<f64> {
-        if param_id != PARAM_GAIN {
-            return None;
-        }
+        let param = PARAMETERS.iter().find(|param| param.id == param_id)?;
         let text = text.to_str().ok()?.trim();
-        let text = text.strip_suffix("dB").unwrap_or(text).trim();
+        let text = text.strip_suffix(param.unit).unwrap_or(text).trim();
         text.parse().ok()
     }
 
@@ -209,10 +211,15 @@ impl PluginMainThreadParams for PianoMainThread<'_> {
     fn flush(&self, input: &InputEvents, output: &mut OutputEvents) {
         self.shared.params.emit_gui_change(output);
         for event in input {
-            if let Some(CoreEventSpace::ParamValue(e)) = event.as_core_event()
-                && e.param_id() == PARAM_GAIN
-            {
-                self.shared.params.set_gain_db_from_host(e.value() as f32);
+            if let Some(CoreEventSpace::ParamValue(e)) = event.as_core_event() {
+                let value = e.value() as f32;
+                if e.param_id() == PARAM_GAIN {
+                    self.shared.params.set_gain_db_from_host(value);
+                } else {
+                    self.shared
+                        .params
+                        .set_recompute_from_host(e.param_id(), value);
+                }
             }
         }
         if self.shared.params.needs_gui_flush() {
@@ -223,17 +230,22 @@ impl PluginMainThreadParams for PianoMainThread<'_> {
 
 impl PluginStateImpl for PianoMainThread<'_> {
     fn save(&self, output: &mut OutputStream) -> Result<(), PluginError> {
-        output.write_all(&params::state::encode(self.shared.params.gain_db()))?;
+        let params = &self.shared.params;
+        output.write_all(&params::state::encode(
+            params.gain_db(),
+            params.recompute.settings(),
+        ))?;
         Ok(())
     }
 
     fn load(&self, input: &mut InputStream) -> Result<(), PluginError> {
         let mut bytes = Vec::new();
         input.read_to_end(&mut bytes)?;
-        let gain_db = params::state::decode(&bytes).ok_or(PluginError::Message(
+        let (gain_db, settings) = params::state::decode(&bytes).ok_or(PluginError::Message(
             "Unknown or corrupt Instruments Piano state",
         ))?;
         self.shared.params.load_gain_db(gain_db);
+        self.shared.params.recompute.request(settings);
         if let Some(host_params) = self.host.get_extension::<HostParams>() {
             host_params.rescan(&self.host, ParamRescanFlags::VALUES);
         }

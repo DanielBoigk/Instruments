@@ -42,6 +42,15 @@ fn process_does_not_allocate() {
         Pckn::match_all(),
         -6.0,
     ));
+    // Sustain and A4: the worker rebuilds the coefficients, the audio thread swaps them in.
+    for (id, value) in [(2, 2.0), (3, 445.0)] {
+        events.push(&ParamValueEvent::new(
+            215,
+            ClapId::new(id),
+            Pckn::match_all(),
+            value,
+        ));
+    }
     events.push(&NoteOffEvent::new(
         220,
         Pckn::new(0u16, 0u16, 60u16, Match::All),
@@ -61,6 +70,11 @@ fn process_does_not_allocate() {
             ),
             latency: 0,
         }]);
+        if b == 1 {
+            // Outside the checked region: give the worker time to build the new set, so the
+            // next blocks swap it in under `assert_no_alloc`.
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         let input = if b == 0 { &events } else { &empty };
         let input = input.as_input();
         let mut output = output_events.as_output();

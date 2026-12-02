@@ -45,3 +45,4 @@ Validation tools: `clap-validator` (CLAP), Steinberg's `validator` (VST3), `plug
 - The sample rate is known only at `initialize`; anything depending on it (filter coefficients, SSM discretisation, see [[model-pipeline|Model pipeline]]) is recomputed there.
 - Flush denormals (FTZ/DAZ) on the audio thread; nih-plug/nice-plug do this.
 - Parameter changes are smoothed; GUI ↔ audio communication only through lock-free structures.
+- **Recompute-class parameters** (piano *Sustain*, *A4*; later tuning, model, quality) are block-accurate: a worker rebuilds the coefficients and the audio thread swaps them in at the start of the next block, ~10 ms after the change; automation ramps become steps of that size ([[t-016-parameter-changes-and-coefficient-swap|T-016]]).

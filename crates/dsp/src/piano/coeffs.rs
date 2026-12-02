@@ -1,12 +1,38 @@
 //! The coefficient set for one sample rate: the [`Bank`] with delta-form coefficients and
-//! gains, each key's [`Span`], and the excitation tables in bank order. Built at `prepare`, off
-//! the audio thread.
+//! gains, each key's [`Span`], and the excitation tables in bank order. Built off the audio thread.
 
 use super::model::PianoModel;
 use super::resonator::{Bank, PAD, Span, delta_coeff};
 
+/// Controls that require rebuilding the coefficients.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Settings {
+    /// Multiplier on free decay times.
+    pub sustain: f32,
+    /// Reference pitch in Hz.
+    pub a4_hz: f32,
+}
+
+impl Settings {
+    pub const SUSTAIN_MIN: f32 = 0.25;
+    pub const SUSTAIN_MAX: f32 = 4.0;
+    pub const SUSTAIN_DEFAULT: f32 = 1.0;
+    pub const A4_MIN: f32 = 415.0;
+    pub const A4_MAX: f32 = 466.0;
+    pub const A4_DEFAULT: f32 = 440.0;
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            sustain: Self::SUSTAIN_DEFAULT,
+            a4_hz: Self::A4_DEFAULT,
+        }
+    }
+}
+
 /// Everything rate-dependent the engine needs.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub struct CoeffSet {
     /// All modes of all keys.
     pub bank: Bank,
@@ -18,12 +44,37 @@ pub struct CoeffSet {
     pub excite_db: Vec<f32>,
     /// Per mode, the larger of its two output gains' magnitudes (for the activity bound).
     pub gain_abs: Vec<f32>,
+    /// Modes retained by the layout but muted by the current tuning.
+    pub muted: Vec<bool>,
+    #[cfg(test)]
+    pub settings: Settings,
+    #[cfg(test)]
+    pub drop_probe: Option<super::exchange::DropProbe>,
+}
+
+impl Clone for CoeffSet {
+    fn clone(&self) -> Self {
+        Self {
+            bank: self.bank.clone(),
+            spans: self.spans.clone(),
+            modes: self.modes.clone(),
+            excite_db: self.excite_db.clone(),
+            gain_abs: self.gain_abs.clone(),
+            muted: self.muted.clone(),
+            #[cfg(test)]
+            settings: self.settings,
+            #[cfg(test)]
+            drop_probe: None,
+        }
+    }
 }
 
 impl CoeffSet {
-    /// Builds the set for `fs`. Modes at or above Nyquist are left out (format v2: culled at
-    /// `activate`, as the Julia reference does). Allocates.
-    pub fn new(model: &PianoModel, fs: f64) -> Self {
+    /// Builds for `fs` and `settings`. Untuned frequencies determine the layout, as in the Julia
+    /// reference. Tuning can mute modes in that layout. Allocates.
+    pub fn new(model: &PianoModel, fs: f64, settings: &Settings) -> Self {
+        let tuning = f64::from(settings.a4_hz) / f64::from(Settings::A4_DEFAULT);
+        let sustain = f64::from(settings.sustain);
         let kept: Vec<Vec<usize>> = model
             .keys
             .iter()
@@ -49,13 +100,20 @@ impl CoeffSet {
         let mut bank = Bank::zeros(total);
         let mut excite_db = vec![0.0; layers * total];
         let mut gain_abs = vec![0.0; total];
+        let mut muted = vec![false; total];
         for ((key, kk), sp) in model.keys.iter().zip(&kept).zip(&spans) {
             let n = key.modes.len();
             for (j, &i) in kk.iter().enumerate() {
                 let b = sp.start + j;
                 let m = &key.modes[i];
-                let (cr, ci) = delta_coeff(m.decay, m.freq, fs);
-                let (dr, di) = delta_coeff(m.damped, m.freq, fs);
+                let freq = m.freq * tuning;
+                if freq >= fs / 2.0 {
+                    muted[b] = true;
+                    continue;
+                }
+                let free = m.decay / sustain;
+                let (cr, ci) = delta_coeff(free, freq, fs);
+                let (dr, di) = delta_coeff(m.damped.max(free), freq, fs);
                 bank.cr[b] = cr as f32;
                 bank.ci[b] = ci as f32;
                 bank.dr[b] = dr as f32;
@@ -77,6 +135,11 @@ impl CoeffSet {
             modes: kept.iter().map(Vec::len).collect(),
             excite_db,
             gain_abs,
+            muted,
+            #[cfg(test)]
+            settings: *settings,
+            #[cfg(test)]
+            drop_probe: None,
         }
     }
 }

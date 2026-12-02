@@ -2,20 +2,60 @@
 //!
 //! The only exchange between threads is through atomics: the audio thread never waits.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use clack_plugin::events::event_types::{
     ParamGestureBeginEvent, ParamGestureEndEvent, ParamValueEvent,
 };
 use clack_plugin::prelude::*;
+use instruments_dsp::piano::{Settings, SettingsRequests};
 
 /// Parameter ids. Stable forever: hosts store automation by id.
 pub const PARAM_GAIN: ClapId = ClapId::new(1);
+pub const PARAM_SUSTAIN: ClapId = ClapId::new(2);
+pub const PARAM_A4: ClapId = ClapId::new(3);
 
 /// Range and default of the gain parameter, in dB.
 pub const GAIN_MIN_DB: f32 = -60.0;
 pub const GAIN_MAX_DB: f32 = 6.0;
 pub const GAIN_DEFAULT_DB: f32 = 0.0;
+
+pub struct Param {
+    pub id: ClapId,
+    pub name: &'static [u8],
+    pub min: f32,
+    pub max: f32,
+    pub default: f32,
+    pub unit: &'static str,
+}
+
+pub const PARAMETERS: [Param; 3] = [
+    Param {
+        id: PARAM_GAIN,
+        name: b"Gain",
+        min: GAIN_MIN_DB,
+        max: GAIN_MAX_DB,
+        default: GAIN_DEFAULT_DB,
+        unit: "dB",
+    },
+    Param {
+        id: PARAM_SUSTAIN,
+        name: b"Sustain",
+        min: Settings::SUSTAIN_MIN,
+        max: Settings::SUSTAIN_MAX,
+        default: Settings::SUSTAIN_DEFAULT,
+        unit: "×",
+    },
+    Param {
+        id: PARAM_A4,
+        name: b"A4",
+        min: Settings::A4_MIN,
+        max: Settings::A4_MAX,
+        default: Settings::A4_DEFAULT,
+        unit: "Hz",
+    },
+];
 
 // A reserved NaN encoding. Valid gain values are finite.
 const NO_GUI_GAIN: u32 = u32::MAX;
@@ -54,6 +94,7 @@ fn bits(db: f32) -> u64 {
 /// thread's can be detected with one compare-exchange; the audio thread never loops on one.
 #[derive(Debug)]
 pub struct SharedParams {
+    pub recompute: Arc<SettingsRequests>,
     /// Current gain in dB (`VALUE` bits): the value the host, the GUI and the audio thread
     /// agree on. `HOST_CHANGED` is set with every main-thread write (flush while inactive,
     /// state load) in the same atomic step, and the count advances with it, so the audio
@@ -72,6 +113,7 @@ pub struct SharedParams {
 impl Default for SharedParams {
     fn default() -> Self {
         Self {
+            recompute: Arc::new(SettingsRequests::default()),
             gain: AtomicU64::new(bits(GAIN_DEFAULT_DB)),
             gui_gain: AtomicU64::new(u64::from(NO_GUI_GAIN)),
             gui_gesture: AtomicBool::new(false),
@@ -81,6 +123,23 @@ impl Default for SharedParams {
 }
 
 impl SharedParams {
+    pub fn value(&self, id: ClapId) -> Option<f32> {
+        match id {
+            PARAM_GAIN => Some(self.gain_db()),
+            PARAM_SUSTAIN => Some(self.recompute.settings().sustain),
+            PARAM_A4 => Some(self.recompute.settings().a4_hz),
+            _ => None,
+        }
+    }
+
+    pub fn set_recompute_from_host(&self, id: Option<ClapId>, value: f32) {
+        match id {
+            Some(PARAM_SUSTAIN) => self.recompute.set_sustain(value),
+            Some(PARAM_A4) => self.recompute.set_a4_hz(value),
+            _ => {}
+        }
+    }
+
     pub fn gain_db(&self) -> f32 {
         match self.gui_gain.load(Ordering::Acquire) as u32 {
             NO_GUI_GAIN => self.applied_gain_db(),
@@ -223,20 +282,43 @@ impl SharedParams {
 
 /// Plugin state format, saved by the host with the project.
 ///
-/// Version 1: `[1u8][gain_db: f32 little-endian]`.
+/// Version 1 stores gain in dB. Version 2 stores gain in dB, sustain, and A4 in Hz.
+/// Both start with one version byte followed by the values as little-endian f32s.
 pub mod state {
-    pub const VERSION: u8 = 1;
+    use super::Settings;
 
-    pub fn encode(gain_db: f32) -> [u8; 5] {
-        let g = gain_db.to_le_bytes();
-        [VERSION, g[0], g[1], g[2], g[3]]
+    pub const VERSION: u8 = 2;
+
+    pub fn encode(gain_db: f32, settings: Settings) -> [u8; 13] {
+        let mut bytes = [VERSION; 13];
+        for (out, value) in bytes[1..].as_chunks_mut::<4>().0.iter_mut().zip([
+            gain_db,
+            settings.sustain,
+            settings.a4_hz,
+        ]) {
+            *out = value.to_le_bytes();
+        }
+        bytes
     }
 
-    /// Decodes a saved state; `None` for an unknown version or any other length than five
-    /// bytes, so a future longer format must bump the version, never extend version 1.
-    pub fn decode(bytes: &[u8]) -> Option<f32> {
-        match bytes {
-            [VERSION, a, b, c, d] => Some(f32::from_le_bytes([*a, *b, *c, *d])),
+    /// Rejects unknown versions and incorrect payload lengths.
+    pub fn decode(bytes: &[u8]) -> Option<(f32, Settings)> {
+        let (&version, data) = bytes.split_first()?;
+        let mut values = data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(f32::from_le_bytes);
+        match (version, data.len()) {
+            (1, 4) => Some((values.next()?, Settings::default())),
+            (VERSION, 12) => Some((
+                values.next()?,
+                Settings {
+                    sustain: values.next()?,
+                    a4_hz: values.next()?,
+                },
+            )),
             _ => None,
         }
     }
@@ -249,7 +331,14 @@ mod tests {
 
     #[test]
     fn state_round_trip() {
-        assert_eq!(state::decode(&state::encode(-12.5)), Some(-12.5));
+        let settings = Settings {
+            sustain: 2.0,
+            a4_hz: 450.0,
+        };
+        assert_eq!(
+            state::decode(&state::encode(-12.5, settings)),
+            Some((-12.5, settings))
+        );
         assert_eq!(state::decode(&[2, 0, 0, 0, 0]), None);
         assert_eq!(state::decode(&[1, 0]), None);
         assert_eq!(

@@ -53,14 +53,6 @@ pub struct Span {
 /// `(re, -im)` so that the output is two FMAs per channel.
 #[derive(Debug, Clone, Default)]
 pub struct Bank {
-    /// State, real part.
-    pub zr: Vec<f32>,
-    /// State, imaginary part.
-    pub zi: Vec<f32>,
-    /// Pending state (hammer contact), real part; zero outside a contact.
-    pub ur: Vec<f32>,
-    /// Pending state, imaginary part.
-    pub ui: Vec<f32>,
     /// Free decay coefficient $c$, real and imaginary part.
     pub cr: Vec<f32>,
     /// See `cr`.
@@ -84,10 +76,6 @@ impl Bank {
     pub fn zeros(len: usize) -> Self {
         let z = || vec![0.0; len];
         Self {
-            zr: z(),
-            zi: z(),
-            ur: z(),
-            ui: z(),
             cr: z(),
             ci: z(),
             dr: z(),
@@ -101,12 +89,38 @@ impl Bank {
 
     /// Number of modes including padding.
     pub fn len(&self) -> usize {
-        self.zr.len()
+        self.cr.len()
     }
 
     /// Whether the bank has no modes.
     pub fn is_empty(&self) -> bool {
-        self.zr.is_empty()
+        self.cr.is_empty()
+    }
+}
+
+/// The ringing and pending hammer-contact states, in bank order.
+#[derive(Debug, Clone, Default)]
+pub struct ModeState {
+    /// State, real part.
+    pub zr: Vec<f32>,
+    /// State, imaginary part.
+    pub zi: Vec<f32>,
+    /// Pending state (hammer contact), real part; zero outside a contact.
+    pub ur: Vec<f32>,
+    /// Pending state, imaginary part.
+    pub ui: Vec<f32>,
+}
+
+impl ModeState {
+    /// A state bank with all its modes at rest.
+    pub fn zeros(len: usize) -> Self {
+        let z = || vec![0.0; len];
+        Self {
+            zr: z(),
+            zi: z(),
+            ur: z(),
+            ui: z(),
+        }
     }
 
     /// Silences a span: its states and pending states to zero.
@@ -129,7 +143,8 @@ impl Bank {
 /// `out0` (left) and `out1` (right). Never allocates.
 pub fn process(
     arch: pulp::Arch,
-    bank: &mut Bank,
+    bank: &Bank,
+    state: &mut ModeState,
     spans: &[Span],
     out0: &mut [f32],
     out1: &mut [f32],
@@ -140,6 +155,7 @@ pub fn process(
     }
     arch.dispatch(Kernel {
         bank,
+        state,
         spans,
         out0,
         out1,
@@ -147,7 +163,13 @@ pub fn process(
 }
 
 /// The scalar reference of [`process`]: one mode after another, one sample after another.
-pub fn process_scalar(bank: &mut Bank, spans: &[Span], out0: &mut [f32], out1: &mut [f32]) {
+pub fn process_scalar(
+    bank: &Bank,
+    state: &mut ModeState,
+    spans: &[Span],
+    out0: &mut [f32],
+    out1: &mut [f32],
+) {
     for sp in spans {
         for i in sp.start..sp.start + sp.len {
             let (cr, ci) = if sp.damped {
@@ -155,7 +177,7 @@ pub fn process_scalar(bank: &mut Bank, spans: &[Span], out0: &mut [f32], out1: &
             } else {
                 (bank.cr[i], bank.ci[i])
             };
-            let (mut r, mut im) = (bank.zr[i], bank.zi[i]);
+            let (mut r, mut im) = (state.zr[i], state.zi[i]);
             for (o0, o1) in out0.iter_mut().zip(out1.iter_mut()) {
                 *o0 += bank.g0r[i] * r + bank.g0n[i] * im;
                 *o1 += bank.g1r[i] * r + bank.g1n[i] * im;
@@ -164,8 +186,8 @@ pub fn process_scalar(bank: &mut Bank, spans: &[Span], out0: &mut [f32], out1: &
                 r = nr;
                 im = ni;
             }
-            bank.zr[i] = r;
-            bank.zi[i] = im;
+            state.zr[i] = r;
+            state.zi[i] = im;
         }
     }
 }
@@ -175,7 +197,8 @@ pub fn process_scalar(bank: &mut Bank, spans: &[Span], out0: &mut [f32], out1: &
 /// (`shares.len() == out0.len()`). Never allocates.
 pub fn process_attack(
     arch: pulp::Arch,
-    bank: &mut Bank,
+    bank: &Bank,
+    state: &mut ModeState,
     span: Span,
     shares: &[f32],
     out0: &mut [f32],
@@ -187,6 +210,7 @@ pub fn process_attack(
     }
     arch.dispatch(AttackKernel {
         bank,
+        state,
         span,
         shares,
         out0,
@@ -196,7 +220,8 @@ pub fn process_attack(
 
 /// The scalar reference of [`process_attack`], in the order of the Julia reference's `advance!`.
 pub fn process_attack_scalar(
-    bank: &mut Bank,
+    bank: &Bank,
+    state: &mut ModeState,
     span: Span,
     shares: &[f32],
     out0: &mut [f32],
@@ -208,8 +233,8 @@ pub fn process_attack_scalar(
         } else {
             (bank.cr[i], bank.ci[i])
         };
-        let (mut r, mut im) = (bank.zr[i], bank.zi[i]);
-        let (mut ur, mut ui) = (bank.ur[i], bank.ui[i]);
+        let (mut r, mut im) = (state.zr[i], state.zi[i]);
+        let (mut ur, mut ui) = (state.ur[i], state.ui[i]);
         for ((o0, o1), &q) in out0.iter_mut().zip(out1.iter_mut()).zip(shares) {
             *o0 += bank.g0r[i] * r + bank.g0n[i] * im;
             *o1 += bank.g1r[i] * r + bank.g1n[i] * im;
@@ -222,15 +247,16 @@ pub fn process_attack_scalar(
             ur = vr - q * vr;
             ui = vi - q * vi;
         }
-        bank.zr[i] = r;
-        bank.zi[i] = im;
-        bank.ur[i] = ur;
-        bank.ui[i] = ui;
+        state.zr[i] = r;
+        state.zi[i] = im;
+        state.ur[i] = ur;
+        state.ui[i] = ui;
     }
 }
 
 struct Kernel<'a> {
-    bank: &'a mut Bank,
+    bank: &'a Bank,
+    state: &'a mut ModeState,
     spans: &'a [Span],
     out0: &'a mut [f32],
     out1: &'a mut [f32],
@@ -327,9 +353,9 @@ impl pulp::WithSimd for Kernel<'_> {
             } else {
                 (&b.cr[range.clone()], &b.ci[range.clone()])
             };
-            let (zr, tail) = S::as_mut_simd_f32s(&mut b.zr[range.clone()]);
+            let (zr, tail) = S::as_mut_simd_f32s(&mut self.state.zr[range.clone()]);
             debug_assert!(tail.is_empty(), "spans are padded to whole vectors");
-            let (zi, _) = S::as_mut_simd_f32s(&mut b.zi[range.clone()]);
+            let (zi, _) = S::as_mut_simd_f32s(&mut self.state.zi[range.clone()]);
             let (cr, _) = S::as_simd_f32s(cr);
             let (ci, _) = S::as_simd_f32s(ci);
             let g = [
@@ -359,7 +385,8 @@ impl pulp::WithSimd for Kernel<'_> {
 }
 
 struct AttackKernel<'a> {
-    bank: &'a mut Bank,
+    bank: &'a Bank,
+    state: &'a mut ModeState,
     span: Span,
     shares: &'a [f32],
     out0: &'a mut [f32],
@@ -444,11 +471,11 @@ impl pulp::WithSimd for AttackKernel<'_> {
         } else {
             (&b.cr[range.clone()], &b.ci[range.clone()])
         };
-        let (zr, tail) = S::as_mut_simd_f32s(&mut b.zr[range.clone()]);
+        let (zr, tail) = S::as_mut_simd_f32s(&mut self.state.zr[range.clone()]);
         debug_assert!(tail.is_empty(), "spans are padded to whole vectors");
-        let (zi, _) = S::as_mut_simd_f32s(&mut b.zi[range.clone()]);
-        let (ur, _) = S::as_mut_simd_f32s(&mut b.ur[range.clone()]);
-        let (ui, _) = S::as_mut_simd_f32s(&mut b.ui[range.clone()]);
+        let (zi, _) = S::as_mut_simd_f32s(&mut self.state.zi[range.clone()]);
+        let (ur, _) = S::as_mut_simd_f32s(&mut self.state.ur[range.clone()]);
+        let (ui, _) = S::as_mut_simd_f32s(&mut self.state.ui[range.clone()]);
         let (cr, _) = S::as_simd_f32s(cr);
         let (ci, _) = S::as_simd_f32s(ci);
         let g = [
@@ -494,9 +521,10 @@ mod tests {
         }
     }
 
-    fn random_bank(spans: &[(usize, usize)], seed: u64) -> Bank {
+    fn random_bank(spans: &[(usize, usize)], seed: u64) -> (Bank, ModeState) {
         let len = spans.iter().map(|&(s, l)| s + l).max().unwrap_or(0);
         let mut b = Bank::zeros(len);
+        let mut state = ModeState::zeros(len);
         let mut rng = Lcg(seed);
         for &(start, l) in spans {
             // the last few modes of each span stay padding (silent)
@@ -515,15 +543,15 @@ mod tests {
                 b.ci[i] = ci as f32;
                 b.dr[i] = dr as f32;
                 b.di[i] = di as f32;
-                b.zr[i] = (rng.next() - 0.5) as f32;
-                b.zi[i] = (rng.next() - 0.5) as f32;
+                state.zr[i] = (rng.next() - 0.5) as f32;
+                state.zi[i] = (rng.next() - 0.5) as f32;
                 b.g0r[i] = (rng.next() - 0.5) as f32;
                 b.g0n[i] = (rng.next() - 0.5) as f32;
                 b.g1r[i] = (rng.next() - 0.5) as f32;
                 b.g1n[i] = (rng.next() - 0.5) as f32;
             }
         }
-        b
+        (b, state)
     }
 
     #[test]
@@ -539,24 +567,29 @@ mod tests {
                 damped: j % 2 == 1,
             })
             .collect();
-        let mut a = random_bank(&layout, 7);
-        let mut b = a.clone();
+        let (a, mut state) = random_bank(&layout, 7);
+        let mut reference = state.clone();
         let arch = pulp::Arch::new();
         for n in [1, 17, 64, 5] {
             let (mut l0, mut r0) = (vec![0.1; n], vec![-0.2; n]);
             let (mut l1, mut r1) = (l0.clone(), r0.clone());
-            process(arch, &mut a, &spans, &mut l0, &mut r0);
-            process_scalar(&mut b, &spans, &mut l1, &mut r1);
+            process(arch, &a, &mut state, &spans, &mut l0, &mut r0);
+            process_scalar(&a, &mut reference, &spans, &mut l1, &mut r1);
             for (x, y) in l0.iter().chain(&r0).zip(l1.iter().chain(&r1)) {
                 assert!((x - y).abs() <= 2e-5, "output {x} vs {y} (n = {n})");
             }
         }
-        for (x, y) in a.zr.iter().chain(&a.zi).zip(b.zr.iter().chain(&b.zi)) {
+        for (x, y) in state
+            .zr
+            .iter()
+            .chain(&state.zi)
+            .zip(reference.zr.iter().chain(&reference.zi))
+        {
             assert!((x - y).abs() <= 1e-6, "state {x} vs {y}");
         }
         // padding modes stayed silent
         for sp in &layout {
-            assert_eq!(a.zr[sp.0 + sp.1 - 1], 0.0);
+            assert_eq!(state.zr[sp.0 + sp.1 - 1], 0.0);
         }
     }
 
@@ -565,15 +598,15 @@ mod tests {
         // spans of 1, 3 and 5 vectors of 16 (whole groups of KA and a remainder), free and
         // damped, with pending states and the shares of a contact that ends inside the block
         let layout = [(0, 16), (16, 48), (64, 80)];
-        let mut a = random_bank(&layout, 11);
+        let (a, mut state) = random_bank(&layout, 11);
         let mut rng = Lcg(5);
         for i in 0..a.len() {
             if a.cr[i] != 0.0 {
-                a.ur[i] = (rng.next() - 0.5) as f32;
-                a.ui[i] = (rng.next() - 0.5) as f32;
+                state.ur[i] = (rng.next() - 0.5) as f32;
+                state.ui[i] = (rng.next() - 0.5) as f32;
             }
         }
-        let mut b = a.clone();
+        let mut reference = state.clone();
         let arch = pulp::Arch::new();
         let mut first = 0;
         for (j, n) in [1, 17, 64, 5, 64].into_iter().enumerate() {
@@ -588,21 +621,22 @@ mod tests {
                 };
                 let (mut l0, mut r0) = (vec![0.1; n], vec![-0.2; n]);
                 let (mut l1, mut r1) = (l0.clone(), r0.clone());
-                process_attack(arch, &mut a, span, &shares[..n], &mut l0, &mut r0);
-                process_attack_scalar(&mut b, span, &shares[..n], &mut l1, &mut r1);
+                process_attack(arch, &a, &mut state, span, &shares[..n], &mut l0, &mut r0);
+                process_attack_scalar(&a, &mut reference, span, &shares[..n], &mut l1, &mut r1);
                 for (x, y) in l0.iter().chain(&r0).zip(l1.iter().chain(&r1)) {
                     assert!((x - y).abs() <= 2e-5, "output {x} vs {y} (n = {n})");
                 }
             }
         }
-        let states = |b: &Bank| [b.zr.clone(), b.zi.clone(), b.ur.clone(), b.ui.clone()].concat();
-        for (x, y) in states(&a).iter().zip(&states(&b)) {
+        let states =
+            |b: &ModeState| [b.zr.clone(), b.zi.clone(), b.ur.clone(), b.ui.clone()].concat();
+        for (x, y) in states(&state).iter().zip(&states(&reference)) {
             assert!((x - y).abs() <= 1e-5, "state {x} vs {y}");
         }
         // the contact (120 samples) is over: nothing is pending
-        assert!(a.ur.iter().chain(&a.ui).all(|&u| u == 0.0));
+        assert!(state.ur.iter().chain(&state.ui).all(|&u| u == 0.0));
         for sp in &layout {
-            assert_eq!(a.zr[sp.0 + sp.1 - 1], 0.0);
+            assert_eq!(state.zr[sp.0 + sp.1 - 1], 0.0);
         }
     }
 
@@ -615,10 +649,11 @@ mod tests {
         let arch = pulp::Arch::new();
         for fs in [44_100.0, 48_000.0, 96_000.0] {
             let mut b = Bank::zeros(PAD);
+            let mut state = ModeState::zeros(PAD);
             let (cr, ci) = delta_coeff(sigma, f, fs);
             b.cr[0] = cr as f32;
             b.ci[0] = ci as f32;
-            b.zr[0] = 1.0;
+            state.zr[0] = 1.0;
             let spans = [Span {
                 start: 0,
                 len: PAD,
@@ -629,11 +664,11 @@ mod tests {
             let mut done = 0;
             while done < n {
                 let m = (n - done).min(MAX_BLOCK);
-                process(arch, &mut b, &spans, &mut l[..m], &mut r[..m]);
+                process(arch, &b, &mut state, &spans, &mut l[..m], &mut r[..m]);
                 done += m;
             }
             let t = n as f64 / fs;
-            let (zr, zi) = (f64::from(b.zr[0]), f64::from(b.zi[0]));
+            let (zr, zi) = (f64::from(state.zr[0]), f64::from(state.zi[0]));
             let amp_err = (zr.hypot(zi) / (-sigma * t).exp() - 1.0).abs();
             let expected = 2.0 * std::f64::consts::PI * f * t;
             let mut dphi = zi.atan2(zr) - expected.rem_euclid(2.0 * std::f64::consts::PI);

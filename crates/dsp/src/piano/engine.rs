@@ -1,12 +1,15 @@
 //! [`PianoEngine`]: events, pedal, dampers, activity and block processing.
 
+use std::sync::Arc;
+
 use instruments_model_format::piano::{KEYS, PianoModelV2};
 
-use super::coeffs::CoeffSet;
+use super::coeffs::{CoeffSet, Settings};
 use super::contact;
+use super::exchange::{AudioExchange, SettingsRequests, Worker};
 use super::key::KeyState;
 use super::model::{ModelError, PianoModel};
-use super::resonator::{self, MAX_BLOCK, Span};
+use super::resonator::{self, MAX_BLOCK, ModeState, Span};
 use crate::ftz::DenormalGuard;
 use crate::{Event, Processor};
 
@@ -26,10 +29,13 @@ const DEFAULT_RATE: f64 = 48_000.0;
 /// coefficients for the host's rate (allocates); [`Processor::event`] and
 /// [`Processor::render`] never allocate, lock or block. `render` sets flush-to-zero for its own
 /// duration.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct PianoEngine {
-    model: PianoModel,
-    set: CoeffSet,
+    model: Arc<PianoModel>,
+    set: Box<CoeffSet>,
+    state: ModeState,
+    exchange: Option<AudioExchange>,
+    worker: Option<Worker>,
     keys: [KeyState; KEYS],
     pedal: bool,
     /// Scratch list of the active keys' spans, capacity [`KEYS`].
@@ -42,12 +48,47 @@ pub struct PianoEngine {
     since_check: usize,
 }
 
+impl Clone for PianoEngine {
+    /// Copies playback state and coefficients into an independent engine.
+    fn clone(&self) -> Self {
+        Self {
+            model: Arc::clone(&self.model),
+            set: self.set.clone(),
+            state: self.state.clone(),
+            exchange: None,
+            worker: None,
+            keys: self.keys,
+            pedal: self.pedal,
+            spans: self.spans,
+            arch: self.arch,
+            sample_rate: self.sample_rate,
+            gain: self.gain,
+            gain_target: self.gain_target,
+            gain_coef: self.gain_coef,
+            since_check: self.since_check,
+        }
+    }
+}
+
+impl Drop for PianoEngine {
+    fn drop(&mut self) {
+        self.stop_worker();
+    }
+}
+
 impl PianoEngine {
     /// Copies the model into the engine's layout and prepares it for 48 kHz. Allocates.
     pub fn new(model: &PianoModelV2) -> Result<Self, ModelError> {
+        Ok(Self::from_model(PianoModel::new(model)?))
+    }
+
+    fn from_model(model: PianoModel) -> Self {
         let mut e = Self {
-            model: PianoModel::new(model)?,
-            set: CoeffSet::default(),
+            model: Arc::new(model),
+            set: Box::default(),
+            state: ModeState::default(),
+            exchange: None,
+            worker: None,
             keys: [KeyState::default(); KEYS],
             pedal: false,
             spans: [Span::default(); KEYS],
@@ -59,7 +100,73 @@ impl PianoEngine {
             since_check: 0,
         };
         e.prepare(DEFAULT_RATE, MAX_BLOCK);
-        Ok(e)
+        e
+    }
+
+    /// Prepares the engine at the requested settings and starts its worker. Call off the audio
+    /// thread. Dropping the engine or preparing it again joins the worker.
+    pub fn activate(
+        &mut self,
+        sample_rate: f64,
+        requests: Arc<SettingsRequests>,
+    ) -> std::io::Result<()> {
+        self.stop_worker();
+        let generation = requests.generation();
+        let settings = requests.settings();
+        self.prepare_settings(sample_rate, settings);
+        let (worker, exchange) = Worker::start(
+            Arc::clone(&self.model),
+            sample_rate,
+            requests,
+            generation,
+            settings,
+        )?;
+        self.worker = Some(worker);
+        self.exchange = Some(exchange);
+        Ok(())
+    }
+
+    fn stop_worker(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            let exchange = self.exchange.take().expect("active worker has an exchange");
+            worker.stop(exchange, std::mem::take(&mut self.set));
+        }
+    }
+
+    /// Applies a waiting coefficient set at the start of a block. Hosts that split a block
+    /// at event offsets call this once, then use [Self::render_segment] for its audio.
+    pub fn begin_block(&mut self) {
+        if let Some(exchange) = &mut self.exchange
+            && exchange.swap(&mut self.set)
+        {
+            for (i, &muted) in self.set.muted.iter().enumerate() {
+                if muted {
+                    self.state.zr[i] = 0.0;
+                    self.state.zi[i] = 0.0;
+                    self.state.ur[i] = 0.0;
+                    self.state.ui[i] = 0.0;
+                }
+            }
+        }
+    }
+
+    /// Renders a segment using the block's coefficients.
+    pub fn render_segment(&mut self, left: &mut [f32], right: &mut [f32]) {
+        debug_assert_eq!(left.len(), right.len());
+        let _ftz = DenormalGuard::new();
+        left.fill(0.0);
+        right.fill(0.0);
+        for (l, r) in left.chunks_mut(MAX_BLOCK).zip(right.chunks_mut(MAX_BLOCK)) {
+            self.render_chunk(l, r);
+        }
+    }
+
+    fn prepare_settings(&mut self, sample_rate: f64, settings: Settings) {
+        self.sample_rate = sample_rate;
+        *self.set = CoeffSet::new(&self.model, sample_rate, &settings);
+        self.state = ModeState::zeros(self.set.bank.len());
+        self.gain_coef = (1.0 - (-1.0 / (GAIN_SMOOTH_S * sample_rate)).exp()) as f32;
+        self.reset();
     }
 
     /// The rate the coefficients were computed for.
@@ -78,10 +185,10 @@ impl PianoEngine {
     }
 
     fn silence(&mut self) {
-        self.set.bank.zr.fill(0.0);
-        self.set.bank.zi.fill(0.0);
-        self.set.bank.ur.fill(0.0);
-        self.set.bank.ui.fill(0.0);
+        self.state.zr.fill(0.0);
+        self.state.zi.fill(0.0);
+        self.state.ur.fill(0.0);
+        self.state.ui.fill(0.0);
         self.keys = [KeyState::default(); KEYS];
         self.pedal = false;
         self.since_check = 0;
@@ -91,7 +198,7 @@ impl PianoEngine {
     pub fn choke(&mut self, key: u8) {
         if let Some(k) = Self::key_index(key) {
             let span = self.set.spans[k];
-            self.set.bank.clear(span);
+            self.state.clear(span);
             self.keys[k] = KeyState::default();
         }
     }
@@ -102,10 +209,13 @@ impl PianoEngine {
 
     fn note_on(&mut self, k: usize, midi_velocity: f64) {
         let (j, w, offset) = self.model.velocity_weights(midi_velocity);
-        let set = &mut self.set;
+        let set = &self.set;
         let total = set.bank.len();
         let start = set.spans[k].start;
         for b in start..start + set.modes[k] {
+            if set.muted[b] {
+                continue;
+            }
             let lo = f64::from(set.excite_db[j * total + b]);
             let e = if w > 0.0 {
                 let hi = f64::from(set.excite_db[(j + 1) * total + b]);
@@ -115,7 +225,7 @@ impl PianoEngine {
             } + offset;
             // the strike goes to the pending state; a re-strike adds to what is still pending
             // (it follows the new contact) and the mode keeps what it holds
-            set.bank.ur[b] += 10f64.powf(e / 20.0) as f32;
+            self.state.ur[b] += 10f64.powf(e / 20.0) as f32;
         }
         let len = self.model.contact_s(k, midi_velocity) * self.sample_rate;
         let ks = &mut self.keys[k];
@@ -128,7 +238,7 @@ impl PianoEngine {
 
     /// Marks keys whose output bound fell below [`ACTIVITY_THRESHOLD`] inactive and zeroes them.
     fn check_activity(&mut self) {
-        let b = &mut self.set.bank;
+        let b = &mut self.state;
         for (k, ks) in self.keys.iter_mut().enumerate() {
             if !ks.active {
                 continue;
@@ -167,7 +277,8 @@ impl PianoEngine {
                 contact::shares(ks.step, ks.len, &mut shares[..n]);
                 resonator::process_attack(
                     self.arch,
-                    &mut self.set.bank,
+                    &self.set.bank,
+                    &mut self.state,
                     span,
                     &shares[..n],
                     left,
@@ -176,7 +287,7 @@ impl PianoEngine {
                 ks.step = ks.step.saturating_add(n as u32);
                 if !ks.in_contact() {
                     // contact over: nothing is pending (the last share took it all)
-                    self.set.bank.clear_pending(span);
+                    self.state.clear_pending(span);
                 }
             } else {
                 self.spans[count] = span;
@@ -185,7 +296,8 @@ impl PianoEngine {
         }
         resonator::process(
             self.arch,
-            &mut self.set.bank,
+            &self.set.bank,
+            &mut self.state,
             &self.spans[..count],
             left,
             right,
@@ -207,17 +319,14 @@ impl PianoEngine {
 
 impl Processor for PianoEngine {
     fn prepare(&mut self, sample_rate: f64, _max_block: usize) {
-        self.sample_rate = sample_rate;
-        self.set = CoeffSet::new(&self.model, sample_rate);
-        self.gain_coef = (1.0 - (-1.0 / (GAIN_SMOOTH_S * sample_rate)).exp()) as f32;
-        self.reset();
+        self.stop_worker();
+        self.prepare_settings(sample_rate, Settings::default());
     }
 
     fn reset(&mut self) {
         self.silence();
         self.gain = self.gain_target;
     }
-
     fn event(&mut self, event: Event) {
         match event {
             Event::NoteOn { key, velocity } => {
@@ -243,16 +352,14 @@ impl Processor for PianoEngine {
     }
 
     fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
-        debug_assert_eq!(left.len(), right.len());
-        let _ftz = DenormalGuard::new();
-        left.fill(0.0);
-        right.fill(0.0);
-        for (l, r) in left.chunks_mut(MAX_BLOCK).zip(right.chunks_mut(MAX_BLOCK)) {
-            self.render_chunk(l, r);
-        }
+        self.begin_block();
+        self.render_segment(left, right);
     }
 
     fn is_active(&self) -> bool {
         self.keys.iter().any(|k| k.active)
     }
 }
+
+#[cfg(test)]
+mod tests;
