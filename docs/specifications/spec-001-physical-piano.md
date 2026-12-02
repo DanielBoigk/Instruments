@@ -26,7 +26,7 @@ Every mechanism gets an explanatory page in the vault before or while it is buil
 
 ## GUI (draft)
 
-egui ([[adr-0006-gui-with-egui|ADR-0006]]): the controls above grouped as *Tuning*, *Hammer*, *Strings*, *Soundboard & mics*, *Resonance & noises*; a keyboard showing active keys and damper state (useful to see sympathetic resonance); output meters; the loaded model with its licence and attribution. Details: T-020.
+The egui editor ([[adr-0006-gui-with-egui|ADR-0006]]) orders controls by *Tuning*, *Hammer*, *Strings*, *Soundboard & mics*, *Resonance & noises*, then *Output*. See [[t-020-piano-editor#Outcome|T-020’s outcome]] for the controls available today, the keyboard and pedal display, the output meters, and the model attribution.
 
 ## Budget (to be confirmed)
 

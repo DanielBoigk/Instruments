@@ -1,5 +1,5 @@
 //! The plugin's `process` allocates nothing (debug builds: `assert_no_alloc` aborts on any
-//! allocation inside the closure), with the piano engine playing, the pedal and the gain moving.
+//! allocation inside the closure), with the piano engine playing and publishing editor telemetry.
 
 use assert_no_alloc::{AllocDisabler, assert_no_alloc};
 use clack_host::events::Match;
@@ -28,7 +28,7 @@ fn process_does_not_allocate() {
 
     let mut events = EventBuffer::with_capacity(16);
     events.push(&MidiEvent::new(0, 0, [0xB0, 64, 127]));
-    for (i, key) in [36u16, 48, 60, 64, 67, 72].into_iter().enumerate() {
+    for (i, key) in [36u16, 48, 60, 64, 67, 72, 96].into_iter().enumerate() {
         events.push(&NoteOnEvent::new(
             1 + i as u32 * 30,
             Pckn::new(0u16, 0u16, key, Match::All),
@@ -56,7 +56,8 @@ fn process_does_not_allocate() {
         Pckn::new(0u16, 0u16, 60u16, Match::All),
         0.0,
     ));
-    events.push(&MidiEvent::new(230, 0, [0xB0, 64, 0]));
+    let mut pedal_up = EventBuffer::with_capacity(1);
+    pedal_up.push(&MidiEvent::new(0, 0, [0xB0, 64, 0]));
     let empty = EventBuffer::new();
 
     let mut out = [vec![0f32; BLOCK], vec![0f32; BLOCK]];
@@ -75,7 +76,12 @@ fn process_does_not_allocate() {
             // next blocks swap it in under `assert_no_alloc`.
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        let input = if b == 0 { &events } else { &empty };
+        // Publish the chord with the pedal down in the first block and up in the second.
+        let input = match b {
+            0 => &events,
+            1 => &pedal_up,
+            _ => &empty,
+        };
         let input = input.as_input();
         let mut output = output_events.as_output();
         assert_no_alloc(|| {
@@ -84,6 +90,11 @@ fn process_does_not_allocate() {
                 .unwrap();
         });
     }
-    assert!(out[0].iter().any(|s| *s != 0.0), "the piano sounds");
+    for channel in out {
+        assert!(
+            channel.iter().any(|s| *s != 0.0),
+            "both metered channels sound"
+        );
+    }
     plugin.deactivate(processor.stop_processing());
 }

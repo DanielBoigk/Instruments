@@ -1,23 +1,54 @@
 //! The plugin GUI: egui through egui-baseview, embedded in the window the host provides
-//! (ADR-0006). It talks to the audio thread only through `SharedParams` atomics.
+//! (ADR-0006). Parameters and engine telemetry cross threads through atomics.
+
+mod keyboard;
+mod meter;
 
 use std::marker::PhantomData;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use clack_extensions::gui::{GuiApiType, GuiConfiguration, GuiSize, PluginGuiImpl, Window};
 use clack_plugin::prelude::*;
 use egui_baseview::baseview::dpi::LogicalSize;
 use egui_baseview::{EguiWindow, EguiWindowSettings, RepaintNotifier};
 
-use instruments_params::Scale;
+use egui::{Color32, Ui};
+use instruments_params::{ParamCell, Scale};
 
-use crate::params::{GAIN, SharedParams};
+use crate::params::SharedParams;
+use crate::view::EngineView;
 use crate::{PianoMainThread, request_parameter_flush};
 
 /// Logical size of the editor window.
-const WIDTH: u32 = 460;
-const HEIGHT: u32 = 200;
+const WIDTH: u32 = 720;
+const HEIGHT: u32 = 400;
+const FRAME_INTERVAL: Duration = Duration::from_millis(33);
+const ACCENT: Color32 = Color32::from_rgb(105, 212, 188);
+const GOLD: Color32 = Color32::from_rgb(234, 173, 79);
+const DIM: Color32 = Color32::from_rgb(158, 171, 177);
+
+const GROUPS: [&str; 6] = [
+    "Tuning",
+    "Hammer",
+    "Strings",
+    "Soundboard & mics",
+    "Resonance & noises",
+    "Output",
+];
+
+fn control_sections(
+    cells: &[ParamCell],
+) -> impl Iterator<Item = (&'static str, impl Iterator<Item = &ParamCell>)> {
+    GROUPS.into_iter().filter_map(|group| {
+        let mut controls = cells
+            .iter()
+            .filter(move |cell| cell.desc().group == group)
+            .peekable();
+        controls.peek()?;
+        Some((group, controls))
+    })
+}
 
 /// An open editor window.
 pub struct PianoGui<'host> {
@@ -30,8 +61,7 @@ pub struct PianoGui<'host> {
 impl<'host> PianoGui<'host> {
     fn open(
         parent: Window<'_, '_>,
-        params: &Arc<SharedParams>,
-        attribution: String,
+        shared: &crate::PianoShared,
         scale: f64,
         host: HostSharedHandle<'host>,
     ) -> Result<Self, PluginError> {
@@ -39,15 +69,18 @@ impl<'host> PianoGui<'host> {
         let settings = EguiWindowSettings::new()
             .with_title(crate::PLUGIN_NAME)
             .with_size(LogicalSize::new(WIDTH as f64, HEIGHT as f64))
+            .with_resizable(false)
             .with_parent(&parent)
             .with_fallback_scale_factor(scale)
             .with_repaint_notifier(repaint.clone())
-            .with_repaint_poll_interval(Duration::from_millis(30));
+            .with_repaint_poll_interval(FRAME_INTERVAL);
         let host = EditorHost::new(host);
         let app = EditorApp {
             host: Arc::clone(&host.handle),
-            params: Arc::clone(params),
-            attribution,
+            params: Arc::clone(&shared.params),
+            view: Arc::clone(&shared.view),
+            meters: Default::default(),
+            attribution: crate::model::attribution(shared.model),
         };
         // The host only sees a generic error; print the cause for its log (main thread, not
         // the audio thread, so writing to stderr is fine here).
@@ -62,7 +95,7 @@ impl<'host> PianoGui<'host> {
             window,
             repaint,
             host,
-            params: Arc::clone(params),
+            params: Arc::clone(&shared.params),
         })
     }
 
@@ -118,45 +151,152 @@ fn request_flush(handle: &Mutex<Option<HostSharedHandle<'static>>>) {
 struct EditorApp {
     host: Arc<Mutex<Option<HostSharedHandle<'static>>>>,
     params: Arc<SharedParams>,
-    /// The model's attribution line (CC BY; T-009 D4).
+    view: Arc<EngineView>,
+    meters: [meter::Meter; 2],
     attribution: String,
 }
 
 impl egui_baseview::App for EditorApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut egui_baseview::Frame) {
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.heading(crate::PLUGIN_NAME);
-            ui.label("Work in progress: modal piano, stage 1.");
-            ui.small(&self.attribution);
-            ui.add_space(8.0);
+    fn build(
+        &mut self,
+        ctx: egui::Context,
+        _frame: &mut egui_baseview::Frame,
+    ) -> Result<(), egui_baseview::baseview::HandlerError> {
+        // egui-baseview resizes its window when egui's zoom factor changes.
+        ctx.options_mut(|options| options.zoom_with_keyboard = false);
+        Ok(())
+    }
 
-            let gain = &self.params.store.cells()[GAIN];
-            let desc = gain.desc();
-            let mut value = gain.value();
-            let slider = ui.add(
-                egui::Slider::new(&mut value, desc.min..=desc.max)
-                    .text(desc.name)
-                    .logarithmic(desc.scale == Scale::Log)
-                    .fixed_decimals(desc.decimals)
-                    .custom_formatter(|value, _| {
-                        let mut text = String::new();
-                        desc.format(value, &mut text)
-                            .expect("formatting into a String");
-                        text
-                    })
-                    .custom_parser(|text| desc.parse(text)),
-            );
-            if slider.changed() {
-                gain.set_from_gui(value);
-            }
-            let gesture_changed =
-                gain.set_gesture(slider.is_pointer_button_down_on() || slider.dragged());
-            if slider.changed() || gesture_changed {
-                request_flush(&self.host);
-            }
-        });
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut egui_baseview::Frame) {
+        self.draw(ui);
     }
 }
+
+impl EditorApp {
+    fn draw(&mut self, ui: &mut Ui) {
+        ui.ctx().request_repaint_after(FRAME_INTERVAL);
+        let now = Instant::now();
+        for (meter, peak) in self.meters.iter_mut().zip(self.view.take_peaks()) {
+            meter.update(peak, now);
+        }
+
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(Color32::from_rgb(25, 32, 36))
+                    .inner_margin(16),
+            )
+            .show(ui, |ui| {
+                ui.heading(crate::PLUGIN_NAME);
+                ui.colored_label(DIM, &self.attribution);
+                ui.add_space(10.0);
+                ui.separator();
+                ui.add_space(8.0);
+
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(178.0)
+                            .show(ui, |ui| {
+                                ui.set_width(386.0);
+                                ui.spacing_mut().slider_width = 210.0;
+                                ui.visuals_mut().slider_trailing_fill = true;
+                                for (group, controls) in control_sections(self.params.store.cells())
+                                {
+                                    ui.push_id(group, |ui| {
+                                        ui.strong(group);
+                                        for param in controls {
+                                            ui.push_id(param.desc().id, |ui| {
+                                                self.control(ui, param)
+                                            });
+                                        }
+                                        ui.add_space(5.0);
+                                    });
+                                }
+                            });
+                    });
+
+                    ui.add_space(15.0);
+                    ui.vertical(|ui| {
+                        egui::Frame::new()
+                            .fill(Color32::from_rgb(32, 41, 46))
+                            .corner_radius(6)
+                            .inner_margin(12)
+                            .show(ui, |ui| {
+                                ui.strong("Output level · dBFS");
+                                ui.add_space(5.0);
+                                let width = ui.available_width();
+                                for (meter, channel) in self.meters.iter_mut().zip(["L", "R"]) {
+                                    meter.show(ui, channel, width);
+                                }
+                            });
+                    });
+                });
+
+                ui.add_space((ui.available_height() - 112.0).max(0.0));
+                ui.separator();
+                keyboard::show(ui, self.view.keys());
+            });
+    }
+
+    fn control(&self, ui: &mut Ui, param: &ParamCell) {
+        let desc = param.desc();
+        let original = param.value();
+        let mut value = original;
+        let dragging = ui
+            .horizontal(|ui| {
+                let label = ui.add_sized([68.0, 18.0], egui::Label::new(desc.name));
+                let range = desc.min..=desc.max;
+                let rail = ui
+                    .add(
+                        egui::Slider::new(&mut value, range.clone())
+                            .logarithmic(desc.scale == Scale::Log)
+                            .show_value(false),
+                    )
+                    .labelled_by(label.id);
+                // The rail has drag sense. Check the pointer's double-click over this rail, leaving
+                // the numeric field free for text entry.
+                let reset = rail.contains_pointer()
+                    && ui.input(|input| {
+                        input
+                            .pointer
+                            .button_double_clicked(egui::PointerButton::Primary)
+                    });
+                let field = ui
+                    .add_sized(
+                        [80.0, 18.0],
+                        egui::DragValue::new(&mut value)
+                            .range(range)
+                            .speed((desc.max - desc.min) / ui.spacing().slider_width)
+                            .fixed_decimals(desc.decimals)
+                            .update_while_editing(false)
+                            .custom_formatter(|value, _| {
+                                let mut text = String::new();
+                                desc.format(value, &mut text)
+                                    .expect("formatting into a String");
+                                text
+                            })
+                            .custom_parser(|text| desc.parse(text)),
+                    )
+                    .labelled_by(label.id);
+                if reset {
+                    value = desc.default;
+                }
+                rail.is_pointer_button_down_on() || field.dragged()
+            })
+            .inner;
+        if value != original {
+            param.set_from_gui(value);
+        }
+        let gesture_changed = param.set_gesture(dragging);
+        if value != original || gesture_changed {
+            request_flush(&self.host);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
 
 impl PluginGuiImpl for PianoMainThread<'_> {
     fn is_api_supported(&self, configuration: GuiConfiguration) -> bool {
@@ -214,8 +354,7 @@ impl PluginGuiImpl for PianoMainThread<'_> {
     fn set_parent(&self, window: Window) -> Result<(), PluginError> {
         let gui = PianoGui::open(
             window,
-            &self.shared.params,
-            crate::model::attribution(self.shared.model),
+            self.shared,
             self.gui_scale.get(),
             self.host.shared(),
         )?;

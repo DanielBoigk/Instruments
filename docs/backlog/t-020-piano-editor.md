@@ -3,7 +3,7 @@ title: "T-020 — The piano's editor: every parameter as a control, a keyboard w
 ---
 # T-020 — The piano's editor: every parameter as a control, a keyboard with key and damper state, output meters, the model and its licence
 
-**Status:** in progress · **Area:** rust · **Depends on:** T-009, T-025
+**Status:** done (the maintainer's look at the screenshot pending) · **Area:** rust · **Depends on:** T-009, T-025
 
 **Read for that:** [[spec-001-physical-piano|Spec 001]] (*GUI (draft)*), [[t-025-crates-params|T-025]] (the description and store the editor reads), [[adr-0006-gui-with-egui|ADR-0006]], [[plugin-formats|Plugin formats]] (audio-thread rules), [[t-009-piano-clap-plugin|T-009]] (D4: attribution), `crates/piano/src/{gui,audio}.rs`, `crates/dsp/src/piano/{engine,key}.rs`, `scripts/gui-smoke-test.sh`.
 
@@ -32,3 +32,14 @@ title: "T-020 — The piano's editor: every parameter as a control, a keyboard w
 Out of scope: controls for parameters that do not exist yet, resizing, presets (T-019), settings files (T-030), playing from the editor.
 
 **Done when:** the gates of AGENTS.md pass including the GUI smoke test; unit tests cover the bit sets (all 88 keys, pedal), the meter ballistics and the table-driven layout (every table entry gets exactly one control, groups in order); `no_alloc` passes with the view and meters written; a screenshot of the editor while a chord sounds is attached to this page's outcome; the maintainer has looked at it.
+
+## Outcome
+
+- The editor shows A4 under *Tuning*, Sustain under *Strings*, and Gain under *Output*. The table supplies each slider and editable value. Double-click a slider rail to reset it.
+- The display-only keyboard shows held, sounding and undamped keys alongside the sustain pedal state. Each output meter shows dBFS and peak hold. Click the meter to clear its clip indicator.
+- The model line gives `salamander-c5` version `2026-12-02`, the CC BY 4.0 fit licence and the Salamander Grand Piano V3 attribution (Alexander Holm, CC BY 3.0).
+- *Undamped* is a blue bar across the foot of the key (first drawn as a faint grey bar; made visible after the maintainer saw the first screenshot).
+- The image is the X11 smoke test's capture (`GUI_SMOKE_PPM`): the editor embedded in a host window while a pedalled chord plays, two keys of it released. Gates: fmt, clippy, nextest (124 passed, 1 skipped: the X11 test, run by the smoke test), clap-validator (35 passed, 9 skipped), GUI smoke test passed.
+- Implemented by Codex; reviewed by Mistral (defects only, probes in a scratch worktree). **Triage:** no verified defect. Bit sets (index = MIDI − 21 across both words, C8 = 87, no bits above 87, undamped = not (damper and not held and not pedal)), peak merging (NaN dropped, −0.0, ±∞, mono), meter ballistics, `no_alloc`, gestures (drag, reset, typed value, parse failure, gesture closed on drop) all probed and passed. One latent note — a table entry whose group is not one of the six names would get no control — is already caught by `layout_has_one_control_per_parameter_in_spec_order`, which runs on the real table and checks every id; no change.
+
+![[t-020-editor.png]]

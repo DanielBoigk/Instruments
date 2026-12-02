@@ -101,6 +101,9 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
             }
         }
 
+        self.shared.view.publish_keys(&self.engine);
+        self.shared.view.publish_peaks(left, right.as_deref());
+
         if changes.gain {
             self.shared.params.store.cells()[GAIN].publish_from_audio(self.gain_db, epochs[GAIN]);
         }
@@ -123,11 +126,13 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
     fn stop_processing(&mut self) {
         self.engine.event(Event::AllNotesOff);
         self.notes.fill([None; ADDRESSES_PER_KEY]);
+        self.shared.view.publish_keys(&self.engine);
     }
 
     fn reset(&mut self) {
         self.engine.reset();
         self.notes.fill([None; ADDRESSES_PER_KEY]);
+        self.shared.view.publish_keys(&self.engine);
     }
 }
 

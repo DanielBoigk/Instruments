@@ -17,6 +17,6 @@ mod model;
 pub mod resonator;
 
 pub use coeffs::Settings;
-pub use engine::{ACTIVITY_THRESHOLD, PianoEngine};
+pub use engine::{ACTIVITY_THRESHOLD, PianoEngine, PianoKeyState};
 pub use exchange::SettingsRequests;
 pub use model::ModelError;

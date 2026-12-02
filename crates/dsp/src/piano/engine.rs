@@ -23,6 +23,14 @@ const GAIN_SMOOTH_S: f64 = 0.020;
 /// Default rate until `prepare` is called.
 const DEFAULT_RATE: f64 = 48_000.0;
 
+/// Playback and damper state of one key, for display.
+#[derive(Clone, Copy, Debug)]
+pub struct PianoKeyState {
+    pub held: bool,
+    pub sounding: bool,
+    pub undamped: bool,
+}
+
 /// The stage-1 piano engine: plays a format-v2 model (see the module docs of `piano`).
 ///
 /// Built off the audio thread with [`PianoEngine::new`]; [`Processor::prepare`] computes the
@@ -177,6 +185,23 @@ impl PianoEngine {
     /// Number of keys being computed.
     pub fn active_keys(&self) -> usize {
         self.keys.iter().filter(|k| k.active).count()
+    }
+
+    /// Current key states in ascending pitch order (A0 through C8).
+    pub fn key_states(&self) -> impl ExactSizeIterator<Item = PianoKeyState> + '_ {
+        self.keys
+            .iter()
+            .zip(&self.model.keys)
+            .map(|(key, model)| PianoKeyState {
+                held: key.held,
+                sounding: key.active,
+                undamped: !key.damped(model.has_damper, self.pedal),
+            })
+    }
+
+    /// Whether the sustain pedal is down.
+    pub fn pedal_down(&self) -> bool {
+        self.pedal
     }
 
     /// Modes computed per sample while every key is active (padding included).

@@ -5,7 +5,7 @@
 //! Needs an X server with OpenGL, so it is ignored by default. Run it with
 //! `scripts/gui-smoke-test.sh` (starts Xvfb with Mesa), or on a desktop with
 //! `cargo test -p instruments-piano --test gui_x11 -- --ignored`.
-//! If `GUI_SMOKE_PPM` is set, the editor's pixels are written there as a PPM image.
+//! If `GUI_SMOKE_PPM` is set, the sounding chord is captured as a PPM image.
 
 #![cfg(target_os = "linux")]
 
@@ -14,7 +14,10 @@ mod common;
 use std::time::{Duration, Instant};
 
 use clack_extensions::gui::{GuiApiType, GuiConfiguration, PluginGui, Window};
-use common::load;
+use clack_host::events::event_types::{MidiEvent, NoteOffEvent, NoteOnEvent};
+use clack_host::prelude::*;
+use clack_host::process::StartedPluginAudioProcessor;
+use common::{Host, HostAudio, load};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{ConnectionExt, CreateWindowAux, ImageFormat, MapState, WindowClass};
 
@@ -58,7 +61,8 @@ fn editor_embeds_in_a_parent_window_and_draws() {
     ));
     gui.create(&handle, config).expect("create");
     let size = gui.get_size(&handle).expect("size");
-    assert!(size.width > 0 && size.height > 0);
+    assert_eq!((size.width, size.height), (720, 400));
+    assert!(!gui.can_resize(&handle));
 
     // SAFETY: `parent` is a live X11 window we created and keep alive until after `destroy`.
     unsafe { gui.set_parent(&handle, Window::from_x11_handle(parent as _)) }.expect("set_parent");
@@ -70,9 +74,10 @@ fn editor_embeds_in_a_parent_window_and_draws() {
     })
     .expect("the editor window must become a child of the host's window");
 
-    // Give egui a few frames, then read back the editor's pixels.
-    std::thread::sleep(Duration::from_millis(1500));
+    // Check that the editor is drawable while the host is processing a chord.
+    let processor = play_chord(&mut plugin);
     let geometry = conn.get_geometry(child).unwrap().reply().unwrap();
+    assert_eq!((geometry.width, geometry.height), (720, 400));
     let image = conn
         .get_image(
             ImageFormat::Z_PIXMAP,
@@ -107,6 +112,8 @@ fn editor_embeds_in_a_parent_window_and_draws() {
         distinct.len()
     );
 
+    plugin.deactivate(processor.stop_processing());
+    let handle = plugin.plugin_handle();
     gui.hide(&handle).expect("hide");
     let visibility = |state| {
         wait_for(Duration::from_secs(5), || {
@@ -130,6 +137,66 @@ fn editor_embeds_in_a_parent_window_and_draws() {
         tree.children.is_empty().then_some(())
     });
     assert!(gone.is_some(), "destroy must remove the editor window");
+}
+
+fn play_chord(plugin: &mut PluginInstance<Host>) -> StartedPluginAudioProcessor<Host> {
+    const BLOCK: usize = 480;
+    let config = PluginAudioConfiguration {
+        sample_rate: 48_000.0,
+        min_frames_count: 1,
+        max_frames_count: BLOCK as u32,
+    };
+    let mut processor = plugin
+        .activate(|_, _| HostAudio, config)
+        .unwrap()
+        .start_processing()
+        .unwrap();
+
+    let mut chord = EventBuffer::with_capacity(8);
+    chord.push(&MidiEvent::new(0, 0, [0xB0, 64, 127]));
+    for key in [36u16, 48, 60, 64, 67, 72] {
+        chord.push(&NoteOnEvent::new(0, Pckn::new(0u16, 0u16, key, 0u32), 0.8));
+    }
+    let mut release = EventBuffer::with_capacity(2);
+    for key in [48u16, 64] {
+        release.push(&NoteOffEvent::new(0, Pckn::new(0u16, 0u16, key, 0u32), 0.0));
+    }
+    let empty = EventBuffer::new();
+    let mut out = [[0.0f32; BLOCK]; 2];
+    let mut ports = AudioPorts::with_capacity(2, 1);
+    let mut output_events = EventBuffer::with_capacity(8);
+    let inputs = InputAudioBuffers::empty();
+    let start = Instant::now();
+    for block in 0..40 {
+        let input = match block {
+            0 => &chord,
+            20 => &release,
+            _ => &empty,
+        };
+        let mut outputs = ports.with_output_buffers([AudioPortBuffer {
+            channels: AudioPortBufferType::f32_output_only(
+                out.iter_mut().map(|b| b.as_mut_slice()),
+            ),
+            latency: 0,
+        }]);
+        processor
+            .process(
+                &inputs,
+                &mut outputs,
+                &input.as_input(),
+                &mut output_events.as_output(),
+                None,
+                None,
+            )
+            .unwrap();
+        let next = start + Duration::from_millis((block + 1) * 10);
+        std::thread::sleep(next.saturating_duration_since(Instant::now()));
+    }
+    assert!(
+        out.iter()
+            .all(|ch| ch.iter().any(|sample| sample.abs() > 0.001))
+    );
+    processor
 }
 
 fn wait_for<T>(timeout: Duration, mut f: impl FnMut() -> Option<T>) -> Option<T> {

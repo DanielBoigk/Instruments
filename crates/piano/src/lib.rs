@@ -10,6 +10,7 @@ mod audio;
 mod gui;
 pub mod model;
 mod params;
+mod view;
 
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
@@ -25,6 +26,7 @@ use instruments_model_format::piano::PianoModelV2;
 pub use audio::PianoAudioProcessor;
 use gui::PianoGui;
 use params::SharedParams;
+use view::EngineView;
 
 /// The CLAP plugin id. Never change it: hosts store projects by it.
 pub const PLUGIN_ID: &str = "io.github.danielboigk.instruments.piano";
@@ -61,9 +63,11 @@ impl DefaultPluginFactory for PianoPlugin {
     }
 
     fn new_shared(_host: HostSharedHandle<'_>) -> Result<Self::Shared<'_>, PluginError> {
+        let model = model::model()?;
         Ok(PianoShared {
             params: Arc::new(SharedParams::default()),
-            model: model::model()?,
+            model,
+            view: Arc::new(EngineView::new(model)),
         })
     }
 
@@ -83,6 +87,7 @@ impl DefaultPluginFactory for PianoPlugin {
 /// Data shared by all threads of one plugin instance.
 pub struct PianoShared {
     params: Arc<SharedParams>,
+    view: Arc<EngineView>,
     /// The built-in model, parsed once per process.
     model: &'static PianoModelV2,
 }
