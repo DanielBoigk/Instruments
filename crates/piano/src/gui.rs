@@ -10,7 +10,9 @@ use clack_plugin::prelude::*;
 use egui_baseview::baseview::dpi::LogicalSize;
 use egui_baseview::{EguiWindow, EguiWindowSettings, RepaintNotifier};
 
-use crate::params::{GAIN_MAX_DB, GAIN_MIN_DB, SharedParams};
+use instruments_params::Scale;
+
+use crate::params::{GAIN, SharedParams};
 use crate::{PianoMainThread, request_parameter_flush};
 
 /// Logical size of the editor window.
@@ -72,7 +74,11 @@ impl<'host> PianoGui<'host> {
 
 impl Drop for PianoGui<'_> {
     fn drop(&mut self) {
-        if self.params.set_gesture(false) {
+        let mut gesture_changed = false;
+        for param in self.params.store.cells() {
+            gesture_changed |= param.set_gesture(false);
+        }
+        if gesture_changed {
             request_flush(&self.host.handle);
         }
     }
@@ -124,19 +130,27 @@ impl egui_baseview::App for EditorApp {
             ui.small(&self.attribution);
             ui.add_space(8.0);
 
-            let mut gain_db = self.params.gain_db();
+            let gain = &self.params.store.cells()[GAIN];
+            let desc = gain.desc();
+            let mut value = gain.value();
             let slider = ui.add(
-                egui::Slider::new(&mut gain_db, GAIN_MIN_DB..=GAIN_MAX_DB)
-                    .text("Gain")
-                    .suffix(" dB")
-                    .fixed_decimals(1),
+                egui::Slider::new(&mut value, desc.min..=desc.max)
+                    .text(desc.name)
+                    .logarithmic(desc.scale == Scale::Log)
+                    .fixed_decimals(desc.decimals)
+                    .custom_formatter(|value, _| {
+                        let mut text = String::new();
+                        desc.format(value, &mut text)
+                            .expect("formatting into a String");
+                        text
+                    })
+                    .custom_parser(|text| desc.parse(text)),
             );
             if slider.changed() {
-                self.params.set_gain_db_from_gui(gain_db);
+                gain.set_from_gui(value);
             }
-            let gesture_changed = self
-                .params
-                .set_gesture(slider.is_pointer_button_down_on() || slider.dragged());
+            let gesture_changed =
+                gain.set_gesture(slider.is_pointer_button_down_on() || slider.dragged());
             if slider.changed() || gesture_changed {
                 request_flush(&self.host);
             }

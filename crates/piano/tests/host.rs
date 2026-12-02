@@ -338,7 +338,35 @@ fn host_a4_automation_changes_a_struck_keys_pitch() {
 }
 
 #[test]
-fn state_v2_round_trips_and_v1_restores_defaults() {
+fn parameter_text_uses_stable_units_and_clamps_input() {
+    let (_entry, mut plugin) = load();
+    let handle = plugin.plugin_handle();
+    let params = handle.get_extension::<PluginParams>().unwrap();
+    let mut buffer = [0; 32];
+    for (id, value, text, high, max) in [
+        (1, 0.0, c"0.0 dB", c"20 dB", 6.0),
+        (2, 1.0, c"1.00 ×", c"20 ×", 4.0),
+        (3, 440.0, c"440.00 Hz", c"480 Hz", 466.0),
+    ] {
+        let id = ClapId::new(id);
+        assert_eq!(
+            params
+                .value_to_text(&handle, id, value, &mut buffer)
+                .unwrap(),
+            text.to_bytes()
+        );
+        assert_eq!(params.text_to_value(&handle, id, text), Some(value));
+        assert_eq!(params.text_to_value(&handle, id, high), Some(max));
+        assert_eq!(params.text_to_value(&handle, id, c"NaN"), None);
+    }
+    assert_eq!(
+        params.text_to_value(&handle, ClapId::new(3), c" 445 "),
+        Some(445.0)
+    );
+}
+
+#[test]
+fn state_v3_round_trips_and_v1_and_v2_still_load() {
     let (_entry, mut plugin) = load();
     let handle = plugin.plugin_handle();
     let state = handle.get_extension::<PluginState>().unwrap();
@@ -346,7 +374,7 @@ fn state_v2_round_trips_and_v1_restores_defaults() {
 
     let mut initial = Vec::new();
     state.save(&handle, &mut initial).unwrap();
-    assert_eq!(initial[0], 2, "state version");
+    assert_eq!(&initial[..3], &[3, 3, 0], "state version and count");
     let mut inactive = plugin.inactive_plugin_handle().unwrap();
     let mut output = EventBuffer::new();
     for (id, value) in [(1, -7.0), (2, 2.5), (3, 450.0)] {
@@ -371,6 +399,17 @@ fn state_v2_round_trips_and_v1_restores_defaults() {
     for (id, value) in [(1, -3.0), (2, 1.0), (3, 440.0)] {
         assert_eq!(params.get_value(&handle, ClapId::new(id)), Some(value));
     }
+    let mut v2 = vec![2];
+    for value in [-12.5f32, 2.0, 450.0] {
+        v2.extend(value.to_le_bytes());
+    }
+    state.load(&handle, &mut v2.as_slice()).unwrap();
+    for (id, value) in [(1, -12.5), (2, 2.0), (3, 450.0)] {
+        assert_eq!(params.get_value(&handle, ClapId::new(id)), Some(value));
+    }
+    assert!(state.load(&handle, &mut &saved[..saved.len() - 1]).is_err());
+    saved.push(0);
+    assert!(state.load(&handle, &mut saved.as_slice()).is_err());
     assert!(state.load(&handle, &mut [9u8, 0, 0].as_slice()).is_err());
     assert!(state.load(&handle, &mut [2u8, 0, 0].as_slice()).is_err());
 }

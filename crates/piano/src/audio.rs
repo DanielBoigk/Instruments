@@ -6,7 +6,7 @@ use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::prelude::*;
 use instruments_dsp::{Event, PianoEngine, Processor, db_to_gain};
 
-use crate::params::{PARAM_GAIN, clamp_gain_db};
+use crate::params::{GAIN, PARAM_COUNT, param_index};
 use crate::{PianoMainThread, PianoShared};
 
 /// Bounded storage for distinct note addresses sharing a physical key.
@@ -42,6 +42,7 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
             eprintln!("{}: cannot play the piano model: {e}", crate::PLUGIN_NAME);
             PluginError::Message("Cannot play the piano model")
         })?;
+        shared.params.sync_recompute();
         engine
             .activate(config.sample_rate, shared.params.recompute.clone())
             .map_err(|e| {
@@ -51,7 +52,7 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
                 );
                 PluginError::Message("Cannot start the piano coefficient worker")
             })?;
-        let gain_db = shared.params.gain_db();
+        let gain_db = shared.params.store.cells()[GAIN].value();
         engine.event(Event::Gain(db_to_gain(gain_db)));
         engine.reset(); // start at the target gain, no fade-in
         Ok(Self {
@@ -84,12 +85,12 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
         let mut right = if stereo { rest.channel_mut(0) } else { None };
 
         self.engine.begin_block();
-        let since = self.sync_gain(events.output);
+        let epochs = self.sync_params(events.output);
 
-        let mut host_changed_gain = false;
+        let mut changes = ParamChanges::default();
         for batch in events.input.batch() {
             for event in batch.events() {
-                host_changed_gain |= self.handle_event(event);
+                self.handle_event(event, &epochs, &mut changes);
             }
             let range = batch.sample_bounds();
             match right.as_deref_mut() {
@@ -100,10 +101,10 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
             }
         }
 
-        if host_changed_gain {
-            self.shared.params.publish_gain_db(self.gain_db, since);
+        if changes.gain {
+            self.shared.params.store.cells()[GAIN].publish_from_audio(self.gain_db, epochs[GAIN]);
         }
-        if host_changed_gain || self.shared.params.needs_gui_flush() {
+        if changes.gain || changes.recompute || self.shared.params.store.needs_gui_flush() {
             self.host.request_callback(); // Main thread repaints or schedules another flush.
         }
 
@@ -142,22 +143,24 @@ fn render_mono(engine: &mut PianoEngine, out: &mut [f32]) {
 
 impl PianoAudioProcessor<'_> {
     fn apply_gain(&mut self, db: f32) {
-        self.gain_db = clamp_gain_db(db);
+        self.gain_db = self.shared.params.store.cells()[GAIN].desc().clamp(db);
         self.engine.event(Event::Gain(db_to_gain(self.gain_db)));
     }
 
-    /// Applies a host-side change and pending GUI edits. Returns the main thread's write count
-    /// taken with the flag, for writing back automation applied after it.
-    fn sync_gain(&mut self, output: &mut OutputEvents) -> u32 {
+    /// Takes each host flag and snapshots its epoch before applying input automation.
+    fn sync_params(&mut self, output: &mut OutputEvents) -> [u32; PARAM_COUNT] {
         let params = &self.shared.params;
-        let (changed, since) = params.take_host_change();
-        if changed {
-            self.apply_gain(params.applied_gain_db());
-        }
-        if let Some(db) = params.emit_gui_change(output) {
-            self.apply_gain(db);
-        }
-        since
+        let epochs = std::array::from_fn(|index| {
+            let cell = &params.store.cells()[index];
+            let (changed, since) = cell.take_host_change();
+            if changed && index == GAIN {
+                self.apply_gain(cell.applied_value());
+            }
+            since
+        });
+        params.sync_recompute();
+        params.emit_gui_changes(output, |db| self.apply_gain(db));
+        epochs
     }
 
     fn strike(&mut self, key: u8, velocity: f32, address: Pckn) {
@@ -214,8 +217,12 @@ impl PianoAudioProcessor<'_> {
         }
     }
 
-    /// Applies one input event. Returns `true` if the host changed Gain.
-    fn handle_event(&mut self, event: &UnknownEvent) -> bool {
+    fn handle_event(
+        &mut self,
+        event: &UnknownEvent,
+        epochs: &[u32; PARAM_COUNT],
+        changes: &mut ParamChanges,
+    ) {
         match event.as_core_event() {
             Some(CoreEventSpace::NoteOn(e)) => {
                 if let Match::Specific(key @ 0..=127) = e.key() {
@@ -248,33 +255,42 @@ impl PianoAudioProcessor<'_> {
                 }
             }
             Some(CoreEventSpace::ParamValue(e)) => {
-                let value = e.value() as f32;
-                if e.param_id() == PARAM_GAIN {
-                    self.apply_gain(value);
-                    return true;
+                if let Some(index) = e.param_id().and_then(param_index) {
+                    let value = e.value() as f32;
+                    if index == GAIN {
+                        self.apply_gain(value);
+                        changes.gain = true;
+                    } else {
+                        let params = &self.shared.params;
+                        params.store.cells()[index].publish_from_audio(value, epochs[index]);
+                        params.update_recompute(index);
+                        changes.recompute = true;
+                    }
                 }
-                self.shared
-                    .params
-                    .set_recompute_from_host(e.param_id(), value);
             }
             _ => {}
         }
-        false
     }
+}
+
+#[derive(Default)]
+struct ParamChanges {
+    gain: bool,
+    recompute: bool,
 }
 
 impl PluginAudioProcessorParams for PianoAudioProcessor<'_> {
     /// Parameter changes while active but not processing.
     fn flush(&mut self, input: &InputEvents, output: &mut OutputEvents) {
-        let since = self.sync_gain(output);
-        let mut host_changed_gain = false;
+        let epochs = self.sync_params(output);
+        let mut changes = ParamChanges::default();
         for event in input {
-            host_changed_gain |= self.handle_event(event);
+            self.handle_event(event, &epochs, &mut changes);
         }
-        if host_changed_gain {
-            self.shared.params.publish_gain_db(self.gain_db, since);
+        if changes.gain {
+            self.shared.params.store.cells()[GAIN].publish_from_audio(self.gain_db, epochs[GAIN]);
         }
-        if host_changed_gain || self.shared.params.needs_gui_flush() {
+        if changes.gain || changes.recompute || self.shared.params.store.needs_gui_flush() {
             self.host.request_callback();
         }
     }

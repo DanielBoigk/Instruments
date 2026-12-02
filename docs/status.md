@@ -8,15 +8,17 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Last done
 
-**[[t-016-parameter-changes-and-coefficient-swap|T-016]] done** (D1–D7 accepted as proposed): coefficients are rebuilt on a worker thread per engine and swapped in at the start of a block through two `rtrb` rings; the mode states live outside the swappable `CoeffSet`. First controls: plugin parameters 2 *Sustain* and 3 *A4*, automatable, plugin state v2. Default sound unchanged (golden test). Before it, PR #21 (T-043) was reviewed and merged with a fix: a state load now wins over concurrent audio-thread Gain writes (triage on T-043's page).
+**[[t-025-crates-params|T-025]] done**: `crates/params` describes every parameter once (`ParamDesc` in a const-checked `ParamTable`) and stores each in a `ParamCell` with T-043's edit rules, so Sustain and A4 now have the same GUI-edit and gesture path as Gain; plugin state is **v3** (keyed by id; v1/v2 still load). Implemented by Codex, reviewed by Mistral (no defects; triage on the page). The design of [[t-020-piano-editor|T-020]] is written (D1–D5 proposed).
 
 ## Next task
 
-**The maintainer's choice.** Candidates: [[backlog|Backlog]] T-018 (tuning: stretch from $B$, temperaments; builds on T-016's path), T-020 (GUI controls, *Sustain* and *A4* have none yet). Waiting: the manual DAW checks of T-003 and T-009 (now also: *Sustain* and *A4* from a host's generic parameter view). Open notes from T-042: the treble's contact could be longer; the slower build-up at the mics and the hammer knock belong to T-012, T-035 and T-010.
+**[[t-020-piano-editor|T-020]]**: the editor built from T-025's table, keyboard view, meters, model and licence. The maintainer reviews D1–D5 first. Waiting: the manual DAW checks of T-003 and T-009 (also Sustain and A4, now with group names, from a host's generic view).
 
-- **Read for that:** the chosen task's page, [[backlog|Backlog]].
+- **Read for that:** [[t-020-piano-editor|T-020]], [[t-025-crates-params|T-025]] (*Outcome*), [[spec-001-physical-piano|Spec 001]] (*GUI (draft)*).
 
 ## Hints for the next session
+
+- **Parameters (T-025):** a new parameter is one entry in `DESCRIPTIONS` in `crates/piano/src/params.rs` (new id, never reuse one) plus its application in `audio.rs` (`Class::Recompute` → `SettingsRequests` via `update_recompute`/`sync_recompute`); state v3 needs no bump. **Shared machine:** when told to limit cores, use `CARGO_BUILD_JOBS=2`, `nextest -j 2`, `nice`; for helpers `taskset -c 0,1`.
 
 - **Demo renders (T-040):** a task that changes the sound runs `cargo xtask render-demos`, adds a line to `demos/CHANGES.md`, commits, then `scripts/publish-demos.sh` (`--dry-run` shows the tree; it refuses uncommitted changes in `demos/`, `crates/`, `models/`). Composed pieces: edit `crates/demos/src/compose.rs`, then `cargo run -p instruments-demos -- compose`. Mutopia needs `www.mutopiaproject.org` (allowed in the `instruments` environment).
 - **Plugin:** the model is compiled in from `models/piano/salamander-c5/2026-12-02/` (`crates/piano/src/model.rs`; v2); a new model means a new directory and changing that path, the golden test in `crates/dsp/tests/piano.rs`, `crates/model-format/tests/piano_v2.rs` and `crates/dsp/examples/chord_attack.rs`; delete the old directory (T-039 H5). Plugin tests in `crates/piano/tests/host.rs` render through clack-host in 64-sample blocks; `no_alloc.rs` is its own test binary because of the global allocator.

@@ -31,6 +31,8 @@ title: "T-016 — Parameter changes while playing: recompute coefficients off th
 | **D6** | Changes of layout (another model, T-019/T-030; quality levels that add or drop modes, T-029) | (a) **out of scope, the rule written down here:** the new set carries its own state arrays; the engine fades the old output out over ~20 ms, then swaps both (old set and states go back to the worker); built and tested with its first user; (b) build it now with a synthetic second model | **(a)**: nothing in the plugin can trigger it yet, and its first user decides details (e.g. whether ringing keys may finish on the old set) |
 | **D7** | Automation, ids and state | (a) **ids 2 (*Sustain*) and 3 (*A4*)**, stable forever; automatable, not modulatable (CLAP's per-note modulation makes no sense for a whole coefficient set); host automation applies at the next swap, so ramps become steps of ~10 ms; the plugin state becomes **version 2** (gain, sustain, A4), version 1 still loads with the new parameters at their defaults; (b) not automatable (only GUI/host edits) | **(a)**: hosts expect a parameter to be automatable, and steps of ~10 ms in a decay or tuning change are inaudible as steps. The parameters follow `params.rs`'s pattern; T-025 moves all of them into `crates/params` |
 
+**D7 follow-up.** [[t-025-crates-params|T-025]] moved the parameters into the shared store. The plugin now saves id-keyed v3 and still loads v1 and v2. Host automation and editor edits update the store, and the coefficient worker receives its applied settings. [[plugin-formats|Piano parameter state]]
+
 ## Done when
 
 Tests first.

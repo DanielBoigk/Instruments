@@ -12,6 +12,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 instruments-dsp = { workspace = true }
 instruments-model-format = { workspace = true }
+instruments-params = { workspace = true }
 clack-plugin = { workspace = true }
 clack-extensions = { workspace = true }
 egui-baseview = { workspace = true }

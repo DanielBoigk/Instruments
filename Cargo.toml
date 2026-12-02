@@ -12,6 +12,7 @@ license = "MIT"
 [workspace.dependencies]
 instruments-dsp = { path = "crates/dsp" }
 instruments-model-format = { path = "crates/model-format" }
+instruments-params = { path = "crates/params" }
 pulp = { version = "0.22", features = ["x86-v4"] }
 clack-plugin = "0.2"
 clack-extensions = { version = "0.2", features = ["audio-ports", "note-ports", "params", "state", "gui", "clack-plugin", "raw-window-handle_06"] }

@@ -1,0 +1,155 @@
+//! Shared parameter descriptions, value exchange, and state for instruments.
+
+#![deny(unsafe_code)]
+
+use std::fmt;
+
+mod cell;
+pub use cell::{GuiEvent, ParamCell};
+mod state;
+
+#[cfg(test)]
+mod review_tests;
+#[cfg(test)]
+mod tests;
+
+/// Slider mapping. The value in the store and in the host is always in plain units.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scale {
+    Linear,
+    Log,
+}
+
+/// When the engine applies a parameter change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Class {
+    Smoothed,
+    AtStrike,
+    Recompute,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ParamDesc {
+    pub id: u32,
+    pub name: &'static str,
+    pub group: &'static str,
+    pub unit: &'static str,
+    pub min: f32,
+    pub max: f32,
+    pub default: f32,
+    pub scale: Scale,
+    pub class: Class,
+    pub decimals: usize,
+    pub automatable: bool,
+}
+
+impl ParamDesc {
+    pub fn clamp(&self, value: f32) -> f32 {
+        if value.is_nan() {
+            self.default
+        } else {
+            value.clamp(self.min, self.max)
+        }
+    }
+
+    pub fn format(&self, value: f64, out: &mut impl fmt::Write) -> fmt::Result {
+        write!(
+            out,
+            "{value:.decimals$} {}",
+            self.unit,
+            decimals = self.decimals
+        )
+    }
+
+    pub fn parse(&self, text: &str) -> Option<f64> {
+        let text = text.trim();
+        let value = text
+            .strip_suffix(self.unit)
+            .unwrap_or(text)
+            .trim()
+            .parse::<f64>()
+            .ok()?;
+        value
+            .is_finite()
+            .then(|| value.clamp(f64::from(self.min), f64::from(self.max)))
+    }
+}
+
+/// A validated static parameter table. Indices address the store; ids address saved state.
+#[derive(Clone, Copy, Debug)]
+pub struct ParamTable(&'static [ParamDesc]);
+
+impl ParamTable {
+    /// Panics for invalid or duplicate ids, invalid ranges, or a table too large to save.
+    pub const fn new(entries: &'static [ParamDesc]) -> Self {
+        assert!(entries.len() <= state::MAX_PARAMETERS);
+        let mut i = 0;
+        while i < entries.len() {
+            let desc = &entries[i];
+            assert!(desc.id != 0, "parameter id must be nonzero");
+            assert!(desc.min.is_finite() && desc.max.is_finite() && desc.default.is_finite());
+            assert!(desc.min < desc.max && desc.min <= desc.default && desc.default <= desc.max);
+            assert!(
+                !matches!(desc.scale, Scale::Log) || desc.min > 0.0,
+                "a logarithmic parameter needs a positive range"
+            );
+            let mut j = 0;
+            while j < i {
+                assert!(entries[j].id != desc.id, "duplicate parameter id");
+                j += 1;
+            }
+            i += 1;
+        }
+        Self(entries)
+    }
+
+    pub const fn entries(self) -> &'static [ParamDesc] {
+        self.0
+    }
+
+    pub fn index(self, id: u32) -> Option<usize> {
+        self.0.iter().position(|desc| desc.id == id)
+    }
+}
+
+/// One atomic cell per table entry, allocated when the store is constructed.
+#[derive(Debug)]
+pub struct ParamStore {
+    table: ParamTable,
+    cells: Box<[ParamCell]>,
+}
+
+impl ParamStore {
+    pub fn new(table: ParamTable) -> Self {
+        Self {
+            table,
+            cells: table.entries().iter().map(ParamCell::new).collect(),
+        }
+    }
+
+    pub fn cells(&self) -> &[ParamCell] {
+        &self.cells
+    }
+
+    pub fn cell(&self, index: usize) -> Option<&ParamCell> {
+        self.cells.get(index)
+    }
+
+    pub fn needs_gui_flush(&self) -> bool {
+        self.cells.iter().any(ParamCell::needs_gui_flush)
+    }
+
+    /// Calls `push` for pending events and `accepted` once for each value the host accepted.
+    /// The caller serializes consumers, as CLAP does for process and flush.
+    pub fn emit_gui_changes(
+        &self,
+        mut push: impl FnMut(usize, GuiEvent) -> bool,
+        mut accepted: impl FnMut(usize, f32),
+    ) {
+        for (index, cell) in self.cells.iter().enumerate() {
+            if let Some(value) = cell.emit_gui_change(&mut |event| push(index, event)) {
+                accepted(index, value);
+            }
+        }
+    }
+}
