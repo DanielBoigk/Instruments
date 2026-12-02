@@ -75,7 +75,7 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
             .ok_or(PluginError::Message("Expected at least one output channel"))?;
         let mut right = if stereo { rest.channel_mut(0) } else { None };
 
-        self.sync_gain(events.output);
+        let since = self.sync_gain(events.output);
 
         let mut host_changed_params = false;
         for batch in events.input.batch() {
@@ -90,7 +90,7 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
         }
 
         if host_changed_params {
-            self.shared.params.publish_gain_db(self.gain_db);
+            self.shared.params.publish_gain_db(self.gain_db, since);
         }
         if host_changed_params || self.shared.params.needs_gui_flush() {
             self.host.request_callback(); // Main thread repaints or schedules another flush.
@@ -130,14 +130,18 @@ impl PianoAudioProcessor<'_> {
         self.engine.event(Event::Gain(db_to_gain(self.gain_db)));
     }
 
-    fn sync_gain(&mut self, output: &mut OutputEvents) {
+    /// Applies a host-side change and pending GUI edits. Returns the main thread's write count
+    /// taken with the flag, for writing back automation applied after it.
+    fn sync_gain(&mut self, output: &mut OutputEvents) -> u32 {
         let params = &self.shared.params;
-        if params.take_host_change() {
+        let (changed, since) = params.take_host_change();
+        if changed {
             self.apply_gain(params.applied_gain_db());
         }
         if let Some(db) = params.emit_gui_change(output) {
             self.apply_gain(db);
         }
+        since
     }
 
     fn strike(&mut self, key: u8, velocity: f32, address: Pckn) {
@@ -240,13 +244,13 @@ impl PianoAudioProcessor<'_> {
 impl PluginAudioProcessorParams for PianoAudioProcessor<'_> {
     /// Parameter changes while active but not processing.
     fn flush(&mut self, input: &InputEvents, output: &mut OutputEvents) {
-        self.sync_gain(output);
+        let since = self.sync_gain(output);
         let mut changed = false;
         for event in input {
             changed |= self.handle_event(event);
         }
         if changed {
-            self.shared.params.publish_gain_db(self.gain_db);
+            self.shared.params.publish_gain_db(self.gain_db, since);
         }
         if changed || self.shared.params.needs_gui_flush() {
             self.host.request_callback();
