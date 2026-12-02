@@ -3,7 +3,7 @@ title: "Backlog — all tasks, dependencies, and the flow per item"
 ---
 # Backlog — all tasks, dependencies, and the flow per item
 
-One page per task in this folder, following the [[t-nnn|task template]], and one row per task below; the next free number is **T-044**.
+One page per task in this folder, following the [[t-nnn|task template]], and one row per task below; the next free number is **T-048**.
 
 **Session rule:** one task per session, the one [[status|Status]] names. If the next task has only a row and no page yet, the first step is to write its page (template: [[t-nnn|task template]]: *Read for that*, *What*, *Done when*) and stop for the maintainer's review if anything in it is a real decision.
 
@@ -53,3 +53,7 @@ The flow per task: **tests first** → implement until the gates are green (`car
 | [[t-041-piano-review-fixes\|T-041]] | Fix piano host integration and real-time clone behavior | rust | T-008, T-009 | done |
 | [[t-042-hammer-contact-onset\|T-042]] | Piano: hammer contact at the onset: each strike spread over a measured contact time (Hann, 1–5 ms) as a per-mode rise to the fitted amplitude, instead of v1's impulse that clicks; model format v2 (`key.contact_s`), reference, golden vectors, engine | julia, rust, piano | T-007, T-008, T-009 | done |
 | [[t-043-piano-gain-and-note-ownership\|T-043]] | Preserve pending Gain edits and overlapping piano note ownership | rust | T-041 | done |
+| T-044 | Editor Play shell ([[spec-003-piano-editor\|Spec 003]]): light/dark theme (system default, kept in state), `math𝄞truct` wordmark in a corner, monochrome marks, Play/Edit tabs, dock with Sustain/Sostenuto/Soft slots, *String sustain* label, model details with font notices, idle repaint; fixed 720 × 400 | rust | T-020 | open |
+| T-045 | Resizable editor (CLAP `gui` resize through baseview and hosts) with Spec 003's responsive layouts | rust | T-044 | open |
+| T-046 | Keys from the editor: GUI note queue with ownership, Audition, note picker, select-without-sound in Edit (Spec 003) | rust | T-044, T-043 | open |
+| T-047 | Editor inspector, Instrument and Note scopes: override design (scoped metadata, per-key recompute, state keyed to model identity), note list, rows, reset, Apply; String scope after T-010 (Spec 003) | rust, piano | T-044, T-019 | open |

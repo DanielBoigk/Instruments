@@ -24,9 +24,9 @@ Every mechanism gets an explanatory page in the vault before or while it is buil
 6. **Controls (first set):** tuning (A4, stretch), unison detune, hammer hardness, strike position, decay scale, soundboard/lid character, mic position (virtual mics), sympathetic resonance amount, noise levels.
 7. **Settings export/import:** all user settings can be saved to a file and loaded back, also into another project or host (T-030).
 
-## GUI (draft)
+## GUI
 
-The egui editor ([[adr-0006-gui-with-egui|ADR-0006]]) orders controls by *Tuning*, *Hammer*, *Strings*, *Soundboard & mics*, *Resonance & noises*, then *Output*. See [[t-020-piano-editor#Outcome|T-020’s outcome]] for the controls available today, the keyboard and pedal display, the output meters, and the model attribution.
+The editor is specified in [[spec-003-piano-editor|Spec 003]] (Play and Edit views, keyboard dock, wordmark, inspector); what exists today is [[t-020-piano-editor#Outcome|T-020’s outcome]]. Its parameter groups keep the order *Tuning*, *Hammer*, *Strings*, *Soundboard & mics*, *Resonance & noises*, then *Output*.
 
 ## Budget (to be confirmed)
 

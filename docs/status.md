@@ -12,7 +12,7 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Next task
 
-**To be chosen by the maintainer.** Candidates: T-019 (state and presets; no page yet; with T-020 done it unblocks T-030) or T-018 (velocity mapping and tuning). Waiting: the manual DAW checks of T-003 and T-009 (also Sustain and A4 with group names in a host's generic view, and the new editor in a real host).
+**To be chosen by the maintainer.** Candidates: T-044 (the editor's Play shell, [[spec-003-piano-editor|Spec 003]], written 2026-12-03), T-019 (state and presets; no page yet; with T-020 done it unblocks T-030) or T-018 (velocity mapping and tuning). Waiting: the manual DAW checks of T-003 and T-009 (also Sustain and A4 with group names in a host's generic view, and the new editor in a real host).
 
 - **Read for that:** the chosen task's backlog row (write its page first); for T-019 also [[t-025-crates-params|T-025]] (*Outcome*: state v3).
 
