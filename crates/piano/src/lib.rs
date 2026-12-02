@@ -104,12 +104,22 @@ pub struct PianoMainThread<'a> {
 }
 
 impl<'a> PluginMainThread<'a, PianoShared> for PianoMainThread<'a> {
-    /// Called after the audio thread asked for it (`request_callback`): parameter values changed
-    /// from the host side, so the GUI has to redraw.
+    /// Repaint after host automation and request another flush for pending GUI events.
     fn on_main_thread(&self) {
         if let Some(gui) = self.gui.borrow().as_ref() {
             gui.request_repaint();
         }
+        if self.shared.params.needs_gui_flush() {
+            request_parameter_flush(self.host.as_shared());
+        }
+    }
+}
+
+fn request_parameter_flush(host: &HostSharedHandle<'_>) {
+    if let Some(params) = host.get_extension::<HostParams>() {
+        params.request_flush(host);
+    } else {
+        host.request_process();
     }
 }
 
@@ -204,6 +214,9 @@ impl PluginMainThreadParams for PianoMainThread<'_> {
             {
                 self.shared.params.set_gain_db_from_host(e.value() as f32);
             }
+        }
+        if self.shared.params.needs_gui_flush() {
+            self.host.request_callback();
         }
     }
 }

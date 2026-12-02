@@ -17,9 +17,16 @@ pub const GAIN_MIN_DB: f32 = -60.0;
 pub const GAIN_MAX_DB: f32 = 6.0;
 pub const GAIN_DEFAULT_DB: f32 = 0.0;
 
+// A reserved NaN encoding. Valid gain values are finite.
+const NO_GUI_GAIN: u32 = u32::MAX;
+
 /// Clamps a gain value in dB to the parameter's range.
 pub fn clamp_gain_db(db: f32) -> f32 {
-    db.clamp(GAIN_MIN_DB, GAIN_MAX_DB)
+    if db.is_nan() {
+        GAIN_DEFAULT_DB
+    } else {
+        db.clamp(GAIN_MIN_DB, GAIN_MAX_DB)
+    }
 }
 
 /// An `f32` that can be read and written from any thread without locking.
@@ -43,9 +50,8 @@ impl AtomicF32 {
 pub struct SharedParams {
     /// Current gain in dB: the value the host, the GUI and the audio thread agree on.
     gain_db: AtomicF32,
-    /// Set by the GUI when it changed the gain; the audio thread takes it, applies it and
-    /// reports it to the host.
-    gui_changed: AtomicBool,
+    /// Latest pending GUI value, kept separate from host automation until accepted.
+    gui_gain: AtomicU32,
     /// Set when the main thread changed the gain for the host (flush while inactive, state
     /// load); the audio thread takes it and applies the new value. Automation reaching the
     /// audio thread itself does not set it (see `publish_gain_db`).
@@ -59,7 +65,7 @@ impl Default for SharedParams {
     fn default() -> Self {
         Self {
             gain_db: AtomicF32::new(GAIN_DEFAULT_DB),
-            gui_changed: AtomicBool::new(false),
+            gui_gain: AtomicU32::new(NO_GUI_GAIN),
             host_changed: AtomicBool::new(false),
             gui_gesture: AtomicBool::new(false),
             gesture_reported: AtomicBool::new(false),
@@ -69,6 +75,13 @@ impl Default for SharedParams {
 
 impl SharedParams {
     pub fn gain_db(&self) -> f32 {
+        match self.gui_gain.load(Ordering::Acquire) {
+            NO_GUI_GAIN => self.applied_gain_db(),
+            pending => f32::from_bits(pending),
+        }
+    }
+
+    pub fn applied_gain_db(&self) -> f32 {
         self.gain_db.load()
     }
 
@@ -93,40 +106,54 @@ impl SharedParams {
 
     /// Sets the gain from the GUI: the audio thread reports it to the host.
     pub fn set_gain_db_from_gui(&self, db: f32) {
-        self.gain_db.store(clamp_gain_db(db));
-        self.gui_changed.store(true, Ordering::Release);
+        self.gui_gain
+            .store(clamp_gain_db(db).to_bits(), Ordering::Release);
     }
 
     pub fn set_gesture(&self, active: bool) -> bool {
         self.gui_gesture.swap(active, Ordering::AcqRel) != active
     }
 
+    pub fn needs_gui_flush(&self) -> bool {
+        self.gui_gain.load(Ordering::Acquire) != NO_GUI_GAIN
+            || self.gui_gesture.load(Ordering::Acquire)
+                != self.gesture_reported.load(Ordering::Relaxed)
+    }
+
     /// Sends pending editor events from either parameter flush or process. CLAP serializes them.
     pub fn emit_gui_change(&self, output: &mut OutputEvents) -> Option<f32> {
+        let pending = self.gui_gain.load(Ordering::Acquire);
         let gesture = self.gui_gesture.load(Ordering::Acquire);
-        let reported = self.gesture_reported.load(Ordering::Relaxed);
-        if gesture && !reported {
+        let mut reported = self.gesture_reported.load(Ordering::Relaxed);
+
+        // A click or keyboard edit may have ended before the host schedules a callback.
+        if (gesture || pending != NO_GUI_GAIN) && !reported {
             output
                 .try_push(ParamGestureBeginEvent::new(0, PARAM_GAIN))
                 .ok()?;
             self.gesture_reported.store(true, Ordering::Relaxed);
+            reported = true;
         }
 
         let mut applied = None;
-        if self.gui_changed.swap(false, Ordering::Acquire) {
-            let gain = self.gain_db();
-            if output
+        if pending != NO_GUI_GAIN {
+            let gain = f32::from_bits(pending);
+            output
                 .try_push(ParamValueEvent::new(
                     0,
                     PARAM_GAIN,
                     Pckn::match_all(),
                     f64::from(gain),
                 ))
-                .is_err()
-            {
-                self.gui_changed.store(true, Ordering::Release);
-                return Some(gain);
-            }
+                .ok()?;
+            self.publish_gain_db(gain);
+            // A newer edit may have arrived while the host was accepting this event.
+            let _ = self.gui_gain.compare_exchange(
+                pending,
+                NO_GUI_GAIN,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
             applied = Some(gain);
         }
 
@@ -197,11 +224,99 @@ mod tests {
         assert_eq!(p.emit_gui_change(&mut events.as_output()), None);
         let event = events
             .iter()
-            .next()
-            .unwrap()
-            .as_event::<ParamValueEvent>()
+            .find_map(|event| event.as_event::<ParamValueEvent>())
             .unwrap();
         assert_eq!(event.value(), f64::from(GAIN_MIN_DB));
+    }
+
+    #[test]
+    fn host_automation_preserves_the_pending_gui_gain() {
+        let params = SharedParams::default();
+        params.set_gain_db_from_gui(-12.0);
+        params.publish_gain_db(-3.0);
+
+        let mut events = EventBuffer::new();
+        assert_eq!(params.emit_gui_change(&mut events.as_output()), Some(-12.0));
+        let value = events
+            .iter()
+            .find_map(|event| event.as_event::<ParamValueEvent>());
+        assert_eq!(value.unwrap().value(), -12.0);
+    }
+
+    #[test]
+    fn rejected_events_resume_without_duplicates() {
+        use clack_plugin::events::io::{OutputEventBuffer, TryPushError};
+
+        struct Limited {
+            events: EventBuffer,
+            remaining: usize,
+        }
+
+        impl OutputEventBuffer for Limited {
+            fn try_push(&mut self, event: &UnknownEvent) -> Result<(), TryPushError> {
+                if self.remaining == 0 {
+                    return Err(TryPushError::new());
+                }
+                self.remaining -= 1;
+                self.events.push(event);
+                Ok(())
+            }
+        }
+
+        let params = SharedParams::default();
+        params.set_gain_db_from_gui(-12.0);
+        let mut output = Limited {
+            events: EventBuffer::new(),
+            remaining: 1,
+        };
+
+        // Accept begin, reject value.
+        assert_eq!(
+            params.emit_gui_change(&mut OutputEvents::from_buffer(&mut output)),
+            None
+        );
+        assert!(params.needs_gui_flush());
+        params.publish_gain_db(-3.0);
+
+        // Accept the original value, reject end.
+        output.remaining = 1;
+        assert_eq!(
+            params.emit_gui_change(&mut OutputEvents::from_buffer(&mut output)),
+            Some(-12.0)
+        );
+        assert!(params.needs_gui_flush());
+
+        output.remaining = 1;
+        assert_eq!(
+            params.emit_gui_change(&mut OutputEvents::from_buffer(&mut output)),
+            None
+        );
+        assert!(!params.needs_gui_flush());
+        let mut events = output.events.iter();
+        assert!(
+            events
+                .next()
+                .unwrap()
+                .as_event::<ParamGestureBeginEvent>()
+                .is_some()
+        );
+        assert_eq!(
+            events
+                .next()
+                .unwrap()
+                .as_event::<ParamValueEvent>()
+                .unwrap()
+                .value(),
+            -12.0
+        );
+        assert!(
+            events
+                .next()
+                .unwrap()
+                .as_event::<ParamGestureEndEvent>()
+                .is_some()
+        );
+        assert!(events.next().is_none());
     }
 
     #[test]
@@ -213,6 +328,6 @@ mod tests {
             !p.take_host_change(),
             "the audio thread's own write-back must not ask it to re-apply the gain"
         );
-        assert!(!p.gui_changed.load(Ordering::Relaxed));
+        assert!(!p.needs_gui_flush());
     }
 }
