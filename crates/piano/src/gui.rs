@@ -6,13 +6,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use clack_extensions::gui::{GuiApiType, GuiConfiguration, GuiSize, PluginGuiImpl, Window};
-use clack_extensions::params::HostParams;
 use clack_plugin::prelude::*;
 use egui_baseview::baseview::dpi::LogicalSize;
 use egui_baseview::{EguiWindow, EguiWindowSettings, RepaintNotifier};
 
-use crate::PianoMainThread;
 use crate::params::{GAIN_MAX_DB, GAIN_MIN_DB, SharedParams};
+use crate::{PianoMainThread, request_parameter_flush};
 
 /// Logical size of the editor window.
 const WIDTH: u32 = 460;
@@ -105,11 +104,7 @@ impl Drop for EditorHost<'_> {
 
 fn request_flush(handle: &Mutex<Option<HostSharedHandle<'static>>>) {
     if let Some(host) = handle.lock().unwrap().as_ref() {
-        if let Some(params) = host.get_extension::<HostParams>() {
-            params.request_flush(host);
-        } else {
-            host.request_process();
-        }
+        request_parameter_flush(host);
     }
 }
 

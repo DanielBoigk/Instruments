@@ -316,3 +316,43 @@ fn wildcard_note_off_releases_matching_keys_without_cutting_the_tail() {
 
     plugin.deactivate(processor.stop_processing());
 }
+
+#[test]
+fn overlapping_same_key_addresses_release_independently() {
+    use clack_host::events::event_types::NoteChokeEvent;
+
+    fn render(release_first: bool, choke: bool) -> (Vec<f32>, Vec<f32>) {
+        let (_entry, mut plugin) = load();
+        let processor = plugin.activate(|_, _| HostAudio, config(48_000.0)).unwrap();
+        let mut processor = processor.start_processing().unwrap();
+        let first = Pckn::new(0u16, 0u16, 60u16, 7u32);
+        let second = Pckn::new(0u16, 0u16, 60u16, 8u32);
+        let mut strikes = EventBuffer::new();
+        strikes.push(&NoteOnEvent::new(0, first, 0.8));
+        strikes.push(&NoteOnEvent::new(10, second, 0.7));
+        run(&mut processor, &strikes, 2);
+
+        let mut release = EventBuffer::new();
+        if release_first {
+            if choke {
+                release.push(&NoteChokeEvent::new(0, second));
+            } else {
+                release.push(&NoteOffEvent::new(0, second, 0.0));
+            }
+        }
+        let held = run(&mut processor, &release, 10).0;
+        let mut last_release = EventBuffer::new();
+        last_release.push(&NoteOffEvent::new(0, first, 0.0));
+        let tail = run(&mut processor, &last_release, 10).0;
+        plugin.deactivate(processor.stop_processing());
+        (held, tail)
+    }
+
+    let both_held = render(false, false);
+    for choke in [false, true] {
+        let (held, tail) = render(true, choke);
+        assert!(peak(&held) > 0.0);
+        assert_eq!(held, both_held.0, "the other address keeps the damper up");
+        assert_ne!(tail, both_held.1, "the last release applies damping");
+    }
+}

@@ -8,7 +8,7 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Last done
 
-**[[t-042-hammer-contact-onset|T-042]], Rust part** (the Julia part came before it): the reader reads format **v2** only (`PianoModelV2`, `key.contact_s`, `hann_contact`); the engine runs the hammer contact (pending state `ur`/`ui` in the `Bank`, `piano/contact.rs` for the shares, an attack variant of the pulp kernel for keys in contact, the scalar loop as its oracle); plugin, tests and demos on model `2026-12-02`, `2026-12-01-r2/` deleted. Golden vectors 4.75e-5 of the peak (tolerance 1e-4). Onset test over 7 keys × 3 velocities: first sample ≤ 0.01 % of the peak (v1: 44–99 %); the onset step ratio is 0.38–1.11, so the test bounds it at 1.25 instead of *Done when*'s 1 (C4 and C8 at full velocity: 1.108 and 1.012, the same in the Julia reference) — accepted with the listening test: the click is gone. Chord benchmark: first 5 ms of a 10-note chord 2.05× the steady cost, 1.4 % of real time. Plugin gates green; demos refreshed and published.
+**[[t-043-piano-gain-and-note-ownership|T-043]] done:** GUI Gain has its own pending value and retries rejected parameter events through a main-thread flush request. Overlapping note addresses share one resonator bank per key and hold its damper independently. Covers GitHub issues #18–#20.
 
 ## Next task
 

@@ -9,6 +9,15 @@ use instruments_dsp::{Event, PianoEngine, Processor, db_to_gain};
 use crate::params::{PARAM_GAIN, clamp_gain_db};
 use crate::{PianoMainThread, PianoShared};
 
+/// Bounded storage for distinct note addresses sharing a physical key.
+const ADDRESSES_PER_KEY: usize = 32;
+
+#[derive(Clone, Copy)]
+struct NoteAddress {
+    address: Pckn,
+    held: bool,
+}
+
 /// The audio processor of one plugin instance. Lives on the audio thread between `activate` and
 /// `deactivate`; everything it needs (the piano engine with its coefficients for the host's
 /// rate) is allocated in `activate`, on the main thread.
@@ -18,9 +27,8 @@ pub struct PianoAudioProcessor<'a> {
     engine: PianoEngine,
     /// The gain the processor currently uses, in dB (to detect changes from other threads).
     gain_db: f32,
-    /// Whether we told the host that a GUI gesture is in progress.
-    /// Each physical key shares one resonator bank and uses its most recent strike address.
-    notes: [Option<Pckn>; 128],
+    /// Retain released addresses for chokes while their shared resonator may still be ringing.
+    notes: [[Option<NoteAddress>; ADDRESSES_PER_KEY]; 128],
 }
 
 impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAudioProcessor<'a> {
@@ -43,7 +51,7 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
             shared,
             engine,
             gain_db,
-            notes: [None; 128],
+            notes: [[None; ADDRESSES_PER_KEY]; 128],
         })
     }
 
@@ -83,7 +91,9 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
 
         if host_changed_params {
             self.shared.params.publish_gain_db(self.gain_db);
-            self.host.request_callback(); // → on_main_thread → GUI repaint
+        }
+        if host_changed_params || self.shared.params.needs_gui_flush() {
+            self.host.request_callback(); // Main thread repaints or schedules another flush.
         }
 
         Ok(if self.engine.is_active() {
@@ -95,12 +105,12 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
 
     fn stop_processing(&mut self) {
         self.engine.event(Event::AllNotesOff);
-        self.notes.fill(None);
+        self.notes.fill([None; ADDRESSES_PER_KEY]);
     }
 
     fn reset(&mut self) {
         self.engine.reset();
-        self.notes.fill(None);
+        self.notes.fill([None; ADDRESSES_PER_KEY]);
     }
 }
 
@@ -122,28 +132,61 @@ impl PianoAudioProcessor<'_> {
 
     fn sync_gain(&mut self, output: &mut OutputEvents) {
         let params = &self.shared.params;
+        if params.take_host_change() {
+            self.apply_gain(params.applied_gain_db());
+        }
         if let Some(db) = params.emit_gui_change(output) {
             self.apply_gain(db);
-        }
-        if params.take_host_change() {
-            self.apply_gain(params.gain_db());
         }
     }
 
     fn strike(&mut self, key: u8, velocity: f32, address: Pckn) {
-        self.notes[usize::from(key)] = Some(address);
-        self.engine.event(Event::NoteOn { key, velocity });
+        let notes = &mut self.notes[usize::from(key)];
+        let slot = notes
+            .iter()
+            .position(|note| note.is_some_and(|note| note.address == address))
+            .or_else(|| notes.iter().position(Option::is_none))
+            .or_else(|| {
+                notes
+                    .iter()
+                    .position(|note| note.is_some_and(|note| !note.held))
+            });
+        if let Some(slot) = slot {
+            notes[slot] = Some(NoteAddress {
+                address,
+                held: true,
+            });
+            self.engine.event(Event::NoteOn { key, velocity });
+        }
     }
 
     fn end_notes(&mut self, target: Pckn, choke: bool) {
-        for (key, address) in self.notes.iter_mut().enumerate() {
-            if let Some(note) = address
-                && target.matches(note)
-                && (target.note_id.is_all() || target.note_id == note.note_id)
-            {
+        let keys = match target.key {
+            Match::Specific(key @ 0..=127) => usize::from(key)..usize::from(key) + 1,
+            Match::Specific(_) => return,
+            Match::All => 0..self.notes.len(),
+        };
+        for key in keys {
+            let notes = &mut self.notes[key];
+            let mut matched = false;
+            for slot in notes.iter_mut() {
+                if let Some(note) = slot
+                    && (note.held || choke)
+                    && target.matches(&note.address)
+                    && (target.note_id.is_all() || target.note_id == note.address.note_id)
+                {
+                    matched = true;
+                    if choke {
+                        *slot = None;
+                    } else {
+                        note.held = false;
+                    }
+                }
+            }
+            if matched && !notes.iter().flatten().any(|note| note.held) {
                 if choke {
                     self.engine.choke(key as u8);
-                    *address = None;
+                    notes.fill(None);
                 } else {
                     self.engine.event(Event::NoteOff { key: key as u8 });
                 }
@@ -179,7 +222,7 @@ impl PianoAudioProcessor<'_> {
                     // all sound off, all notes off
                     0xB0 if data1 == 120 || data1 == 123 => {
                         self.engine.event(Event::AllNotesOff);
-                        self.notes.fill(None);
+                        self.notes.fill([None; ADDRESSES_PER_KEY]);
                     }
                     _ => {}
                 }
@@ -204,6 +247,8 @@ impl PluginAudioProcessorParams for PianoAudioProcessor<'_> {
         }
         if changed {
             self.shared.params.publish_gain_db(self.gain_db);
+        }
+        if changed || self.shared.params.needs_gui_flush() {
             self.host.request_callback();
         }
     }

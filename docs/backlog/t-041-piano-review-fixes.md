@@ -13,7 +13,7 @@ title: "T-041 — Fix piano host integration and real-time clone behavior"
 
 ## Implementation
 
-- The plugin tracks the latest CLAP or MIDI strike address for each physical key. Wildcard releases use the damper path, and a choke clears only the matching keys without changing the pedal. CLAP velocity-zero strikes use the low end of the engine’s velocity curve. MIDI velocity zero still releases the key.
+- Wildcard releases use the damper path, and choke preserves the pedal. CLAP velocity-zero strikes use the low end of the engine’s velocity curve. MIDI velocity zero still releases the key. [[t-043-piano-gain-and-note-ownership|T-043]] extends note routing to overlapping addresses on the same physical key.
 - The editor requests a host parameter flush when Gain or its gesture changes. The inactive flush, active flush and process callbacks can all deliver the editor’s events.
 - The editor maps and unmaps its child window through baseview’s show and hide methods.
 - The engine’s active span list uses fixed-size scratch space, including after a clone.
