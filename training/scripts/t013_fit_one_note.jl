@@ -1,5 +1,5 @@
 # Spike T-013: fit one synthetic piano note (C4) end to end and compare the two renderers.
-# Prints the result tables of docs/backlog/t-013-spike-differentiable-fit-of-one-note.md.
+# Prints the result tables of docs/backlog/piano/t-013-spike-differentiable-fit-of-one-note.md.
 #
 #   julia --project=training -t 4 training/scripts/t013_fit_one_note.jl [iters]   (0: renderer comparison only)
 #

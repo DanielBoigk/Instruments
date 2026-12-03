@@ -3,7 +3,7 @@
 Measured from the 48 kHz / 24 bit samples of Salamander Grand Piano V3 (Yamaha C5, two AKG
 C414): 30 keys (A0, C1, D#1, F#1, … C8) × 16 velocity layers × 2 channels. Licence: CC BY 4.0
 (`LICENSE`, `ATTRIBUTION.md`; ADR-0007). Method and results:
-`docs/backlog/t-006-per-note-analysis-of-salamander.md`. Regenerate (about 40 minutes on four
+`docs/backlog/piano/t-006-per-note-analysis-of-salamander.md`. Regenerate (about 40 minutes on four
 threads; needs `data/salamander/` from `training/scripts/download.jl salamander`):
 
 ```sh
@@ -66,7 +66,7 @@ Each has `breaks`, `segments` (`lo` ≤ key < `hi`, `coeffs` from $x^0$ up) and 
 ## t036_fits.csv — the differentiable fit of T-036 (Salamander C4 v8)
 
 `InstrumentsTraining.PairFit` fitted jointly to the first 6 s of each channel (STFT loss with
-noise floor + frequency term; `docs/backlog/t-036-differentiable-fit-on-real-notes.md`).
+noise floor + frequency term; `docs/backlog/piano/t-036-differentiable-fit-on-real-notes.md`).
 Regenerate (about 18 minutes on four threads):
 
 ```sh
@@ -91,7 +91,7 @@ One row per sample, channel, fit and partial. Times are from the start of the fi
 `InstrumentsTraining.KeyboardFit`: 30 keys × velocity layers 4, 8, 12, 16 (A0 v4 left out:
 T-006 mis-tracked both mics), both mics jointly with shared frequencies, rates and beats;
 stage A fits each sample with its own decay laws, stage B with the decay laws as curves over
-the key. Method and results: `docs/backlog/t-037-keyboard-wide-differentiable-fit.md`.
+the key. Method and results: `docs/backlog/piano/t-037-keyboard-wide-differentiable-fit.md`.
 Regenerate (about 7 hours on four threads):
 
 ```sh
@@ -121,7 +121,7 @@ usable length of each sample (up to its measured fade-out), with the spans 0–0
 2–6 s and 6 s–end weighted a quarter each (T-007 H8; T-038 itself used 0–2, 2–6, 6 s–end), and **per-partial deviations** of the decay rates for partials
 1–8 as curves over the key (pulled towards the law by a penalty). Checked against the audio
 domain on 7 samples (level-weighted slow T60 of partials 1–8 within 10 %). Method and
-results: `docs/backlog/t-038-slow-tail-beyond-six-seconds.md`. Regenerate (about 5 minutes
+results: `docs/backlog/piano/t-038-slow-tail-beyond-six-seconds.md`. Regenerate (about 5 minutes
 for `fit`, an hour for `audio`; `report` rebuilds the tables from the checkpoints):
 
 ```sh
@@ -149,7 +149,7 @@ and cut at 6 s (only with `report cut`, otherwise NaN).
 
 T-038's stage EB per-sample parameters (the envelope fit with the final curves; phases and
 beat rates from T-037), as the reference piano reads them
-(`InstrumentsTraining.ReferencePiano`, `docs/backlog/t-007-modal-reference-piano.md`).
+(`InstrumentsTraining.ReferencePiano`, `docs/backlog/piano/t-007-modal-reference-piano.md`).
 Regenerate from T-038's checkpoints (seconds):
 
 ```sh

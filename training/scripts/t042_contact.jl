@@ -1,5 +1,5 @@
 # T-042: hammer contact at the onset. Decisions D1–D6 (maintainer, Dec 2026) on
-# docs/backlog/t-042-hammer-contact-onset.md. The contact law and the model build are in
+# docs/backlog/piano/t-042-hammer-contact-onset.md. The contact law and the model build are in
 # t007_reference_piano.jl (`contact_law`, `build`); this driver measures and checks.
 #
 #   julia --project=training -t 4 training/scripts/t042_contact.jl measure  # onset rise per sample → t042_rise.csv (~1 min)

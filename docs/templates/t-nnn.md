@@ -3,7 +3,7 @@ title: "Task template"
 ---
 # Task template
 
-New task: copy this block to `backlog/t-nnn-<slug>.md`, take the next free number from the [[backlog|Backlog]], replace the placeholders, and add a row there.
+New task: copy this block to `backlog/<category>/t-nnn-<slug>.md`, take the next free number from the [[backlog|Backlog]], replace the placeholders, and add a line there and a row on the category page.
 
 ```markdown
 ---

@@ -1,5 +1,5 @@
 # T-007: the modal reference piano (Piano M2). Decisions H1–H7 (maintainer, Dec 2026) on
-# docs/backlog/t-007-modal-reference-piano.md.
+# docs/backlog/piano/t-007-modal-reference-piano.md.
 #
 #   julia --project=training -t 4 training/scripts/t007_reference_piano.jl export  # T-038 stage EB → t038_partials.csv
 #   julia --project=training -t 4 training/scripts/t007_reference_piano.jl build   # tables, model directory, golden, renders

@@ -30,7 +30,7 @@ same checks. T-007's `piano_tensors`, `piano_manifest` and `golden_tensors` buil
 decays), rendered in closed form or with the per-sample complex one-pole recurrence of the
 Rust engine; a multi-resolution STFT loss with a hand-written adjoint (FFTW); gradients with
 Enzyme; Adam from Optimisers.jl. The spike's driver prints the result tables of
-`docs/backlog/t-013-spike-differentiable-fit-of-one-note.md`:
+`docs/backlog/piano/t-013-spike-differentiable-fit-of-one-note.md`:
 
 ```sh
 julia --project=training -t 4 training/scripts/t013_fit_one_note.jl

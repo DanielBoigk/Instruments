@@ -1,0 +1,43 @@
+---
+title: "Done — finished tasks"
+---
+# Done — finished tasks
+
+History only; nothing here needs reading to start a task. Open tasks: [[backlog|Backlog]].
+
+## Platform (shared by all instruments)
+
+| Task | What | Area | Depends on | Status |
+| --- | --- | --- | --- | --- |
+| T-002 | Decide ADR-0002 and 0003 | decisions | — | done |
+| [[t-003-cargo-workspace-and-first-clap-plugin\|T-003]] | Cargo workspace, `crates/dsp`, a first CLAP plugin on clack with an egui GUI, `xtask bundle`, `clap-validator` in the flake | rust | — | done |
+| [[t-004-julia-project-and-model-file-export\|T-004]] | Julia project in `training/` with the generic model-file export (safetensors + manifest + golden vectors) | julia | — | done |
+| [[t-014-dataset-download-scripts\|T-014]] | Data: download scripts with checksums (Salamander, MAPS ISOL, a MAESTRO subset) into gitignored `data/` ([[adr-0007-licences-of-data-and-fitted-parameters\|ADR-0007]]) | julia | T-004 | done (MAPS checksums pending) |
+| [[t-025-crates-params\|T-025]] | `crates/params`: one parameter description (ids, ranges, units, groups, recompute class, formatting, state format) used by the plugin, the editor and later the standalone app ([[adr-0008-standalone-instrument-with-web-remote\|ADR-0008]]) | rust | T-003 | done |
+
+## Piano
+
+| Task | What | Area | Depends on | Status |
+| --- | --- | --- | --- | --- |
+| [[t-006-per-note-analysis-of-salamander\|T-006]] | Piano M1: per-note analysis of Salamander in Julia: onset, $f_0$, $B$, two-slope decays with beat rates per partial, both mics; smoothed over the keyboard ([[piano-12-fitting-to-recordings\|Piano 12]] step 1 items 1–3, step 2); results committed (CC BY 4.0) | julia, piano | T-004, T-014 | done |
+| [[t-007-modal-reference-piano\|T-007]] | Piano M2: modal reference piano in Julia (offline render), golden vectors | julia, piano | T-037, T-038 | done |
+| [[t-008-rust-engine-stage-1\|T-008]] | Piano M3: Rust engine stage 1 in `crates/dsp` for model format v1 (measured modal): 88 key states, delta-form complex one-poles (pulp SIMD), impulse excitation, complex mic gains, dampers and pedal, activity tracking; golden-vector tests. Hammer pulses, soundboard convolution and tuning controls come with format v2, T-017 and T-018 ([[piano-13-real-time-implementation\|Piano 13]]) | rust, piano | T-003, T-007, T-011, T-015 | done |
+| [[t-009-piano-clap-plugin\|T-009]] | Piano M3: the piano CLAP plugin plays the v1 engine with the committed Salamander model compiled in; sustain pedal (CC 64); GUI content is T-020 | rust, piano | T-008 | done |
+| [[t-011-spike-cpu-benchmark-of-the-modal-strings\|T-011]] | Spike (P-004): CPU benchmark of complex one-pole banks on 88 key states — `f32` vs `f64` in the bass, auto-vectorised vs `wide` vs `pulp`; precision test at 27.5 Hz; desktop **and Raspberry Pi 5** | rust, piano | T-003 | done (Pi 5 run pending) |
+| [[t-013-spike-differentiable-fit-of-one-note\|T-013]] | Spike (P-006): Julia stack (DSP.jl, FFTW.jl, Optimisers.jl, Enzyme.jl) and an end-to-end differentiable fit of one note; recurrence vs closed form | julia, piano | T-004 | done (Salamander C4 pending T-014) |
+| [[t-015-piano-model-file-v1\|T-015]] | Piano model file v1: Julia writer and Rust reader with full validation ([[piano-model-file\|Piano model file]]) | julia, rust | T-003, T-004 | done |
+| [[t-016-parameter-changes-and-coefficient-swap\|T-016]] | Parameter changes while playing: state split from coefficients, recompute on a worker thread, wait-free swap that never frees on the audio thread; first controls *Sustain* and *A4* ([[piano-13-real-time-implementation\|Piano 13]]) | rust, piano | T-008, T-009 | done |
+| [[t-018-velocity-and-tuning\|T-018]] | Velocity curve and tuning (Recorded or stretched from $B$, Stretch, temperaments with root), a stepped parameter kind, built on T-016's recompute path (A4 is done there); MAESTRO calibration → T-048, MTS-ESP → T-049 | rust | T-008, T-016, T-025 | done |
+| [[t-019-state-and-presets\|T-019]] | Plugin state and presets: sectioned state v4 with model identity, TOML preset format, factory and user presets via CLAP preset discovery and preset-load | rust | T-009, T-025 | done |
+| [[t-020-piano-editor\|T-020]] | GUI content in egui: controls of Spec 001, keyboard, meters | rust | T-009, T-025 | done (maintainer look at screenshot pending) |
+| [[t-036-differentiable-fit-on-real-notes\|T-036]] | Piano: the [[t-013-spike-differentiable-fit-of-one-note\|T-013]] differentiable fit on real notes (Salamander C4 first), started from T-006; adds mode pairs (beating), onset, noise floor ([[piano-12-fitting-to-recordings\|Piano 12]] step 3) | julia, piano | T-006 | done |
+| [[t-037-keyboard-wide-differentiable-fit\|T-037]] | Piano: the keyboard-wide differentiable fit over curves (Piano 12 step 3): decay laws, $f_0$, $B$ as curves over the keys; both mics jointly with shared frequencies and rates; laws started from each sample's T-006 rates ([[t-036-differentiable-fit-on-real-notes\|T-036]] results) | julia, piano | T-036 | done |
+| [[t-038-slow-tail-beyond-six-seconds\|T-038]] | Piano: the slow tail beyond 6 s: fit longer windows (bass and middle have 12–25 s before the fade) to reconcile T-037's slow T60 (~20 s at A0–C3, ~17 s at C4) with T-006's (30–45 s); decide which the curves carry ([[t-037-keyboard-wide-differentiable-fit\|T-037]] results) | julia, piano | T-037 | done |
+| [[t-039-release-fit\|T-039]] | Piano: release fit from Salamander's 69 string-release samples (`harmL/S/V3`, 23 keys A0–D#6, 3 layers; `rel1–88` are key noises, for T-010): damped decay rates per partial as a law over the keys; replaces T-007's placeholder (T60 0.3 s) in the reference and the model file ([[piano-12-fitting-to-recordings\|Piano 12]] step 1 item 6, [[t-007-modal-reference-piano\|T-007]] H5) | julia, piano | T-007 | done |
+| [[t-040-demo-renders\|T-040]] | Demo renders: 5–6 MIDI pieces in different styles (public-domain repertoire + pieces written in the repo) rendered offline with the plugin's engine and model, Ogg Vorbis on the `listening` branch (current + previous), refreshed by every task that changes the sound | rust, piano, docs | T-009 | done |
+| [[t-041-piano-review-fixes\|T-041]] | Fix piano host integration and real-time clone behavior | rust | T-008, T-009 | done |
+| [[t-042-hammer-contact-onset\|T-042]] | Piano: hammer contact at the onset: each strike spread over a measured contact time (Hann, 1–5 ms) as a per-mode rise to the fitted amplitude, instead of v1's impulse that clicks; model format v2 (`key.contact_s`), reference, golden vectors, engine | julia, rust, piano | T-007, T-008, T-009 | done |
+| [[t-043-piano-gain-and-note-ownership\|T-043]] | Preserve pending Gain edits and overlapping piano note ownership | rust | T-041 | done |
+| [[t-044-editor-play-shell\|T-044]] | Editor Play shell ([[spec-003-piano-editor\|Spec 003]]): light/dark theme (system default, kept in state), `math𝄞truct` wordmark in a corner, monochrome marks, Play/Edit tabs, dock with Sustain/Sostenuto/Soft slots, *String sustain* label, model details with font notices, idle repaint; fixed 720 × 400 | rust | T-020 | done |
+| [[t-048-maestro-velocity-calibration\|T-048]] | Velocity curve calibrated on MAESTRO: Disklavier MIDI velocity → loudness per key, fitted to the model's layers; result as a CC BY-NC-SA user preset outside the plugin (ADR-0007) | julia | T-018 | done |
+| [[t-050-shaped-velocity-response\|T-050]] | Shaped velocity response: MAESTRO's measured curve is S-shaped, which one exponent cannot follow (T-048 *Outcome*); built as both: the model's level below its first layer fitted on Salamander v1–v3 (format v3, 0.36 dB per velocity step) and a *Hardest touch* parameter beside the exponent; MAESTRO preset γ 2.38, H 85 | julia, rust | T-048 | done |

@@ -5,7 +5,7 @@
 #
 # With no arguments: analyses all 30 keys × 16 velocities × 2 channels, writes the tables
 # of training/results/salamander/ (CC BY 4.0, ADR-0007) and prints the summary tables of
-# docs/backlog/t-006-per-note-analysis-of-salamander.md. With sample names: prints the
+# docs/backlog/piano/t-006-per-note-analysis-of-salamander.md. With sample names: prints the
 # per-partial results of those samples and writes nothing.
 
 using InstrumentsTraining.Wav

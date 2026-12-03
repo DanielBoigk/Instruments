@@ -1,6 +1,6 @@
 # T-039: the release fit. Damped decay rates from Salamander's string-release samples
 # (`harmL/S/V3<note>`, 23 keys A0–D#6, 3 layers), decisions H1–H5 (maintainer, Dec 2026) on
-# docs/backlog/t-039-release-fit.md.
+# docs/backlog/piano/t-039-release-fit.md.
 #
 #   julia --project=training -t 4 training/scripts/t039_release_fit.jl fit     # analysis, law, check (~1 min)
 #   julia --project=training -t 4 training/scripts/t039_release_fit.jl build   # = t007 build with the law

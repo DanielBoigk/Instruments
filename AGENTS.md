@@ -4,9 +4,9 @@
 
 `docs/` is the **vault**, the design memory of the project (Obsidian, published with Quartz). Maintain it when you change something, but do **not** read it all.
 
-1. **Start:** read `docs/status.md` and exactly the pages it names, plus the task's page in `docs/backlog/`. Where code contradicts a page, the code wins; then fix the page.
+1. **Start:** read `docs/status.md` and exactly the pages it names, plus the task's page in `docs/backlog/<category>/` (piano tasks also `docs/backlog/piano/piano-notes.md`). Where code contradicts a page, the code wins; then fix the page.
 2. **Work** on that one task, following the flow in `docs/backlog/backlog.md` (tests first, gates green, then vault). If the task has no page yet, write it first.
-3. **End:** set the task's status on its page and in the backlog row, update the pages the task touched, **overwrite** the handover in `docs/status.md` (last done, next task with *Read for that*, hints), then commit and push.
+3. **End:** set the task's status on its page and its category page (a done task moves from there and from `docs/backlog/backlog.md` to `docs/backlog/done.md`), update the pages the task touched, **overwrite** the handover in `docs/status.md` (last done, next task with *Read for that*, hints), then commit and push.
 
 Rules:
 

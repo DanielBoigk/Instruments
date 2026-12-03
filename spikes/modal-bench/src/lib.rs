@@ -1,5 +1,5 @@
 //! Spike T-011 (P-004): can the modal strings of the piano run in real time, and with which
-//! precision and SIMD option? Not shipped; see `docs/backlog/t-011-*.md` for the results.
+//! precision and SIMD option? Not shipped; see `docs/backlog/piano/t-011-*.md` for the results.
 //!
 //! - [`precision`]: frequency and decay error of one resonator (complex one-pole vs two-pole,
 //!   `f32` vs `f64`).

@@ -1,0 +1,20 @@
+---
+title: "Platform (shared by all instruments) — open tasks"
+---
+# Platform (shared by all instruments) — open tasks
+
+Workspace, `crates/params`, model-file tooling, CI, packaging, standalone app. Used by every instrument.
+
+**Pages:** [[overview|Overview]] · [[plugin-formats|Plugin formats]] · [[model-pipeline|Model pipeline]] · [[testing-and-evaluation|Testing and evaluation]] · [[toolchain|Toolchain]] · [[releases|Releases]] · [[standalone-and-remote-control|Standalone and remote]]
+
+Done tasks: [[done|Done]]. The rules: [[backlog|Backlog]].
+
+| Task | What | Area | Depends on | Status |
+| --- | --- | --- | --- | --- |
+| T-005 | Golden-vector test in Rust; optional `ccall` parity test from Julia | rust, julia | T-003, T-004 | open |
+| T-017 | Zero-latency non-uniform partitioned convolution (fallback: reported latency) | rust | T-003 | open |
+| T-021 | CI: gates, golden vectors, `clap-validator`, `cargo deny`, benchmarks (reported), Julia tests; `nix develop .#pure` with Cachix ([[testing-and-evaluation\|Testing and evaluation]]) | ci | T-003, T-004 | in progress (Rust + Julia gates on Actions, without Nix) |
+| T-023 | Packaging and releases: bundles for three platforms, GitHub Releases, Nix package, macOS ad-hoc signing ([[releases\|Releases]]) | ci | T-009 | open |
+| T-026 | Standalone app (`crates/standalone`): `cpal` audio, `midir` MIDI, the engine, settings file; Linux first ([[standalone-and-remote-control\|Standalone and remote]]) | rust | T-025, T-008 | open |
+| T-027 | Spike, then build: Dioxus web remote over WebSocket served by the standalone app; pairing code; fallback plain HTML/JS | rust, web | T-026 | open |
+| T-028 | Raspberry Pi 5: cross-build (Nix), USB audio interface, latency measurements, quality levels, Wi-Fi hotspot mode, Bluetooth LE MIDI | rust, ops | T-026, T-011 | open |

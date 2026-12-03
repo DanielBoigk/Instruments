@@ -5,7 +5,7 @@
 #   julia --project=training -t 4 training/scripts/t036_fit_real_note.jl --sweep C4    # 16 × 2, 200 steps
 #
 # Per sample and channel it fits the PairFit model three ways and prints the tables of
-# docs/backlog/t-036-differentiable-fit-on-real-notes.md:
+# docs/backlog/piano/t-036-differentiable-fit-on-real-notes.md:
 #   T-006   the per-partial fits of T-006 rendered as they are (no fitting): the baseline;
 #   laws    decay laws shared by all partials (D2 of T-036), amplitudes, phases, beat rates free;
 #   free    each partial with its own two rates, started from T-006.

@@ -1,5 +1,5 @@
 # T-048: the Velocity curve calibrated on MAESTRO (decisions D1–D3 on
-# docs/backlog/t-048-maestro-velocity-calibration.md).
+# docs/backlog/piano/t-048-maestro-velocity-calibration.md).
 #
 #   julia --project=training -t 4 training/scripts/t048_velocity.jl model    # reference model levels → data/t048/model.csv
 #   julia --project=training -t 4 training/scripts/t048_velocity.jl measure  # MAESTRO onsets → data/t048/onsets.csv

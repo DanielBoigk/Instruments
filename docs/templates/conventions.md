@@ -12,7 +12,7 @@ title: "Conventions — how pages, ADRs and P-entries are written"
 | --- | --- |
 | Why a decision was made | the ADR |
 | The model contract between Julia and Rust | [[model-pipeline\|Model pipeline]] |
-| What a task is and needs | its page in `backlog/`, listed in the [[backlog\|Backlog]] |
+| What a task is and needs | its page in `backlog/<category>/`; open tasks in the [[backlog\|Backlog]], finished in [[done\|Done]] |
 | What was last done, what comes next | [[status\|Status]] |
 | Open questions | [[problem-log\|Problem log]] |
 | Terms | [[glossary\|Glossary]] |
@@ -27,7 +27,7 @@ One decision per ADR, following [[adr-nnnn|ADR template]], with a row in [[decis
 
 ## Tasks
 
-One task per page in `backlog/`, following [[t-nnn|Task template]], with a row in the [[backlog|Backlog]]. Area: `spec`, `rust`, `julia`, `docs`, `nix`, … Status `open`, `in progress` or `done`, kept the same on the page and in the row.
+One task per page in `backlog/<category>/` (`platform`, `piano`, `electric-piano`, `hammond-organ`, `pipe-organ`, `synthesizer`), following [[t-nnn|Task template]]. An open task has a row on its category page (`backlog-<category>.md`) and a line on the [[backlog|Backlog]]; a done task has its row in [[done|Done]] instead. Area: `spec`, `rust`, `julia`, `docs`, `nix`, … Status `open`, `in progress` or `done`, kept the same on the page and in the row.
 
 ## P-entries
 
@@ -35,4 +35,4 @@ One open question per page, following [[p-nnn|P template]], with a row in the [[
 
 ## Status
 
-Whoever finishes a task **overwrites** [[status|Status]] (never appends): last done, next task with its *Read for that*, hints for the next session. About 30 lines at most.
+Whoever finishes a task **overwrites** [[status|Status]] (never appends): last done, next task with its *Read for that*, hints for the next session. About 30 lines at most. Hints that only one category needs go in its folder (e.g. [[piano-notes|Piano notes]]).

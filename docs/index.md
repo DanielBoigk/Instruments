@@ -28,7 +28,7 @@ description: Software instruments as Rust audio plugins, with learned models (st
 | Decisions | [[decisions\|Decisions]] — all ADRs with their status |
 | Piano (physical model) | [[piano-00-overview\|00 Overview]] · [[piano-01-the-ideal-string\|01 Ideal string]] · [[piano-02-digital-waveguide\|02 Waveguide]] · [[piano-03-losses\|03 Losses]] · [[piano-04-stiffness-and-inharmonicity\|04 Stiffness]] · [[piano-05-the-hammer\|05 Hammer]] · [[piano-06-bridge-and-soundboard\|06 Soundboard]] · [[piano-07-unisons-and-coupled-strings\|07 Unisons]] · [[piano-08-nonlinear-string\|08 Nonlinear string]] · [[piano-09-dampers-pedals-sympathetic\|09 Dampers & pedals]] · [[piano-10-mechanical-noises\|10 Noises]] · [[piano-11-radiation-and-room\|11 Room]] · [[piano-12-fitting-to-recordings\|12 Fitting]] · [[piano-13-real-time-implementation\|13 Real time]] · [[piano-14-computational-cost\|14 Cost & quality levels]] |
 | Specification | [[spec-001-physical-piano\|Spec 001 — physical piano]] · [[spec-003-piano-editor\|Spec 003 — piano editor]] · [[spec-002-synthesizer\|Spec 002 — synthesizer (last)]] |
-| Planning | [[status\|Status]] · [[roadmap\|Roadmap]] · [[backlog\|Backlog]] |
+| Planning | [[status\|Status]] · [[roadmap\|Roadmap]] · [[backlog\|Backlog]] · [[done\|Done]] |
 | Problems | [[problem-log\|Problem log]] |
 | Conventions | [[conventions\|Conventions]] · [[adr-nnnn\|ADR template]] · [[p-nnn\|P template]] · [[t-nnn\|Task template]] |
 | Glossary | [[glossary\|Glossary]] |
