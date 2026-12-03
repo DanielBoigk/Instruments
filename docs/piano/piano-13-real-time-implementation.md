@@ -104,7 +104,7 @@ The radiation responses ([[piano-06-bridge-and-soundboard|page 06]], two virtual
 ## Velocity and tuning
 
 - **Velocity mapping:** MIDI velocity (or the high-resolution CLAP note velocity) → hammer speed in m/s by a curve $v_H = v_\text{min}\,(v_\text{max}/v_\text{min})^{\text{vel}}$ with user-adjustable range and shape. For validation on MAESTRO the curve is calibrated against the Disklavier's velocity-to-loudness behaviour ([[piano-12-fitting-to-recordings|page 12]]).
-- **Tuning:** the default is a **stretched equal temperament computed from the model's own $B$ values** (octaves matched on the 2nd partial of the lower note, [[piano-04-stiffness-and-inharmonicity|page 04]]), so octaves don't beat. Options: A4 reference, stretch amount, historical temperaments, and optionally MTS-ESP for microtuning. A tuning change is a *recompute* (table above).
+- **Tuning:** for the physical model the default is a **stretched equal temperament computed from the model's own $B$ values** (a measured model defaults to its recorded tuning, [[t-018-velocity-and-tuning|T-018]] D3) (octaves matched on the 2nd partial of the lower note, [[piano-04-stiffness-and-inharmonicity|page 04]]), so octaves don't beat. Options: A4 reference, stretch amount, historical temperaments, and optionally MTS-ESP for microtuning. A tuning change is a *recompute* (table above).
 
 ## Threads
 

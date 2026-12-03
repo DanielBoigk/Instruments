@@ -3,7 +3,7 @@ title: "Backlog — all tasks, dependencies, and the flow per item"
 ---
 # Backlog — all tasks, dependencies, and the flow per item
 
-One page per task in this folder, following the [[t-nnn|task template]], and one row per task below; the next free number is **T-048**.
+One page per task in this folder, following the [[t-nnn|task template]], and one row per task below; the next free number is **T-050**.
 
 **Session rule:** one task per session, the one [[status|Status]] names. If the next task has only a row and no page yet, the first step is to write its page (template: [[t-nnn|task template]]: *Read for that*, *What*, *Done when*) and stop for the maintainer's review if anything in it is a real decision.
 
@@ -27,7 +27,7 @@ The flow per task: **tests first** → implement until the gates are green (`car
 | [[t-015-piano-model-file-v1\|T-015]] | Piano model file v1: Julia writer and Rust reader with full validation ([[piano-model-file\|Piano model file]]) | julia, rust | T-003, T-004 | done |
 | [[t-016-parameter-changes-and-coefficient-swap\|T-016]] | Parameter changes while playing: state split from coefficients, recompute on a worker thread, wait-free swap that never frees on the audio thread; first controls *Sustain* and *A4* ([[piano-13-real-time-implementation\|Piano 13]]) | rust, piano | T-008, T-009 | done |
 | T-017 | Zero-latency non-uniform partitioned convolution (fallback: reported latency) | rust | T-003 | open |
-| T-018 | Velocity mapping (curve, MAESTRO calibration) and tuning (stretch from $B$, temperaments, optional MTS-ESP), built on T-016's recompute path (A4 is done there) | rust, julia | T-008, T-016 | open |
+| [[t-018-velocity-and-tuning\|T-018]] | Velocity curve and tuning (Recorded or stretched from $B$, Stretch, temperaments with root), a stepped parameter kind, built on T-016's recompute path (A4 is done there); MAESTRO calibration → T-048, MTS-ESP → T-049 | rust | T-008, T-016, T-025 | in progress |
 | [[t-019-state-and-presets\|T-019]] | Plugin state and presets: sectioned state v4 with model identity, TOML preset format, factory and user presets via CLAP preset discovery and preset-load | rust | T-009, T-025 | done |
 | [[t-020-piano-editor\|T-020]] | GUI content in egui: controls of Spec 001, keyboard, meters | rust | T-009, T-025 | done (maintainer look at screenshot pending) |
 | T-021 | CI: gates, golden vectors, `clap-validator`, `cargo deny`, benchmarks (reported), Julia tests; `nix develop .#pure` with Cachix ([[testing-and-evaluation\|Testing and evaluation]]) | ci | T-003, T-004 | in progress (Rust + Julia gates on Actions, without Nix) |
@@ -57,3 +57,5 @@ The flow per task: **tests first** → implement until the gates are green (`car
 | T-045 | Resizable editor (CLAP `gui` resize through baseview and hosts) with Spec 003's responsive layouts | rust | T-044 | open |
 | T-046 | Keys from the editor: GUI note queue with ownership, Audition, note picker, select-without-sound in Edit (Spec 003) | rust | T-044, T-043 | open |
 | T-047 | Editor inspector, Instrument and Note scopes: override design (scoped metadata, per-key recompute, state keyed to model identity), note list, rows, reset, Apply; String scope after T-010 (Spec 003) | rust, piano | T-044, T-019 | open |
+| T-048 | Velocity curve calibrated on MAESTRO: Disklavier MIDI velocity → loudness per key, fitted to the model's layers; result as the *Velocity curve* default or a factory preset | julia | T-018 | open |
+| T-049 | MTS-ESP microtuning (ODDSound client, per-note retuning at any time) and Scala `.scl` import | rust | T-018 | open |
