@@ -158,7 +158,7 @@ const DESCRIPTIONS: [ParamDesc; PARAM_COUNT] = [
         group: "Tuning",
         unit: "",
         labels: &[
-            "C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B",
+            "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B",
         ],
         min: Settings::ROOT_MIN as f32,
         max: Settings::ROOT_MAX as f32,
@@ -390,6 +390,24 @@ impl PianoMainThread<'_> {
 
 #[cfg(test)]
 mod tests {
+
+    /// The editor's default egui fonts lack symbols such as ♯ and ♭ (shown as boxes in Reaper,
+    /// T-018); names, units and labels stay within Latin-1, which they cover.
+    #[test]
+    fn parameter_text_uses_characters_the_editor_font_has() {
+        for desc in PARAMETERS.entries() {
+            for text in [desc.name, desc.group, desc.unit]
+                .into_iter()
+                .chain(desc.labels.iter().copied())
+            {
+                assert!(
+                    text.chars().all(|c| u32::from(c) <= 0xFF),
+                    "{text:?} of parameter {} has a character outside Latin-1",
+                    desc.id
+                );
+            }
+        }
+    }
     use super::*;
     use clack_plugin::events::io::{EventBuffer, OutputEventBuffer, TryPushError};
 

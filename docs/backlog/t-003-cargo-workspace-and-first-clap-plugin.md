@@ -3,7 +3,7 @@ title: "T-003 — Cargo workspace with the DSP crate and a first CLAP plugin on 
 ---
 # T-003 — Cargo workspace with the DSP crate and a first CLAP plugin on clack with an egui GUI
 
-**Status:** done (manual DAW check pending) · **Area:** rust · **Depends on:** —
+**Status:** done (manual DAW check done in Reaper, 2026-12-03) · **Area:** rust · **Depends on:** —
 
 **Read for that:** [[overview|Overview]] (layout), [[adr-0001-clap-first-with-clack|ADR-0001]], [[adr-0002-dsp-core-independent-of-the-plugin-framework|ADR-0002]], [[adr-0006-gui-with-egui|ADR-0006]], [[plugin-formats|Plugin formats]] (real-time rules), [[testing-and-evaluation|Testing and evaluation]] (gates). The crates' own docs and examples at the versions you pin (AGENTS.md: no framework API from memory): `clack-plugin`, `clack-extensions` (both 0.2 on crates.io in Nov 2026; clack's repository has plugin examples, including a GUI one), `baseview`, `egui-baseview`.
 
@@ -48,5 +48,5 @@ Found in a review of the plugin code (issues #2–#5 on GitHub), fixed with test
 
 ## Manual check (maintainer)
 
-Load `target/bundled/Instruments Piano.clap` in Bitwig or Reaper on Linux; play notes; move the slider; automate *Gain*; close and reopen the editor; save and reload the project. Result: *(to be filled in)*
+Load `target/bundled/Instruments Piano.clap` in Bitwig or Reaper on Linux; play notes; move the slider; automate *Gain*; close and reopen the editor; save and reload the project. **Result (maintainer, Reaper on Linux, 2026-12-03, build of `main` after T-018):** notes play; the editor opens, closes and reopens (T-020's editor: grouped controls, keyboard with held/sounding/undamped marks, sustain-pedal state, meters); the controls change the sound; *Gain* automates; settings survive closing and reopening the project. Found: the Root menu showed `A▯` because the editor's font has no ♯/♭ (labels changed to `C#`, `Eb` …, test `parameter_text_uses_characters_the_editor_font_has`); Reaper's preset menu lists no factory presets (only *Reset to factory default*), though clap-validator's preset-discovery tests pass, so the preset check stays open for a host that browses CLAP presets (Bitwig). The first attempt loaded a stale pre-T-020 bundle: after rebuilding, clear Reaper's CLAP cache and rescan.
 

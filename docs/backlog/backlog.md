@@ -12,13 +12,13 @@ The flow per task: **tests first** → implement until the gates are green (`car
 | Task | What | Area | Depends on | Status |
 | --- | --- | --- | --- | --- |
 | T-002 | Decide ADR-0002 and 0003 | decisions | — | done |
-| [[t-003-cargo-workspace-and-first-clap-plugin\|T-003]] | Cargo workspace, `crates/dsp`, a first CLAP plugin on clack with an egui GUI, `xtask bundle`, `clap-validator` in the flake | rust | — | done (manual DAW check pending) |
+| [[t-003-cargo-workspace-and-first-clap-plugin\|T-003]] | Cargo workspace, `crates/dsp`, a first CLAP plugin on clack with an egui GUI, `xtask bundle`, `clap-validator` in the flake | rust | — | done |
 | [[t-004-julia-project-and-model-file-export\|T-004]] | Julia project in `training/` with the generic model-file export (safetensors + manifest + golden vectors) | julia | — | done |
 | T-005 | Golden-vector test in Rust; optional `ccall` parity test from Julia | rust, julia | T-003, T-004 | open |
 | [[t-006-per-note-analysis-of-salamander\|T-006]] | Piano M1: per-note analysis of Salamander in Julia: onset, $f_0$, $B$, two-slope decays with beat rates per partial, both mics; smoothed over the keyboard ([[piano-12-fitting-to-recordings\|Piano 12]] step 1 items 1–3, step 2); results committed (CC BY 4.0) | julia, piano | T-004, T-014 | done |
 | [[t-007-modal-reference-piano\|T-007]] | Piano M2: modal reference piano in Julia (offline render), golden vectors | julia, piano | T-037, T-038 | done |
 | [[t-008-rust-engine-stage-1\|T-008]] | Piano M3: Rust engine stage 1 in `crates/dsp` for model format v1 (measured modal): 88 key states, delta-form complex one-poles (pulp SIMD), impulse excitation, complex mic gains, dampers and pedal, activity tracking; golden-vector tests. Hammer pulses, soundboard convolution and tuning controls come with format v2, T-017 and T-018 ([[piano-13-real-time-implementation\|Piano 13]]) | rust, piano | T-003, T-007, T-011, T-015 | done |
-| [[t-009-piano-clap-plugin\|T-009]] | Piano M3: the piano CLAP plugin plays the v1 engine with the committed Salamander model compiled in; sustain pedal (CC 64); GUI content is T-020 | rust, piano | T-008 | done (manual DAW check pending) |
+| [[t-009-piano-clap-plugin\|T-009]] | Piano M3: the piano CLAP plugin plays the v1 engine with the committed Salamander model compiled in; sustain pedal (CC 64); GUI content is T-020 | rust, piano | T-008 | done |
 | T-010 | Piano M4/M5: coupled hammer, pedals, sympathetic resonance, noises (Salamander: key-release noises `rel1–88`, pedal noises), phantom partials; differentiable refinement and MAESTRO validation | julia, rust, piano | T-009 | open |
 | [[t-011-spike-cpu-benchmark-of-the-modal-strings\|T-011]] | Spike (P-004): CPU benchmark of complex one-pole banks on 88 key states — `f32` vs `f64` in the bass, auto-vectorised vs `wide` vs `pulp`; precision test at 27.5 Hz; desktop **and Raspberry Pi 5** | rust, piano | T-003 | done (Pi 5 run pending) |
 | T-012 | Spike (P-005): soundboard radiation responses from Salamander's two mics (residual method) vs a designed modal response | julia, piano | T-006 | open |

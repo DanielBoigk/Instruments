@@ -3,7 +3,7 @@ title: "T-009 — The piano CLAP plugin: the plugin plays the v1 engine with the
 ---
 # T-009 — The piano CLAP plugin: the plugin plays the v1 engine with the committed Salamander model
 
-**Status:** done (manual DAW check pending) — D1 (compiled in) chosen, D2–D5 accepted (maintainer, Dec 2026) · **Area:** rust, piano · **Depends on:** T-008
+**Status:** done (manual DAW check done in Reaper, 2026-12-03) — D1 (compiled in) chosen, D2–D5 accepted (maintainer, Dec 2026) · **Area:** rust, piano · **Depends on:** T-008
 
 **Read for that:** [[t-008-rust-engine-stage-1|T-008]] (*Outcome*), [[t-003-cargo-workspace-and-first-clap-plugin|T-003]] (plugin structure, *Fixes after review*), [[plugin-formats|Plugin formats]] (audio-thread rules), [[adr-0001-clap-first-with-clack|ADR-0001]], [[adr-0007-licences-of-data-and-fitted-parameters|ADR-0007]] (attribution), `crates/piano/src/{lib,audio,gui}.rs`, `crates/dsp/src/piano/engine.rs`, `crates/model-format/src/piano.rs`.
 
@@ -39,6 +39,6 @@ Out of scope: loading models from a file (T-019/T-030), parameter swaps (T-016),
 - **Size:** the release bundle is 8.3 MB on Linux (the model is 0.7 MB of it).
 - **Tests** (`crates/piano/tests/host.rs`, in-process clack host): silence and sleep without notes; a struck key sounds, the two channels differ, *Gain* −40 dB works, a released key dies away and the plugin sleeps again; with CC 64 down the tail 0.5–0.7 s after release is > 40 dB above the damped one; pedal up damps again; MIDI note-on (velocity 102) equals CLAP note-on (102/127) within 1e-6 of the peak; CC 120 silences at once; A0 + C8 finite and sounding at 44.1 and 96 kHz. `tests/no_alloc.rs`: `process` with six notes, a MIDI note, pedal down/up and a gain change under `assert_no_alloc`. Unit test: the built-in model parses and its attribution names Salamander (CC BY 3.0) and the model's CC BY 4.0.
 - **Gates:** fmt, clippy, `cargo nextest run` (50 tests); `cargo xtask bundle piano --release` + `clap-validator` 0.4.1: 35 passed, 0 failed, 9 skipped (as T-003); GUI smoke test passes.
-- **Not done here:** the manual check in a DAW (as T-003's: load, play, pedal, *Gain*, reopen the editor, save and reload). Result: *(to be filled in)*
+- **Not done here:** the manual check in a DAW (as T-003's: load, play, pedal, *Gain*, reopen the editor, save and reload). Result: done in Reaper, 2026-12-03, see [[t-003-cargo-workspace-and-first-clap-plugin#Manual check (maintainer)|T-003]] (pedal and editor fine; factory presets not listed by Reaper).
 
 The host callback corrections and their regression checks are tracked in [[t-041-piano-review-fixes|T-041]].
