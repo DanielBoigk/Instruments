@@ -37,3 +37,17 @@ fn new_peak_restarts_hold_and_clip_latches_until_reset() {
     assert_eq!(meter.level_db, 6.0);
     assert!(meter.clipped);
 }
+
+#[test]
+fn meter_stays_active_for_a_held_peak_and_can_idle_while_clipped() {
+    let mut meter = Meter::default();
+    let now = Instant::now();
+    assert!(!meter.is_active());
+    meter.update(1.1, now);
+    assert!(meter.is_active());
+    meter.update(0.0, now + Duration::from_millis(500));
+    assert!(meter.is_active());
+    meter.update(0.0, now + Duration::from_secs(8));
+    assert!(!meter.is_active());
+    assert!(meter.clipped);
+}

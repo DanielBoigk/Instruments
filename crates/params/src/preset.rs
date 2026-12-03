@@ -4,7 +4,7 @@ use std::fmt::{self, Write as _};
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
-use crate::{ModelId, ParamTable, Snapshot};
+use crate::{ModelId, ParamTable, Snapshot, Theme};
 
 const FORMAT: &str = "instruments-piano-preset";
 const VERSION: u32 = 1;
@@ -82,6 +82,7 @@ impl Snapshot {
             Self {
                 params,
                 model: file.model,
+                theme: Theme::System,
             },
             file.preset,
         ))

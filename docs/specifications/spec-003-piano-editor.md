@@ -4,7 +4,7 @@ title: "Spec 003 — The piano's editor: a Play view for playing and watching, a
 # Spec 003 — The piano's editor: a Play view for playing and watching, an Edit view for the model
 
 > [!info] Status
-> Written from the maintainer's UI specification and decisions (2026-12-03). **Orientation, not gospel:** build a version that runs first, then change details, experiment with design decisions or add alternatives. The same holds for the model: it is fitted now, not hand-tuned; editing it later (better bass strings, hammer strike point …) extends the fit rather than contradicting [[spec-001-physical-piano|Spec 001]]. What exists today is [[t-020-piano-editor#Outcome|T-020's outcome]].
+> Written from the maintainer's UI specification and decisions (2026-12-03). **Orientation, not gospel:** build a version that runs first, then change details, experiment with design decisions or add alternatives. The same holds for the model: it is fitted now, not hand-tuned; editing it later (better bass strings, hammer strike point …) extends the fit rather than contradicting [[spec-001-physical-piano|Spec 001]]. The fixed Play shell is implemented in [[t-044-editor-play-shell#Outcome|T-044]].
 
 ## Goal
 

@@ -4,7 +4,7 @@ format_version = 1
 [preset]
 name = "Long sustain"
 creator = "Instruments"
-description = "Sets Sustain to its maximum."
+description = "Sets String sustain to its maximum."
 
 [model]
 name = "salamander-c5"
@@ -12,5 +12,5 @@ version = "2026-12-02"
 
 [params]
 "1" = 0.0 # Gain
-"2" = 4.0 # Sustain
+"2" = 4.0 # String sustain
 "3" = 440.0 # A4

@@ -16,6 +16,7 @@ mod view;
 use std::cell::{Cell, RefCell};
 use std::ffi::CStr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use clack_extensions::audio_ports::*;
 use clack_extensions::gui::PluginGui;
@@ -24,10 +25,11 @@ use clack_extensions::params::*;
 use clack_extensions::preset_discovery::prelude::{
     PluginPresetLoad, PresetDiscoveryFactoryWrapper,
 };
-use clack_extensions::state::PluginState;
+use clack_extensions::state::{HostState, PluginState};
 use clack_plugin::entry::prelude::*;
 use clack_plugin::prelude::*;
 use instruments_model_format::piano::PianoModelV2;
+use instruments_params::Theme;
 
 pub use audio::PianoAudioProcessor;
 use gui::PianoGui;
@@ -75,6 +77,8 @@ impl DefaultPluginFactory for PianoPlugin {
             params: Arc::new(SharedParams::default()),
             model,
             view: Arc::new(EngineView::new(model)),
+            theme: Arc::new(AtomicU8::new(Theme::System as u8)),
+            theme_dirty: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -96,6 +100,8 @@ impl DefaultPluginFactory for PianoPlugin {
 pub struct PianoShared {
     params: Arc<SharedParams>,
     view: Arc<EngineView>,
+    theme: Arc<AtomicU8>,
+    theme_dirty: Arc<AtomicBool>,
     /// The built-in model, parsed once per process.
     model: &'static PianoModelV2,
 }
@@ -113,8 +119,13 @@ pub struct PianoMainThread<'a> {
 }
 
 impl<'a> PluginMainThread<'a, PianoShared> for PianoMainThread<'a> {
-    /// Repaint after host automation and request another flush for pending GUI events.
+    /// Deliver editor notifications and repaint after host automation.
     fn on_main_thread(&self) {
+        if self.shared.theme_dirty.swap(false, Ordering::AcqRel)
+            && let Some(state) = self.host.get_extension::<HostState>()
+        {
+            state.mark_dirty(&self.host);
+        }
         self.warn_if_stretch_unavailable();
         if let Some(gui) = self.gui.borrow().as_ref() {
             gui.request_repaint();

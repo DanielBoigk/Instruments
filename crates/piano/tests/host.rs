@@ -270,7 +270,7 @@ fn recompute_parameters_have_stable_host_metadata() {
     assert_eq!(params.count(&handle), 8);
     let mut info = ParamInfoBuffer::new();
     for (index, id, name, min, max, default) in [
-        (1, 2, b"Sustain".as_slice(), 0.25, 4.0, 1.0),
+        (1, 2, b"String sustain".as_slice(), 0.25, 4.0, 1.0),
         (2, 3, b"A4".as_slice(), 415.0, 466.0, 440.0),
     ] {
         let info = params.get_info(&handle, index, &mut info).unwrap();
@@ -373,7 +373,7 @@ fn state_v4_round_trips_and_v1_v2_v3_still_load() {
 
     let mut initial = Vec::new();
     state.save(&handle, &mut initial).unwrap();
-    assert_eq!(&initial[..3], &[4, 2, 0], "state version and section count");
+    assert_eq!(&initial[..3], &[4, 3, 0], "state version and section count");
     let model = instruments_params::Snapshot::from_state(&initial, &[])
         .unwrap()
         .model
@@ -592,6 +592,7 @@ fn mismatched_model_loads_parameters_and_logs_once() {
             name: "another-piano".into(),
             version: "older-version".into(),
         }),
+        theme: instruments_params::Theme::System,
     }
     .to_state()
     .unwrap();
@@ -811,6 +812,7 @@ fn new_parameters_round_trip_through_state_and_preset() {
     let snapshot = Snapshot {
         params: vec![(4, -30.0), (5, 0.8), (6, 125.0), (7, 2.7), (8, 5.6)],
         model: None,
+        theme: instruments_params::Theme::System,
     };
     state
         .load(&handle, &mut snapshot.to_state().unwrap().as_slice())
@@ -836,4 +838,39 @@ fn new_parameters_round_trip_through_state_and_preset() {
     for (id, value) in [(4, -30.0), (5, 1.0), (6, 125.0), (7, 3.0), (8, 6.0)] {
         assert_eq!(params.get_value(&handle, ClapId::new(id)), Some(value));
     }
+}
+
+#[test]
+fn project_theme_loads_saves_and_survives_preset_loads() {
+    use clack_extensions::preset_discovery::prelude::*;
+    use instruments_params::{Snapshot, Theme};
+
+    let (_entry, mut plugin) = load();
+    let handle = plugin.plugin_handle();
+    let state = handle.get_extension::<PluginState>().unwrap();
+    let preset = handle.get_extension::<PluginPresetLoad>().unwrap();
+    let saved_theme = || {
+        let mut bytes = Vec::new();
+        state.save(&handle, &mut bytes).unwrap();
+        Snapshot::from_state(&bytes, &[]).unwrap().theme
+    };
+
+    for theme in [Theme::Light, Theme::Dark] {
+        let bytes = Snapshot {
+            params: vec![],
+            model: None,
+            theme,
+        }
+        .to_state()
+        .unwrap();
+        state.load(&handle, &mut bytes.as_slice()).unwrap();
+        assert_eq!(saved_theme(), theme);
+        preset
+            .load_from_location(&handle, Location::Plugin, Some(c"default"))
+            .unwrap();
+        assert_eq!(saved_theme(), theme);
+    }
+
+    state.load(&handle, &mut [3, 0, 0].as_slice()).unwrap();
+    assert_eq!(saved_theme(), Theme::System);
 }

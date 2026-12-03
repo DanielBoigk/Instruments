@@ -9,7 +9,7 @@ pub use cell::{GuiEvent, ParamCell};
 mod preset;
 mod state;
 pub use preset::{PresetError, PresetMetadata};
-pub use state::{ModelId, Snapshot};
+pub use state::{ModelId, Snapshot, Theme};
 
 #[cfg(test)]
 mod review_tests;

@@ -19,6 +19,8 @@ clack-extensions = { version = "0.2", features = ["audio-ports", "note-ports", "
 # default_fonts: egui 0.37 ships no fonts by default; without it all text renders as boxes.
 egui = { version = "0.37", features = ["default_fonts"] }
 egui-baseview = "0.9"
+# Reads the OS light/dark setting on macOS and Windows (T-044 D2); Linux asks the portal via gdbus.
+dark-light = { version = "3", default-features = false }
 baseview = "0.4"
 assert_no_alloc = "1"
 clack-host = { version = "0.2", features = ["clack-plugin"] }

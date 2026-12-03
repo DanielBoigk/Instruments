@@ -92,15 +92,22 @@ fn editor_accepts_typed_values_and_resets_the_clicked_parameter() {
         params: Arc::new(SharedParams::default()),
         view: Arc::new(EngineView::new(model)),
         meters: Default::default(),
+        theme: Arc::new(AtomicU8::new(Theme::System as u8)),
+        theme_dirty: Arc::new(AtomicBool::new(false)),
+        system_theme: Arc::new(AtomicU8::new(Theme::Light as u8)),
+        tab: Tab::Play,
+        details_open: false,
+        model_name: model.manifest().name.clone(),
         attribution: crate::model::attribution(model),
     };
     let params = Arc::clone(&editor.params);
     let ctx = Context::default();
+    EditorApp::configure(&ctx);
     let screen = Rect::from_min_size(Pos2::ZERO, vec2(WIDTH as f32, HEIGHT as f32));
     let mut time = 0.0;
     let mut frame = |delay, events| {
         time += delay;
-        ctx.run_ui(
+        let mut output = ctx.run_ui(
             RawInput {
                 screen_rect: Some(screen),
                 time: Some(time),
@@ -108,9 +115,20 @@ fn editor_accepts_typed_values_and_resets_the_clicked_parameter() {
                 ..Default::default()
             },
             |ui| editor.draw(ui),
-        )
-        .textures_delta
-        .clear();
+        );
+        output.textures_delta.clear();
+        if time == 0.01 {
+            for label in ["L", "R", "+6", "Output after Gain", "Undamped"] {
+                assert!(
+                    output.shapes.iter().any(|clipped| {
+                        matches!(&clipped.shape, egui::Shape::Text(text)
+                            if text.galley.text() == label
+                            && clipped.clip_rect.contains_rect(text.visual_bounding_rect()))
+                    }),
+                    "{label} must fit in the initial Play viewport",
+                );
+            }
+        }
     };
     let button = |pos, pressed| Event::PointerButton {
         pos,
@@ -121,15 +139,20 @@ fn editor_accepts_typed_values_and_resets_the_clicked_parameter() {
     let rects_with_width = |width: f32| {
         let mut rects = ctx.interactive_rects_last_pass();
         rects.retain(|rect| (rect.width() - width).abs() < 0.5);
-        rects.sort_by(|a, b| a.top().total_cmp(&b.top()));
+        rects.sort_by(|a, b| {
+            a.left()
+                .total_cmp(&b.left())
+                .then(a.top().total_cmp(&b.top()))
+        });
         rects
     };
 
     frame(0.0, vec![]);
-    let fields = rects_with_width(80.0);
-    let sliders = rects_with_width(210.0);
+    frame(0.01, vec![]);
+    let fields = rects_with_width(VALUE_WIDTH);
+    let sliders = rects_with_width(SLIDER_WIDTH);
     assert_eq!(fields.len(), sliders.len());
-    assert!(fields.len() >= 2); // A4 and Stretch are visible in the tuning group
+    assert_eq!(fields.len(), 5); // All continuous controls fit in the Play viewport.
     assert!(
         fields
             .iter()
@@ -193,5 +216,92 @@ fn editor_accepts_typed_values_and_resets_the_clicked_parameter() {
     {
         assert_eq!(other.value(), other.desc().default);
         assert!(!other.needs_gui_flush());
+    }
+}
+
+#[test]
+fn palette_text_meets_wcag_contrast_on_editor_surfaces() {
+    fn luminance(color: egui::Color32) -> f64 {
+        let linear = |channel| {
+            let channel = f64::from(channel) / 255.0;
+            if channel <= 0.04045 {
+                channel / 12.92
+            } else {
+                ((channel + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(color.r()) + 0.7152 * linear(color.g()) + 0.0722 * linear(color.b())
+    }
+    for palette in [Palette::LIGHT, Palette::DARK] {
+        let visuals = palette.visuals();
+        for surface in [
+            visuals.panel_fill,
+            visuals.window_fill,
+            visuals.extreme_bg_color,
+            visuals.faint_bg_color,
+            visuals.widgets.inactive.bg_fill,
+            visuals.widgets.hovered.bg_fill,
+            visuals.widgets.active.bg_fill,
+            visuals.widgets.open.bg_fill,
+            visuals.selection.bg_fill,
+        ] {
+            for color in [palette.ink, palette.secondary] {
+                let (a, b) = (luminance(color), luminance(surface));
+                let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                assert!(ratio >= 4.5, "{color:?} on {surface:?}: {ratio}");
+            }
+        }
+    }
+}
+
+#[test]
+fn repaint_is_fast_for_meters_keys_or_pointer_and_slow_at_rest() {
+    use instruments_dsp::{Event, Processor};
+
+    let model = crate::model::model().unwrap();
+    let view = EngineView::new(model);
+    let mut engine = instruments_dsp::PianoEngine::new(model).unwrap();
+    let idle = view.keys();
+    let fast = Duration::from_millis(33);
+    assert_eq!(
+        repaint_interval([false; 2], &idle, false),
+        Duration::from_millis(250)
+    );
+    assert_eq!(repaint_interval([true, false], &idle, false), fast);
+    assert_eq!(repaint_interval([false, true], &idle, false), fast);
+    assert_eq!(repaint_interval([false; 2], &idle, true), fast);
+
+    engine.event(Event::NoteOn {
+        key: 84,
+        velocity: 0.7,
+    });
+    view.publish_keys(&engine);
+    let mut notes = view.keys();
+    let sounding = notes.sounding;
+    notes.sounding = Default::default();
+    assert_eq!(repaint_interval([false; 2], &notes, false), fast);
+    notes.held = Default::default();
+    notes.sounding = sounding;
+    assert_eq!(repaint_interval([false; 2], &notes, false), fast);
+}
+
+#[test]
+fn pedal_slots_follow_the_view_and_identify_unsupported_pedals() {
+    use instruments_dsp::{Event, Processor};
+
+    let model = crate::model::model().unwrap();
+    let view = EngineView::new(model);
+    let mut engine = instruments_dsp::PianoEngine::new(model).unwrap();
+    for (down, sustain) in [(false, keyboard::Pedal::Up), (true, keyboard::Pedal::Down)] {
+        engine.event(Event::Sustain(down));
+        view.publish_keys(&engine);
+        assert_eq!(
+            keyboard::pedal_slots(&view.keys()),
+            [
+                ("Sustain", sustain),
+                ("Sostenuto", keyboard::Pedal::Unsupported),
+                ("Soft", keyboard::Pedal::Unsupported),
+            ]
+        );
     }
 }

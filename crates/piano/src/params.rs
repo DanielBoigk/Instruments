@@ -3,6 +3,7 @@
 use std::ffi::{CStr, CString};
 use std::io::{Read, Write as _};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use clack_extensions::log::{HostLog, LogSeverity};
 use clack_extensions::params::*;
@@ -62,7 +63,7 @@ const DESCRIPTIONS: [ParamDesc; PARAM_COUNT] = [
     },
     ParamDesc {
         id: SUSTAIN_ID,
-        name: "Sustain",
+        name: "String sustain",
         group: "Strings",
         unit: "×",
         labels: &[],
@@ -321,7 +322,8 @@ impl PluginStateImpl for PianoMainThread<'_> {
             name: manifest.name.clone(),
             version: manifest.model_version.clone(),
         };
-        let snapshot = self.shared.params.store.snapshot(Some(model));
+        let mut snapshot = self.shared.params.store.snapshot(Some(model));
+        snapshot.theme = self.shared.theme.load(Ordering::Relaxed).into();
         let bytes = snapshot.to_state().ok_or(PluginError::Message(
             "Instruments Piano state exceeds the format limits",
         ))?;
@@ -337,6 +339,9 @@ impl PluginStateImpl for PianoMainThread<'_> {
         let snapshot = Snapshot::from_state(&bytes, LEGACY_STATE).ok_or(PluginError::Message(
             "Unknown or corrupt Instruments Piano state",
         ))?;
+        self.shared
+            .theme
+            .store(snapshot.theme as u8, Ordering::Relaxed);
         self.apply_snapshot(&snapshot);
         Ok(())
     }

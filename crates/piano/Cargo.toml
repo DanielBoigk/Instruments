@@ -26,3 +26,6 @@ clack-extensions = { workspace = true, features = ["clack-host"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 x11rb = { workspace = true }
+
+[target.'cfg(not(all(unix, not(target_os = "macos"))))'.dependencies]
+dark-light = { workspace = true }

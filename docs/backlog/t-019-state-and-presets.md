@@ -39,6 +39,8 @@ Shared code: a `Snapshot { params: Vec<(u32, f32)>, model: Option<ModelId>, unkn
 
 ## Outcome
 
+[[t-044-editor-play-shell|T-044]] adds `EDIT` to project state and leaves the theme outside the preset format.
+
 - `crates/params`: `Snapshot { params, model: Option<ModelId> }` with `to_state`/`from_state` (v4 sections; v1–v3 still read) in `state.rs` and `to_preset`/`from_preset` (TOML) in `preset.rs`; `ParamStore::{snapshot, apply_snapshot}`; `load_state` parses fully before writing any cell. `MODL` strings carry a `u16` byte length each.
 - `crates/piano`: state save writes `PARM` and `MODL` (manifest `name`, `model_version`); `PianoMainThread::apply_snapshot` is the one path for a state load and a preset load (store, `sync_recompute`, model-mismatch warning to the host's `log`, value rescan, GUI repaint). `presets.rs`: the preset-discovery factory (provider `io.github.danielboigk.instruments.piano.presets`) and `preset-load`; `lib.rs` has a custom `PianoEntry` serving both factories.
 - Factory presets in `crates/piano/presets/*.inpiano` (load keys `default`, `baroque-pitch`, `long-sustain`), compiled in; a test requires each to name the built-in model, so **a new model means updating their `[model]` table**.

@@ -17,6 +17,10 @@ impl KeyBits {
         self.0[index / 64] & (1 << (index % 64)) != 0
     }
 
+    pub(crate) fn is_empty(self) -> bool {
+        self.0 == [0; 2]
+    }
+
     fn store(self, words: &[AtomicU64; 2]) {
         for (word, bits) in words.iter().zip(self.0) {
             word.store(bits, Relaxed);

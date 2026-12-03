@@ -13,11 +13,35 @@ pub struct ModelId {
     pub version: String,
 }
 
-/// A main-thread copy of instrument values and, when available, their model identity.
+/// The editor appearance preference stored in the project's EDIT section.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Theme {
+    #[default]
+    System = 0,
+    Light = 1,
+    Dark = 2,
+}
+
+impl From<u8> for Theme {
+    fn from(value: u8) -> Self {
+        match value {
+            1 => Self::Light,
+            2 => Self::Dark,
+            _ => Self::System,
+        }
+    }
+}
+
+const EDIT_VERSION: u8 = 1;
+const EDIT_SECTION_BYTES: usize = 10; // tag, length, version, theme
+
+/// A main-thread copy of instrument values and editor preferences, with an optional model identity.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
     pub params: Vec<(u32, f32)>,
     pub model: Option<ModelId>,
+    pub theme: Theme,
 }
 
 impl Snapshot {
@@ -26,7 +50,7 @@ impl Snapshot {
         if self.params.len() > MAX_PARAMETERS {
             return None;
         }
-        let count = if self.model.is_some() { 2u16 } else { 1 };
+        let count = 2 + u16::from(self.model.is_some());
         let mut bytes = vec![VERSION];
         bytes.extend(count.to_le_bytes());
         bytes.extend(b"PARM");
@@ -40,7 +64,7 @@ impl Snapshot {
             let name_len = u16::try_from(model.name.len()).ok()?;
             let version_len = u16::try_from(model.version.len()).ok()?;
             let len = 4 + usize::from(name_len) + usize::from(version_len);
-            if bytes.len() + 8 + len > MAX_STATE_BYTES {
+            if bytes.len() + 8 + len + EDIT_SECTION_BYTES > MAX_STATE_BYTES {
                 return None;
             }
             bytes.extend(b"MODL");
@@ -50,6 +74,9 @@ impl Snapshot {
             bytes.extend(version_len.to_le_bytes());
             bytes.extend(model.version.as_bytes());
         }
+        bytes.extend(b"EDIT");
+        bytes.extend(2u32.to_le_bytes());
+        bytes.extend([EDIT_VERSION, self.theme as u8]);
         Some(bytes)
     }
 
@@ -78,6 +105,7 @@ impl Snapshot {
         Some(Self {
             params,
             model: None,
+            theme: Theme::System,
         })
     }
 
@@ -86,6 +114,7 @@ impl Snapshot {
         let mut tags = BTreeSet::new();
         let mut params = None;
         let mut model = None;
+        let mut theme = Theme::System;
         for _ in 0..u16::from_le_bytes(*count) {
             let (tag, rest) = sections.split_first_chunk::<4>()?;
             let (len, rest) = rest.split_first_chunk::<4>()?;
@@ -108,6 +137,11 @@ impl Snapshot {
                         version: version.into(),
                     });
                 }
+                b"EDIT" => {
+                    if let [EDIT_VERSION, value] = section {
+                        theme = Theme::from(*value);
+                    }
+                }
                 _ => {}
             }
         }
@@ -117,6 +151,7 @@ impl Snapshot {
         Some(Self {
             params: params?,
             model,
+            theme,
         })
     }
 }
@@ -161,6 +196,7 @@ impl ParamStore {
                 .map(|cell| (cell.desc().id, cell.value()))
                 .collect(),
             model,
+            theme: Theme::System,
         }
     }
 

@@ -6,6 +6,8 @@
 //! `scripts/gui-smoke-test.sh` (starts Xvfb with Mesa), or on a desktop with
 //! `cargo test -p instruments-piano --test gui_x11 -- --ignored`.
 //! If `GUI_SMOKE_PPM` is set, the sounding chord is captured as a PPM image.
+//! Use `GUI_SMOKE_THEME=light|dark` to select the project theme, and optionally
+//! `GUI_SMOKE_SCALE=1|1.5|2` to set the CLAP scale (on Xvfb).
 
 #![cfg(target_os = "linux")]
 
@@ -14,16 +16,31 @@ mod common;
 use std::time::{Duration, Instant};
 
 use clack_extensions::gui::{GuiApiType, GuiConfiguration, PluginGui, Window};
+use clack_extensions::state::PluginState;
 use clack_host::events::event_types::{MidiEvent, NoteOffEvent, NoteOnEvent};
 use clack_host::prelude::*;
 use clack_host::process::StartedPluginAudioProcessor;
 use common::{Host, HostAudio, load};
+use instruments_params::{Snapshot, Theme};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{ConnectionExt, CreateWindowAux, ImageFormat, MapState, WindowClass};
 
 #[test]
 #[ignore = "needs an X server with OpenGL; run scripts/gui-smoke-test.sh"]
 fn editor_embeds_in_a_parent_window_and_draws() {
+    let theme = match std::env::var("GUI_SMOKE_THEME").as_deref() {
+        Ok("light") => Theme::Light,
+        Ok("dark") => Theme::Dark,
+        Ok("system") | Err(std::env::VarError::NotPresent) => Theme::System,
+        _ => panic!("GUI_SMOKE_THEME must be system, light or dark"),
+    };
+    let scale = match std::env::var("GUI_SMOKE_SCALE").as_deref() {
+        Ok("1") | Err(std::env::VarError::NotPresent) => 1.0,
+        Ok("1.5") => 1.5,
+        Ok("2") => 2.0,
+        _ => panic!("GUI_SMOKE_SCALE must be 1, 1.5 or 2"),
+    };
+    let expected_size = ((720.0 * scale) as u16, (400.0 * scale) as u16);
     let (conn, screen_num) = x11rb::connect(None).expect("X server (DISPLAY)");
     let screen = &conn.setup().roots[screen_num];
     let parent = conn.generate_id().unwrap();
@@ -33,8 +50,8 @@ fn editor_embeds_in_a_parent_window_and_draws() {
         screen.root,
         0,
         0,
-        800,
-        400,
+        expected_size.0,
+        expected_size.1,
         0,
         WindowClass::INPUT_OUTPUT,
         0,
@@ -46,6 +63,19 @@ fn editor_embeds_in_a_parent_window_and_draws() {
 
     let (_entry, mut plugin) = load();
     let handle = plugin.plugin_handle();
+    let state = handle
+        .get_extension::<PluginState>()
+        .expect("state extension");
+    let bytes = Snapshot {
+        params: Vec::new(),
+        model: None,
+        theme,
+    }
+    .to_state()
+    .unwrap();
+    state
+        .load(&handle, &mut bytes.as_slice())
+        .expect("load editor theme");
     let gui = handle.get_extension::<PluginGui>().expect("gui extension");
     let config = GuiConfiguration {
         api_type: GuiApiType::X11,
@@ -60,8 +90,12 @@ fn editor_embeds_in_a_parent_window_and_draws() {
         }
     ));
     gui.create(&handle, config).expect("create");
+    gui.set_scale(&handle, scale).expect("set scale");
     let size = gui.get_size(&handle).expect("size");
-    assert_eq!((size.width, size.height), (720, 400));
+    assert_eq!(
+        (size.width, size.height),
+        (u32::from(expected_size.0), u32::from(expected_size.1))
+    );
     assert!(!gui.can_resize(&handle));
 
     // SAFETY: `parent` is a live X11 window we created and keep alive until after `destroy`.
@@ -77,7 +111,7 @@ fn editor_embeds_in_a_parent_window_and_draws() {
     // Check that the editor is drawable while the host is processing a chord.
     let processor = play_chord(&mut plugin);
     let geometry = conn.get_geometry(child).unwrap().reply().unwrap();
-    assert_eq!((geometry.width, geometry.height), (720, 400));
+    assert_eq!((geometry.width, geometry.height), expected_size);
     let image = conn
         .get_image(
             ImageFormat::Z_PIXMAP,
@@ -102,6 +136,17 @@ fn editor_embeds_in_a_parent_window_and_draws() {
         let mut ppm = format!("P6\n{} {}\n255\n", geometry.width, geometry.height).into_bytes();
         ppm.extend(pixels.iter().flatten());
         std::fs::write(path, ppm).unwrap();
+    }
+    let surface = match theme {
+        Theme::System => None,
+        Theme::Light => Some([0xf8, 0xf8, 0xf6]),
+        Theme::Dark => Some([0x17, 0x17, 0x17]),
+    };
+    if let Some(surface) = surface {
+        assert!(
+            pixels.iter().filter(|pixel| **pixel == surface).count() > pixels.len() / 4,
+            "the editor should draw the surface colour for {theme:?}"
+        );
     }
     let mut distinct: Vec<[u8; 3]> = pixels.clone();
     distinct.sort_unstable();

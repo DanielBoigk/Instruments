@@ -1,14 +1,13 @@
 use std::time::{Duration, Instant};
 
-use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, vec2};
+use egui::{Align2, FontId, Pos2, Rect, Sense, Stroke, Ui, vec2};
 
-use super::{ACCENT, DIM, GOLD};
+use super::Palette;
 
 const MIN_DB: f32 = -60.0;
 const MAX_DB: f32 = 6.0;
 const HOLD: Duration = Duration::from_millis(1500);
 const FALL_DB_PER_SEC: f32 = 20.0;
-const CLIP: Color32 = Color32::from_rgb(245, 113, 100);
 
 pub(super) struct Meter {
     level_db: f32,
@@ -49,56 +48,76 @@ impl Meter {
         self.clipped = false;
     }
 
-    pub(super) fn show(&mut self, ui: &mut Ui, channel: &str, width: f32) {
-        let (response, painter) = ui.allocate_painter(vec2(width, 31.0), Sense::click());
-        let rect = response.rect;
-        let bar = Rect::from_min_max(
-            rect.left_top() + vec2(19.0, 7.0),
-            rect.right_top() + vec2(-26.0, 20.0),
-        );
-        let x_at = |db| egui::remap(db, MIN_DB..=MAX_DB, bar.x_range());
+    pub(super) fn is_active(&self) -> bool {
+        self.level_db > MIN_DB || self.held_db > MIN_DB
+    }
 
-        painter.text(
-            rect.left_top() + vec2(0.0, 13.5),
-            Align2::LEFT_CENTER,
-            channel,
-            FontId::monospace(12.0),
-            DIM,
-        );
-        painter.rect_filled(bar, 2, Color32::from_rgb(43, 52, 55));
-        if self.level_db > MIN_DB {
-            let color = if self.level_db > 0.0 { CLIP } else { ACCENT };
-            painter.rect_filled(
-                Rect::from_min_max(bar.min, Pos2::new(x_at(self.level_db), bar.bottom())),
-                2,
-                color,
+    pub(super) fn show(&mut self, ui: &mut Ui, channel: &str, palette: Palette) {
+        ui.horizontal(|ui| {
+            let clip_width = 42.0;
+            let width = ui.available_width() - clip_width - ui.spacing().item_spacing.x;
+            let (response, painter) = ui.allocate_painter(vec2(width, 28.0), Sense::hover());
+            let rect = response.rect;
+            let bar = Rect::from_min_max(
+                rect.left_top() + vec2(21.0, 5.0),
+                rect.right_top() + vec2(-7.0, 14.0),
             );
-        }
-        painter.vline(x_at(0.0), bar.y_range(), Stroke::new(1.0, DIM));
-        if self.held_db > MIN_DB {
-            painter.vline(x_at(self.held_db), bar.y_range(), Stroke::new(2.0, GOLD));
-        }
-        for (db, label) in [(MIN_DB, "−60"), (-30.0, "−30"), (0.0, "0"), (MAX_DB, "+6")] {
+            let x_at = |db| egui::remap(db, MIN_DB..=MAX_DB, bar.x_range());
+
             painter.text(
-                Pos2::new(x_at(db), bar.bottom() + 2.0),
-                Align2::CENTER_TOP,
-                label,
-                FontId::monospace(9.0),
-                DIM,
+                rect.left_top() + vec2(0.0, 9.5),
+                Align2::LEFT_CENTER,
+                channel,
+                FontId::monospace(12.0),
+                palette.ink,
             );
-        }
-        let clip_color = if self.clipped { CLIP } else { DIM };
-        painter.text(
-            rect.right_top() + vec2(0.0, 13.5),
-            Align2::RIGHT_CENTER,
-            "CLIP",
-            FontId::monospace(9.0),
-            clip_color,
-        );
-        if response.clicked() {
-            self.reset_clip();
-        }
-        response.on_hover_text("Click to clear the clip indicator");
+            painter.rect_filled(bar, 1, palette.rule);
+            if self.level_db > MIN_DB {
+                painter.rect_filled(
+                    Rect::from_min_max(bar.min, Pos2::new(x_at(self.level_db), bar.bottom())),
+                    1,
+                    palette.secondary,
+                );
+            }
+            painter.vline(x_at(0.0), bar.y_range(), Stroke::new(1.0, palette.ink));
+            if self.held_db > MIN_DB {
+                let x = x_at(self.held_db);
+                painter.vline(
+                    x,
+                    bar.top() - 3.0..=bar.bottom() + 1.0,
+                    Stroke::new(4.0, palette.surface),
+                );
+                painter.vline(
+                    x,
+                    bar.top() - 3.0..=bar.bottom() + 1.0,
+                    Stroke::new(2.0, palette.ink),
+                );
+            }
+            for (db, label) in [(MIN_DB, "−60"), (-30.0, "−30"), (0.0, "0"), (MAX_DB, "+6")] {
+                painter.text(
+                    Pos2::new(x_at(db), bar.bottom() + 2.0),
+                    Align2::CENTER_TOP,
+                    label,
+                    FontId::monospace(9.0),
+                    palette.secondary,
+                );
+            }
+            let color = if self.clipped {
+                palette.clip
+            } else {
+                palette.secondary
+            };
+            let response = ui
+                .add_sized(
+                    [clip_width, 19.0],
+                    egui::Button::new(egui::RichText::new("CLIP").size(11.0).color(color))
+                        .selected(self.clipped),
+                )
+                .on_hover_text(format!("Clear {channel} clip indicator"));
+            if response.clicked() {
+                self.reset_clip();
+            }
+        });
     }
 }
 

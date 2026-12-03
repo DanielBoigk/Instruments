@@ -354,7 +354,7 @@ fn state_is_keyed_and_legacy_loads_by_explicit_ids() {
     assert!(store.load_state(&v2, LEGACY));
     store.cell(0).unwrap().set_from_gui(-13.0);
     let v4 = store.save_state();
-    assert_eq!(&v4[..3], &[4, 1, 0]);
+    assert_eq!(&v4[..3], &[4, 2, 0]);
     assert!(reordered.load_state(&v4, LEGACY));
     let values = || {
         reordered
@@ -404,6 +404,7 @@ fn snapshot() -> Snapshot {
             name: "Test piano ♫".into(),
             version: "2026-12-02".into(),
         }),
+        theme: Theme::System,
     }
 }
 
@@ -422,13 +423,49 @@ fn sectioned(sections: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
 fn state_v4_round_trips_and_skips_unknown_sections() {
     let expected = snapshot();
     let bytes = expected.to_state().unwrap();
-    assert_eq!(&bytes[..11], b"\x04\x02\x00PARM\x12\x00\x00\x00");
+    assert_eq!(&bytes[..11], b"\x04\x03\x00PARM\x12\x00\x00\x00");
     assert_eq!(Snapshot::from_state(&bytes, LEGACY), Some(expected.clone()));
 
-    let mut with_unknown = sectioned(&[(b"EDIT", b"future data")]);
-    with_unknown[1] = 3;
+    let mut with_unknown = sectioned(&[(b"TEST", b"future data")]);
+    with_unknown[1] = 4;
     with_unknown.extend(&bytes[3..]);
     assert_eq!(Snapshot::from_state(&with_unknown, LEGACY), Some(expected));
+}
+
+#[test]
+fn editor_theme_round_trips_and_unknown_or_legacy_states_use_system() {
+    for (byte, theme) in [Theme::System, Theme::Light, Theme::Dark]
+        .into_iter()
+        .enumerate()
+    {
+        let expected = Snapshot {
+            theme,
+            ..snapshot()
+        };
+        let bytes = expected.to_state().unwrap();
+        assert_eq!(
+            &bytes[bytes.len() - 10..],
+            &[b'E', b'D', b'I', b'T', 2, 0, 0, 0, 1, byte as u8]
+        );
+        assert_eq!(Snapshot::from_state(&bytes, LEGACY), Some(expected));
+    }
+    let old_v4 = sectioned(&[(b"PARM", &[0, 0])]);
+    let v1 = [vec![1], vec![0; 4]].concat();
+    let v2 = [vec![2], vec![0; 12]].concat();
+    let v3 = vec![3, 0, 0];
+    for bytes in [&v1, &v2, &v3, &old_v4] {
+        assert_eq!(
+            Snapshot::from_state(bytes, LEGACY).unwrap().theme,
+            Theme::System
+        );
+    }
+    for payload in [&[1, 255][..], &[2, 2], &[]] {
+        let bytes = sectioned(&[(b"EDIT", payload), (b"PARM", &[0, 0])]);
+        assert_eq!(
+            Snapshot::from_state(&bytes, LEGACY).unwrap().theme,
+            Theme::System
+        );
+    }
 }
 
 #[test]
@@ -484,7 +521,12 @@ fn preset_round_trips_metadata_identity_and_parameter_comments() {
     let text = expected.to_preset(&meta, TABLE).unwrap();
     assert!(text.contains("\"1\" = -6.0 # Gain"), "{text}");
     assert!(text.contains("\"3\" = 415.0 # A4"), "{text}");
-    assert_eq!(Snapshot::from_preset(&text).unwrap(), (expected, meta));
+    assert_eq!(
+        Snapshot::from_preset(&text).unwrap(),
+        (expected.clone(), meta.clone())
+    );
+    expected.theme = Theme::Dark;
+    assert_eq!(expected.to_preset(&meta, TABLE).unwrap(), text);
 }
 
 #[test]
@@ -560,6 +602,7 @@ fn stepped_parameters_round_on_every_write() {
     let snapshot = Snapshot {
         params: vec![(STEPPED.id, 0.6)],
         model: None,
+        theme: Theme::System,
     };
     assert!(store.load_state(&snapshot.to_state().unwrap(), &[]));
     assert_eq!(cell.value(), 1.0);
