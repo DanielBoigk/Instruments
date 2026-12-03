@@ -71,12 +71,12 @@ impl Meter {
                 FontId::monospace(12.0),
                 palette.ink,
             );
-            painter.rect_filled(bar, 1, palette.rule);
+            painter.rect_filled(bar, 1, palette.sunken);
             if self.level_db > MIN_DB {
                 painter.rect_filled(
                     Rect::from_min_max(bar.min, Pos2::new(x_at(self.level_db), bar.bottom())),
                     1,
-                    palette.secondary,
+                    palette.ink,
                 );
             }
             painter.vline(x_at(0.0), bar.y_range(), Stroke::new(1.0, palette.ink));

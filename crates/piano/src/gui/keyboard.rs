@@ -33,7 +33,7 @@ fn show_pedals(ui: &mut Ui, keys: &KeySnapshot, palette: Palette) {
             };
             let (response, painter) = ui.allocate_painter(vec2(12.0, 14.0), Sense::hover());
             let mark = Rect::from_center_size(response.rect.center(), vec2(12.0, 11.0));
-            let stroke = Stroke::new(1.0, palette.secondary);
+            let stroke = Stroke::new(1.0, palette.ink);
             match state {
                 Pedal::Down => {
                     painter.rect_filled(mark, 0, palette.ink);
@@ -96,7 +96,7 @@ pub(super) fn show(ui: &mut Ui, keys: &KeySnapshot, palette: Palette) {
         ui.allocate_painter(vec2(ui.available_width(), KEY_HEIGHT), Sense::hover());
     let board = response.rect;
     let white_width = board.width() / WHITE_KEYS;
-    let white = Palette::LIGHT.surface;
+    let white = Palette::LIGHT.raised;
     let black_ink = Palette::LIGHT.ink;
     // Black keys overlap their two neighbours.
     for draw_black in [false, true] {
@@ -130,7 +130,7 @@ pub(super) fn show(ui: &mut Ui, keys: &KeySnapshot, palette: Palette) {
                     painter.rect_stroke(
                         rect,
                         1,
-                        Stroke::new(1.0, palette.rule),
+                        Stroke::new(1.0, Palette::LIGHT.strong),
                         StrokeKind::Inside,
                     );
                     if held && !palette.dark {

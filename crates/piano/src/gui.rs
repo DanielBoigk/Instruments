@@ -3,7 +3,9 @@
 
 mod keyboard;
 mod meter;
+mod outline;
 mod palette;
+mod slider;
 mod system_theme;
 mod wordmark;
 
@@ -18,10 +20,11 @@ use clack_plugin::prelude::*;
 use egui_baseview::baseview::dpi::LogicalSize;
 use egui_baseview::{EguiWindow, EguiWindowSettings, RepaintNotifier};
 
-use egui::{RichText, Ui};
+use egui::{Color32, RichText, Ui};
 use instruments_params::{ParamCell, Scale, Theme};
 
-use self::palette::Palette;
+use self::palette::{PILL, Palette};
+use self::wordmark::Wordmark;
 
 use crate::params::SharedParams;
 use crate::view::{EngineView, KeySnapshot};
@@ -130,6 +133,7 @@ impl<'host> PianoGui<'host> {
             system_theme: Arc::clone(&system_theme),
             tab: Tab::Play,
             details_open: false,
+            wordmark: None,
             model_name: shared.model.manifest().name.clone(),
             attribution: crate::model::attribution(shared.model),
         };
@@ -234,6 +238,7 @@ struct EditorApp {
     tab: Tab,
     details_open: bool,
     model_name: String,
+    wordmark: Option<Wordmark>,
     attribution: String,
 }
 
@@ -256,7 +261,6 @@ impl egui_baseview::App for EditorApp {
 
 impl EditorApp {
     fn configure(ctx: &egui::Context) {
-        wordmark::install_fonts(ctx);
         ctx.set_visuals_of(egui::Theme::Light, Palette::LIGHT.visuals());
         ctx.set_visuals_of(egui::Theme::Dark, Palette::DARK.visuals());
         ctx.all_styles_mut(|style| {
@@ -309,7 +313,7 @@ impl EditorApp {
         egui::Panel::top("editor_header")
             .resizable(false)
             .frame(frame())
-            .show(ui, |ui| self.header(ui, palette));
+            .show(ui, |ui| self.header(ui, palette, theme));
         egui::Panel::bottom("editor_dock")
             .resizable(false)
             .frame(frame())
@@ -330,54 +334,40 @@ impl EditorApp {
         });
     }
 
-    fn header(&mut self, ui: &mut Ui, palette: Palette) {
+    fn header(&mut self, ui: &mut Ui, palette: Palette, effective: Theme) {
         ui.horizontal(|ui| {
-            wordmark::show(ui, palette.ink);
+            ui.spacing_mut().item_spacing.x = 6.0;
+            Wordmark::show(&mut self.wordmark, ui, 26.0, palette.ink);
             ui.add_space(12.0);
-            ui.label(RichText::new(&self.model_name).color(palette.secondary));
+            ui.label(eyebrow(&format!("Piano · {}", self.model_name), palette));
             ui.add_space(12.0);
             let old_tab = self.tab;
             let details_were_open = self.details_open;
             for (tab, label) in [(Tab::Play, "Play"), (Tab::Edit, "Edit")] {
-                if ui.selectable_value(&mut self.tab, tab, label).clicked() {
+                let selected = self.tab == tab && !self.details_open;
+                if pill(ui, label, selected, palette).clicked() {
+                    self.tab = tab;
                     self.details_open = false;
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.selectable_label(self.details_open, "Details").clicked() {
-                    self.details_open = !self.details_open;
-                }
-                let original = Theme::from(self.theme.load(Ordering::Relaxed));
-                let mut selected = original;
-                let choices = [
-                    (Theme::System, "System"),
-                    (Theme::Light, "Light"),
-                    (Theme::Dark, "Dark"),
-                ];
-                let label = choices
-                    .iter()
-                    .find(|(theme, _)| *theme == original)
-                    .unwrap()
-                    .1;
-                ui.horizontal(|ui| {
-                    let response = egui::ComboBox::from_id_salt("theme")
-                        .width(79.0)
-                        .selected_text(label)
-                        .show_ui(ui, |ui| {
-                            for (theme, name) in choices {
-                                ui.selectable_value(&mut selected, theme, name);
-                            }
-                        })
-                        .response;
-                    response.labelled_by(ui.label("Theme").id);
-                });
-                if original != selected
+                if theme_toggle(ui, effective, palette).clicked()
                     && let Some(host) = self.host.lock().unwrap().as_ref()
                 {
-                    self.theme.store(selected as u8, Ordering::Relaxed);
+                    // Like the website: the first click leaves "System" for the opposite of
+                    // what is shown.
+                    let next = if effective == Theme::Dark {
+                        Theme::Light
+                    } else {
+                        Theme::Dark
+                    };
+                    self.theme.store(next as u8, Ordering::Relaxed);
                     self.theme_dirty.store(true, Ordering::Release);
                     host.request_callback();
                     ui.ctx().request_repaint();
+                }
+                if pill(ui, "Details", self.details_open, palette).clicked() {
+                    self.details_open = !self.details_open;
                 }
             });
             if old_tab != self.tab || details_were_open != self.details_open {
@@ -402,21 +392,26 @@ impl EditorApp {
                         .is_some_and(|(group, _)| *group == GROUPS[0])
                         && let Some((group, controls)) = sections.next()
                     {
-                        Self::control_section(ui, group, controls, host);
+                        Self::control_section(ui, group, controls, host, palette);
                     }
                 });
                 ui.vertical(|ui| {
                     ui.set_width(column_width);
                     ui.spacing_mut().item_spacing.x = 8.0;
                     for (group, controls) in sections {
-                        Self::control_section(ui, group, controls, host);
+                        Self::control_section(ui, group, controls, host, palette);
                     }
                 });
             });
             ui.separator();
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Output after Gain").strong());
-                ui.label(RichText::new("dBFS").color(palette.secondary));
+                ui.label(eyebrow("Output after Gain", palette));
+                ui.label(
+                    RichText::new("dBFS")
+                        .monospace()
+                        .size(10.5)
+                        .color(palette.secondary),
+                );
                 ui.add_space(8.0);
                 let meter_width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
                 for (meter, channel) in meters.iter_mut().zip(["L", "R"]) {
@@ -435,28 +430,32 @@ impl EditorApp {
         group: &'static str,
         controls: impl Iterator<Item = &'a ParamCell>,
         host: &Mutex<Option<HostSharedHandle<'static>>>,
+        palette: Palette,
     ) {
         ui.push_id(group, |ui| {
-            ui.strong(group);
+            ui.add_space(2.0);
+            ui.label(eyebrow(group, palette));
             for param in controls {
-                ui.push_id(param.desc().id, |ui| Self::control(ui, param, host));
+                ui.push_id(param.desc().id, |ui| {
+                    Self::control(ui, param, host, palette)
+                });
             }
         });
     }
 
     fn details(&self, ui: &mut Ui, palette: Palette) {
         egui::ScrollArea::vertical().id_salt("details").show(ui, |ui| {
-            ui.strong("Model details");
+            ui.label(eyebrow("Model", palette));
             ui.label(&self.attribution);
             ui.separator();
             for (credit, licence) in [
                 (
-                    "Wordmark serif based on Liberation Serif (© 2010 Google Corporation, © 2012 Red Hat, Inc.)",
+                    "Wordmark letters: outlines of Liberation Serif (© 2010 Google Corporation, © 2012 Red Hat, Inc.)",
                     include_str!("../assets/fonts/OFL-LiberationSerif.txt"),
                 ),
                 (
-                    "Wordmark clef based on Bravura (© Steinberg Media Technologies GmbH)",
-                    include_str!("../assets/fonts/OFL-Bravura.txt"),
+                    "Wordmark clef: outline from Noto Music (© 2022 The Noto Project Authors)",
+                    include_str!("../assets/fonts/OFL-NotoMusic.txt"),
                 ),
             ] {
                 ui.label(credit);
@@ -468,7 +467,12 @@ impl EditorApp {
         });
     }
 
-    fn control(ui: &mut Ui, param: &ParamCell, host: &Mutex<Option<HostSharedHandle<'static>>>) {
+    fn control(
+        ui: &mut Ui,
+        param: &ParamCell,
+        host: &Mutex<Option<HostSharedHandle<'static>>>,
+        palette: Palette,
+    ) {
         let desc = param.desc();
         let original = param.value();
         let mut value = original;
@@ -500,21 +504,14 @@ impl EditorApp {
                     return false;
                 }
                 let range = desc.min..=desc.max;
-                let rail = ui
-                    .add(
-                        egui::Slider::new(&mut value, range.clone())
-                            .logarithmic(desc.scale == Scale::Log)
-                            .show_value(false),
-                    )
-                    .labelled_by(label.id);
-                if rail.has_focus() {
-                    ui.painter().rect_stroke(
-                        rail.rect.expand(1.0),
-                        3,
-                        ui.visuals().widgets.active.bg_stroke,
-                        egui::StrokeKind::Inside,
-                    );
-                }
+                let rail = slider::show(
+                    ui,
+                    &mut value,
+                    range.clone(),
+                    desc.scale == Scale::Log,
+                    palette,
+                )
+                .labelled_by(label.id);
                 // The rail has drag sense. Check the pointer's double-click over this rail, leaving
                 // the numeric field free for text entry.
                 let reset = rail.contains_pointer()
@@ -554,6 +551,107 @@ impl EditorApp {
             request_flush(host);
         }
     }
+}
+
+/// A small uppercase label in the monospace face, spaced out, as the website's section labels.
+fn eyebrow(text: &str, palette: Palette) -> RichText {
+    RichText::new(text.to_uppercase())
+        .monospace()
+        .size(10.5)
+        .extra_letter_spacing(1.2)
+        .color(palette.secondary)
+}
+
+/// A pill button; selected pills are solid ink with inverse text, like the website's primary button.
+fn pill(ui: &mut Ui, label: &str, selected: bool, palette: Palette) -> egui::Response {
+    let (fill, text, stroke) = if selected {
+        (palette.ink, palette.surface, palette.ink)
+    } else {
+        (Color32::TRANSPARENT, palette.ink, palette.strong)
+    };
+    ui.add(
+        egui::Button::new(RichText::new(label).color(text))
+            .fill(fill)
+            .stroke(egui::Stroke::new(1.0, stroke))
+            .corner_radius(PILL)
+            .min_size(egui::vec2(52.0, 24.0)),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// The website's theme switch: a round button with a sun (light) or a moon (dark).
+fn theme_toggle(ui: &mut Ui, shown: Theme, palette: Palette) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Button,
+            true,
+            "Switch between light and dark theme",
+        )
+    });
+    let response = response.on_hover_text("Switch between light and dark theme");
+    let painter = ui.painter_at(rect.expand(2.0));
+    let border = if response.hovered() || response.has_focus() {
+        palette.ink
+    } else {
+        palette.strong
+    };
+    painter.circle_stroke(rect.center(), 12.5, egui::Stroke::new(1.0, border));
+    // The icons are the website's 24-unit SVGs drawn at 15 points.
+    let unit = 15.0 / 24.0;
+    let at = |x: f32, y: f32| rect.center() + egui::vec2((x - 12.0) * unit, (y - 12.0) * unit);
+    let stroke = egui::Stroke::new(1.25, palette.ink);
+    if shown == Theme::Dark {
+        // Moon: "M20 14.5 A8 8 0 0 1 9.5 4 A8 8 0 1 0 20 14.5 Z".
+        let mut points = arc_points([12.64, 11.36], 8.0, [9.5, 4.0], [20.0, 14.5], true);
+        points.extend(arc_points(
+            [16.86, 7.14],
+            8.0,
+            [20.0, 14.5],
+            [9.5, 4.0],
+            false,
+        ));
+        let points = points.into_iter().map(|[x, y]| at(x, y)).collect();
+        painter.add(egui::Shape::closed_line(points, stroke));
+    } else {
+        painter.circle_stroke(at(12.0, 12.0), 4.2 * unit, stroke);
+        for (x0, y0, x1, y1) in [
+            (12.0, 2.5, 12.0, 4.5),
+            (12.0, 19.5, 12.0, 21.5),
+            (2.5, 12.0, 4.5, 12.0),
+            (19.5, 12.0, 21.5, 12.0),
+            (5.3, 5.3, 6.7, 6.7),
+            (17.3, 17.3, 18.7, 18.7),
+            (5.3, 18.7, 6.7, 17.3),
+            (17.3, 6.7, 18.7, 5.3),
+        ] {
+            painter.line_segment([at(x0, y0), at(x1, y1)], stroke);
+        }
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Points on the circle around `centre` from `from` to `to`, the long way round if `long`.
+fn arc_points(
+    centre: [f32; 2],
+    radius: f32,
+    from: [f32; 2],
+    to: [f32; 2],
+    long: bool,
+) -> Vec<[f32; 2]> {
+    use std::f32::consts::TAU;
+    let angle = |[x, y]: [f32; 2]| (y - centre[1]).atan2(x - centre[0]);
+    let (a0, a1) = (angle(from), angle(to));
+    let mut sweep = (a1 - a0).rem_euclid(TAU); // counter-clockwise in screen terms: +y down
+    if (sweep > TAU / 2.0) != long {
+        sweep -= TAU;
+    }
+    (0..=24)
+        .map(|i| {
+            let a = a0 + sweep * i as f32 / 24.0;
+            [centre[0] + radius * a.cos(), centre[1] + radius * a.sin()]
+        })
+        .collect()
 }
 
 #[cfg(test)]

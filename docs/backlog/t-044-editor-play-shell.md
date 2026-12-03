@@ -47,12 +47,12 @@ Out of scope: resizing (T-045), playing from the editor (T-046), the inspector (
 - Gates: fmt, clippy, nextest (154 passed, 1 skipped: the X11 test), bundle, `clap-validator validate` (38 passed, 0 failed, 6 skipped), GUI smoke test in light and dark at scale 1 and in light at 1.5 and 2. The non-Linux `dark-light` path was not compiled here (no Windows/macOS target); its API was checked against the crate's source.
 - Implemented by Codex; the D2 change and the X11 size fix by Claude. Reviewed by Mistral (defects only). **Triage:** no verified defect. State format (round-trip, legacy v1–v3, malformed `EDIT`, 64 KiB boundary, the pre-T-044 decoder reading the new state), contrast, sizes, repaint decision, meter ballistics, key geometry, `parse_color_scheme`, font subsets probed and passed (as ports: the reviewer's tool calls to cargo were refused in its session). Its guesses: U+2212 in the meter scale renders (visible in the captures); `dark_light::detect` and `Mode::{Dark, Light, Unspecified}` exist in 3.0.0 (checked); Windows `LogicalSize` matches `get_size` when the host's scale equals the system's — not changed.
 
-Captures from the X11 smoke test (editor embedded in a host window, pedalled chord): light, dark, light at scale 2; and the wordmark at 100/150/200 % (offscreen).
+- **Follow-up (maintainer, 2026-12-03): the look of the website** (mathstruct.org/instruments). Palette from the site's CSS (paper `#FAFAF9`, raised white, ink `#0B0B0B`; dark `#0A0A0A`/`#F4F4F3`), pill buttons with the selected tab solid ink, black sliders (`gui/slider.rs`: ink track and knob on a light rail, click/drag/arrow keys; egui's slider paints rail and knob in one colour), group labels as spaced-out monospace capitals, meters with an ink bar. The wordmark is now the website's own: its SVG path data (Liberation Serif letters, Noto Music clef) rasterized per display scale by `gui/outline.rs`; this replaces D3's font subsets, the Bravura font and `scripts/subset-wordmark-fonts.sh`. The theme choice is a round sun/moon button as on the site: a click switches to the opposite of what is shown (leaving *System*); *System* stays the default until the first click. Gates as above (159 tests passed) and the smoke test in light, dark and at scale 2.
+
+Captures from the X11 smoke test (editor embedded in a host window, pedalled chord): light, dark, light at scale 2.
 
 ![[t-044-play-light.png]]
 
 ![[t-044-play-dark.png]]
 
 ![[t-044-play-light-2x.png]]
-
-![[t-044-wordmark-scales.png]]

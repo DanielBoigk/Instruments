@@ -139,8 +139,8 @@ fn editor_embeds_in_a_parent_window_and_draws() {
     }
     let surface = match theme {
         Theme::System => None,
-        Theme::Light => Some([0xf8, 0xf8, 0xf6]),
-        Theme::Dark => Some([0x17, 0x17, 0x17]),
+        Theme::Light => Some([0xfa, 0xfa, 0xf9]),
+        Theme::Dark => Some([0x0a, 0x0a, 0x0a]),
     };
     if let Some(surface) = surface {
         assert!(

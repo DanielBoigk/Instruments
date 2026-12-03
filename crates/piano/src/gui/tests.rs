@@ -98,6 +98,7 @@ fn editor_accepts_typed_values_and_resets_the_clicked_parameter() {
         tab: Tab::Play,
         details_open: false,
         model_name: model.manifest().name.clone(),
+        wordmark: None,
         attribution: crate::model::attribution(model),
     };
     let params = Arc::clone(&editor.params);
@@ -118,7 +119,7 @@ fn editor_accepts_typed_values_and_resets_the_clicked_parameter() {
         );
         output.textures_delta.clear();
         if time == 0.01 {
-            for label in ["L", "R", "+6", "Output after Gain", "Undamped"] {
+            for label in ["L", "R", "+6", "OUTPUT AFTER GAIN", "Undamped"] {
                 assert!(
                     output.shapes.iter().any(|clipped| {
                         matches!(&clipped.shape, egui::Shape::Text(text)

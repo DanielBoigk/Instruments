@@ -1,68 +1,101 @@
-use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId, Pos2, Sense, Ui, vec2};
+//! The `math𝄞truct` wordmark, drawn from the website's outlines
+//! (MathStruct.github.io, `landing/src/components/instruments/ClefWordmark.astro`): the letters
+//! are Liberation Serif Regular outlines, the clef is Noto Music's U+1D11E (both SIL OFL 1.1),
+//! converted to paths, so no font is loaded. Units are the SVG's: the letters' box is
+//! 420.3 × 98.2 (baseline at 71.4); the clef reaches from −8 to 100.
+//!
+//! The outline is rasterized once per display scale into a white coverage texture and tinted
+//! with the ink colour when painted.
 
-const SERIF: &str = "MathStruct Wordmark Serif";
-const CLEF: &str = "MathStruct Wordmark Clef";
-const EM: f32 = 24.0;
-const CLEF_SCALE: f32 = 0.58;
-const CLEF_LIFT: f32 = 4.0;
-const CLEF_LEFT_SPACE: f32 = 3.5;
-const CLEF_PULL: f32 = 0.08 * EM;
-const CLEF_RIGHT_GAP: f32 = 2.5;
-const PIANO_GAP: f32 = 8.0;
-const PIANO_SIZE: f32 = 12.0;
-const BASELINE: f32 = 24.0;
-const HEIGHT: f32 = 34.0;
+use egui::{
+    Color32, ColorImage, Context, Pos2, Rect, Sense, TextureHandle, TextureOptions, Ui, vec2,
+};
 
-pub(super) fn install_fonts(ctx: &egui::Context) {
-    let mut fonts = FontDefinitions::default();
-    for (name, bytes) in [
-        (
-            SERIF,
-            include_bytes!("../../assets/fonts/WordmarkSerif.ttf").as_slice(),
-        ),
-        (
-            CLEF,
-            include_bytes!("../../assets/fonts/WordmarkClef.otf").as_slice(),
-        ),
-    ] {
-        fonts
-            .font_data
-            .insert(name.into(), FontData::from_static(bytes).into());
-        fonts
-            .families
-            .insert(FontFamily::Name(name.into()), vec![name.into()]);
-    }
-    ctx.set_fonts(fonts);
+use super::outline::Outline;
+
+const LETTERS_M_TO_H: &str = "M13.8 29.2Q17.5 27.1 21.6 25.7Q25.7 24.3 28.8 24.3Q32.2 24.3 35 25.5Q37.9 26.8 39.3 29.6Q43.1 27.5 48.1 25.9Q53.2 24.3 56.5 24.3Q68.2 24.3 68.2 37.8V68L74.1 69.2V71.4H53.3V69.2L60.1 68V38.7Q60.1 30.3 52.3 30.3Q51 30.3 49.3 30.5Q47.7 30.7 46 30.9Q44.3 31.2 42.7 31.5Q41.2 31.8 40.2 32Q41 34.6 41 37.8V68L47.9 69.2V71.4H26.1V69.2L32.9 68V38.7Q32.9 34.6 30.8 32.4Q28.8 30.3 24.6 30.3Q20.3 30.3 13.9 31.7V68L20.8 69.2V71.4H0V69.2L5.8 68V28.9L0 27.7V25.5H13.4ZM98.4 24.5Q105.9 24.5 109.4 27.5Q113 30.6 113 37V68L118.7 69.2V71.4H106.1L105.2 66.8Q99.6 72.4 91 72.4Q79.2 72.4 79.2 58.7Q79.2 54.1 81 51.1Q82.8 48.1 86.7 46.5Q90.6 44.9 98 44.8L104.9 44.6V37.4Q104.9 32.7 103.1 30.4Q101.4 28.2 97.8 28.2Q92.9 28.2 88.9 30.5L87.2 36.2H84.5V26.2Q92.4 24.5 98.4 24.5ZM104.9 48 98.5 48.2Q91.9 48.4 89.6 50.7Q87.3 53 87.3 58.4Q87.3 67 94.3 67Q97.6 67 100 66.2Q102.4 65.5 104.9 64.3ZM136.4 72.4Q131.7 72.4 129.4 69.6Q127.1 66.8 127.1 61.8V29.6H121V27.4L127.1 25.5L132.1 15.1H135.2V25.5H145.7V29.6H135.2V60.9Q135.2 64.1 136.6 65.7Q138 67.3 140.4 67.3Q143.2 67.3 147.3 66.5V69.7Q145.6 70.8 142.3 71.6Q139.1 72.4 136.4 72.4ZM163.8 21.9Q163.8 27 163.4 29.2Q166.9 27.2 171.4 25.7Q175.9 24.3 179 24.3Q184.9 24.3 187.9 27.7Q191 31.2 191 37.8V68L196.5 69.2V71.4H176.8V69.2L182.9 68V38.4Q182.9 30 174.8 30Q170.2 30 163.8 31.4V68L170 69.2V71.4H149.9V69.2L155.7 68V5.4L148.8 4.2V2H163.8Z";
+const CLEF: &str = "M205.9 90.5Q205.9 87.5 207.6 85.5Q209.2 83.5 212.3 83.5Q214.9 83.5 216.5 85.4Q218.2 87.3 218.2 89.9Q218.2 92.1 216.6 93.8Q215.1 95.5 212.6 95.5H212Q213.6 97.9 217.1 97.9Q221.4 97.9 223.8 95.1Q226.2 92.3 226.2 88Q226.2 86.9 226 85.1Q225.7 83.4 225.1 80.9Q224.5 78.4 224.2 76.7Q223.8 75.1 223.7 74.4Q221.6 75.1 218.7 75.1Q213.3 75.1 208.2 71.9Q203.2 68.8 200.4 63.7Q197.5 58.6 197.5 52.7Q197.5 47.1 200.1 42.1Q202.6 37.2 206.4 33.1Q210.2 29 214 25.2Q213.1 21.9 212.5 18.7Q212 15.4 212 12.1Q212 9.1 212.4 6.6Q212.8 4 213.5 1.8Q214.3 -0.7 215.6 -2.9Q217 -5.1 218.4 -6.6Q219.9 -8 221 -8Q222.5 -8 225.1 -2.7Q226.4 -0 227.1 3.1Q227.7 6.2 227.7 9.8Q227.7 14.2 226.5 18.6Q225.3 23 223 26.9Q220.8 30.7 217.6 33.7L219.8 44.1Q220.7 44 221.3 43.9Q221.9 43.9 222.3 43.9Q226.1 43.9 229.1 46Q232 48.2 233.8 51.7Q235.6 55.2 235.6 59.3Q235.6 64.1 233.1 68Q230.7 71.8 225.7 73.6Q226.1 74.7 227.6 82.5Q227.9 84.3 228.1 85.4Q228.3 86.5 228.4 87.3Q228.4 88.2 228.4 89.2Q228.4 92.3 226.9 94.8Q225.4 97.3 222.8 98.6Q220.2 100 217 100Q213.8 100 211.3 98.8Q208.8 97.6 207.4 95.4Q205.9 93.3 205.9 90.5ZM218.1 73.2Q219.3 73.2 220.6 73Q221.9 72.8 223.3 72.4L219.2 51.5Q217.5 51.9 216 53.1Q214.5 54.4 213.6 56.1Q212.7 57.8 212.7 59.7Q212.7 61.3 213.5 62.9Q214.3 64.6 215.5 65.6Q216.3 66.3 217.1 66.7Q218.1 67.1 218.1 67.5Q218.1 67.7 217.5 67.9Q215.1 67.3 213.2 65.8Q211.3 64.2 210.2 62Q209.1 59.8 209.1 57.3Q209.1 54.6 210.2 52.1Q211.3 49.6 213.2 47.6Q215.2 45.6 217.7 44.6L215.9 35.2Q208.7 41.1 205.3 46.7Q201.9 52.4 201.9 57.9Q201.9 62 204 65.5Q206.1 68.9 209.8 71.1Q213.5 73.2 218.1 73.2ZM225.2 71.8Q231.4 69.1 231.4 61Q231.4 58.3 230 56.1Q228.6 53.9 226.3 52.6Q224 51.3 221.1 51.3ZM215.6 23.7Q217.1 22.9 218.7 20.9Q220.3 18.9 221.8 16.3Q223.3 13.6 224.3 11Q225.2 8.3 225.2 6.2Q225.2 4 224.5 2.7Q223.8 1.4 222.1 1.4Q220.6 1.4 219.2 2.7Q217.8 4.1 216.7 6.4Q215.6 8.6 215 11.5Q214.4 14.3 214.4 17.2Q214.4 19.2 214.8 20.8Q215.2 22.4 215.6 23.7Z";
+/// Drawn shifted right by 12.4 units, as in the SVG.
+const LETTERS_T_TO_T: &str = "M241.6 72.4Q236.9 72.4 234.5 69.6Q232.2 66.8 232.2 61.8V29.6H226.2V27.4L232.3 25.5L237.3 15.1H240.3V25.5H250.8V29.6H240.3V60.9Q240.3 64.1 241.8 65.7Q243.2 67.3 245.6 67.3Q248.4 67.3 252.4 66.5V69.7Q250.7 70.8 247.5 71.6Q244.3 72.4 241.6 72.4ZM285.4 24.3V36.7H283.3L280.5 31.3Q278.1 31.3 274.7 32Q271.4 32.6 268.9 33.7V68L276.8 69.2V71.4H255V69.2L260.8 68V28.9L255 27.7V25.5H268.4L268.8 31.2Q271.8 28.8 276.8 26.5Q281.8 24.3 284.7 24.3ZM301.6 58.3Q301.6 66.7 309.4 66.7Q315.5 66.7 320.8 65.2V28.9L313.8 27.7V25.5H328.8V68L334.6 69.2V71.4H321.2L320.8 67.7Q317.4 69.6 312.8 71Q308.3 72.4 305.2 72.4Q293.5 72.4 293.5 58.9V28.9L287.6 27.7V25.5H301.6ZM377.6 68.6Q375.2 70.4 371 71.4Q366.8 72.4 362.5 72.4Q340.1 72.4 340.1 48.1Q340.1 36.6 345.8 30.4Q351.5 24.3 362.1 24.3Q368.7 24.3 376.5 25.8V38.6H373.8L371.7 30.5Q367.7 28.2 362 28.2Q348.9 28.2 348.9 48.1Q348.9 58.4 352.9 62.9Q356.9 67.3 365.2 67.3Q372.4 67.3 377.6 65.7ZM397 72.4Q392.3 72.4 390 69.6Q387.7 66.8 387.7 61.8V29.6H381.7V27.4L387.8 25.5L392.7 15.1H395.8V25.5H406.3V29.6H395.8V60.9Q395.8 64.1 397.2 65.7Q398.7 67.3 401 67.3Q403.9 67.3 407.9 66.5V69.7Q406.2 70.8 403 71.6Q399.8 72.4 397 72.4Z";
+
+/// The region rasterized, in SVG units: the letters' box widened for the clef's overflow.
+const TOP: f32 = -9.0;
+const BOTTOM: f32 = 101.0;
+const WIDTH: f32 = 420.3;
+/// The letters' box height; `height` in [`show`] is the height of this box in points.
+const BOX: f32 = 98.2;
+
+pub(super) fn outline() -> Outline {
+    Outline::parse(&[
+        (LETTERS_M_TO_H, [0.0, 0.0]),
+        (CLEF, [0.0, 0.0]),
+        (LETTERS_T_TO_T, [12.4, 0.0]),
+    ])
+    .expect("the wordmark's path data is valid")
 }
 
-pub(super) fn show(ui: &mut Ui, ink: Color32) {
-    let layout = |text: &str, size, family: &str| {
-        ui.painter().layout_no_wrap(
-            text.into(),
-            FontId::new(size, FontFamily::Name(family.into())),
+/// The rasterized wordmark for one display scale.
+pub(super) struct Wordmark {
+    texture: TextureHandle,
+    pixels_per_point: f32,
+    height: f32,
+}
+
+impl Wordmark {
+    fn new(ctx: &Context, height: f32, pixels_per_point: f32) -> Self {
+        let scale = height / BOX * pixels_per_point;
+        let size = [
+            (WIDTH * scale).ceil() as usize + 1,
+            ((BOTTOM - TOP) * scale).ceil() as usize,
+        ];
+        let coverage = outline().rasterize([0.0, TOP], scale, size);
+        let pixels = coverage
+            .into_iter()
+            .map(|alpha| Color32::from_white_alpha((alpha * 255.0).round() as u8))
+            .collect();
+        let texture = ctx.load_texture(
+            "mathstruct-wordmark",
+            ColorImage::new(size, pixels),
+            TextureOptions::LINEAR,
+        );
+        Self {
+            texture,
+            pixels_per_point,
+            height,
+        }
+    }
+
+    /// Shows the wordmark with its letters' box `height` points tall; the clef overflows it.
+    pub fn show(
+        cache: &mut Option<Self>,
+        ui: &mut Ui,
+        height: f32,
+        ink: Color32,
+    ) -> egui::Response {
+        let ppp = ui.ctx().pixels_per_point();
+        if !cache
+            .as_ref()
+            .is_some_and(|w| w.pixels_per_point == ppp && w.height == height)
+        {
+            *cache = Some(Self::new(ui.ctx(), height, ppp));
+        }
+        let wordmark = cache.as_ref().expect("just filled");
+        let unit = height / BOX;
+        let (response, painter) = ui.allocate_painter(vec2(WIDTH * unit, height), Sense::hover());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "MathStruct"));
+        // Align the texture's pixels with the screen's so the outline stays crisp.
+        let top = response.rect.top() + TOP * unit;
+        let min = Pos2::new(
+            (response.rect.left() * ppp).round() / ppp,
+            (top * ppp).round() / ppp,
+        );
+        let size = wordmark.texture.size_vec2() / ppp;
+        painter.image(
+            wordmark.texture.id(),
+            Rect::from_min_size(min, size),
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
             ink,
-        )
-    };
-    let math = layout("math", EM, SERIF);
-    let clef = layout("𝄞", EM * CLEF_SCALE, CLEF);
-    let truct = layout("truct", EM, SERIF);
-    let piano = layout("Piano", PIANO_SIZE, SERIF);
-    let clef_x = math.size().x + CLEF_LEFT_SPACE - CLEF_PULL;
-    let truct_x = clef_x + clef.size().x + CLEF_RIGHT_GAP;
-    let piano_x = truct_x + truct.size().x + PIANO_GAP;
-    let (response, painter) =
-        ui.allocate_painter(vec2(piano_x + piano.size().x, HEIGHT), Sense::hover());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "MathStruct Piano"));
-    let origin = response.rect.min;
-    for (x, lift, galley) in [
-        (0.0, 0.0, math),
-        (clef_x, CLEF_LIFT, clef),
-        (truct_x, 0.0, truct),
-        (piano_x, 0.0, piano),
-    ] {
-        let row = &galley.rows[0];
-        let baseline = row.pos.y + row.glyphs[0].pos.y;
-        let pos = Pos2::new(origin.x + x, origin.y + BASELINE - baseline - lift);
-        painter.galley(pos, galley, ink);
+        );
+        response
     }
 }

@@ -20,10 +20,10 @@ The editor serves two jobs: **playing** the instrument while watching its respon
 
 ## Visual identity
 
-- Editorial, monochrome. Light: paper `#F8F8F6`, ink `#171717`, secondary `#575757`, rules `#D6D6D2`. Dark: canvas `#171717`, ink `#F2F2EF`, secondary `#B7B7B1`, rules `#393938`. Contrast checked on the real widget surfaces. Whitespace and fine rules group controls; keyboard focus has an obvious outline.
-- **Wordmark:** `math` · G clef (U+1D11E) · `truct`, in Liberation Serif; the clef from a bundled music font (Bravura) if Liberation lacks it. Baselines matched, clef scaled and offset optically, pulled left ~0.06–0.10 em; the gaps after *h* and before *t* judged separately, no touching strokes; checked at 100 %, 150 %, 200 % scale. Metrics local to the logo. A precomposed asset is acceptable if crisp at those scales. It is small, in a corner, not a header banner.
+- Editorial, monochrome. Following the MathStruct website (`landing/src/styles/global.css`, maintainer 2026-12-03): Light: paper `#FAFAF9`, raised controls `#FFFFFF`, ink `#0B0B0B`, secondary `#636363`, hairlines `#E4E4E3`/`#CDCDCC`. Dark: canvas `#0A0A0A`, raised `#111111`, ink `#F4F4F3`, secondary `#9A9A98`, hairlines `#1F1F1F`/`#3B3B3B`. Pill-shaped buttons and fields, the selected one solid ink; sliders as an ink track and knob on a light rail; section labels in small spaced-out monospace capitals; the theme switch a round sun/moon button. Contrast checked on the real widget surfaces. Whitespace and fine rules group controls; keyboard focus has an obvious outline.
+- **Wordmark:** the website's `math𝄞truct` (`landing/src/components/instruments/ClefWordmark.astro`): Liberation Serif letters and Noto Music's G clef (U+1D11E), both SIL OFL 1.1, as outlines; the editor rasterizes the same path data per display scale, so it matches the site exactly and loads no font. Small, in a corner, followed by a monospace label *Piano · model*.
 - Controls in a readable sans serif (~14 pt), tabular digits where practical.
-- Bundled fonts (Liberation Serif, Bravura: both SIL OFL 1.1) ship with their licence notices, shown in the model/details panel with the model's attribution.
+- The wordmark's sources (Liberation Serif, Noto Music: both SIL OFL 1.1) ship with their licence notices, shown in the model/details panel with the model's attribution.
 - Musical state is readable through geometry, marks and labels, never colour alone.
 
 ## Window
