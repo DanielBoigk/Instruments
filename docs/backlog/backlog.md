@@ -57,5 +57,5 @@ The flow per task: **tests first** → implement until the gates are green (`car
 | T-045 | Resizable editor (CLAP `gui` resize through baseview and hosts) with Spec 003's responsive layouts | rust | T-044 | open |
 | T-046 | Keys from the editor: GUI note queue with ownership, Audition, note picker, select-without-sound in Edit (Spec 003) | rust | T-044, T-043 | open |
 | T-047 | Editor inspector, Instrument and Note scopes: override design (scoped metadata, per-key recompute, state keyed to model identity), note list, rows, reset, Apply; String scope after T-010 (Spec 003) | rust, piano | T-044, T-019 | open |
-| T-048 | Velocity curve calibrated on MAESTRO: Disklavier MIDI velocity → loudness per key, fitted to the model's layers; result as the *Velocity curve* default or a factory preset | julia | T-018 | open |
+| [[t-048-maestro-velocity-calibration\|T-048]] | Velocity curve calibrated on MAESTRO: Disklavier MIDI velocity → loudness per key, fitted to the model's layers; result as a CC BY-NC-SA user preset outside the plugin (ADR-0007) | julia | T-018 | in progress |
 | T-049 | MTS-ESP microtuning (ODDSound client, per-note retuning at any time) and Scala `.scl` import | rust | T-018 | open |
