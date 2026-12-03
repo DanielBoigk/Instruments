@@ -16,9 +16,7 @@ Thank you for contributing to **Instruments**! Please follow these rules so that
 
 ## Multiple tasks in a row
 
-If you want to work on several tasks, do them **sequentially, not in parallel**: finish one task, open its PR, and wait until it is merged (or explicitly cleared by the maintainer) before starting the next task and its own PR. This keeps every PR a single task, and it also keeps `docs/status.md` and the backlog pages consistent — each PR's handover must build on the previous one, not race it.
-
-If your next task genuinely does not touch the previous one and you don't want to wait, ask the maintainer first; only proceed with a second open PR on their go-ahead.
+If you want to work on several dependent tasks, do them **sequentially, not in parallel**: finish one task, open its PR, and wait until it is merged (or explicitly cleared by the maintainer) before starting the next task and its own PR. This keeps every PR a single task, and it also keeps `docs/status.md` and the backlog pages consistent — each PR's handover must build on the previous one, not race it.
 
 ## Gates
 
