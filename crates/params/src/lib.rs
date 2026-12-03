@@ -6,7 +6,10 @@ use std::fmt;
 
 mod cell;
 pub use cell::{GuiEvent, ParamCell};
+mod preset;
 mod state;
+pub use preset::{PresetError, PresetMetadata};
+pub use state::{ModelId, Snapshot};
 
 #[cfg(test)]
 mod review_tests;

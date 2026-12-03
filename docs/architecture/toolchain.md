@@ -10,7 +10,7 @@ title: "Toolchain — one Nix flake, Julia from the system or from Nix"
 | Rust (rustc, cargo, clippy, rustfmt, rust-analyzer, rust-src) | `rust-toolchain.toml` via rust-overlay | One pin for Nix and rustup users alike |
 | cargo-nextest, cargo-deny, just | nixpkgs | Tests, licence checks, task runner |
 | vorbis-tools (`oggenc`) | nixpkgs | Ogg Vorbis encoding of the demo renders (T-040) |
-| clap-validator 0.4.1 | built from source, tag pinned in `flake.nix` (not in nixpkgs) | CLAP conformance tests on the built bundle |
+| clap-validator 0.4.1 + fixes (master `55f0ff0`) | built from source, revision pinned in `flake.nix` (not in nixpkgs); past 0.4.1 for its preset-discovery deadlock fix ([[t-019-state-and-presets\|T-019]]) | CLAP conformance tests on the built bundle |
 | graphicle (optional) | **system** if installed; the flake's build only with `INSTRUMENTS_NIX_GRAPHICLE=1` | Code graph and memory for coding agents (CLI + MCP server) |
 | Node 22 | nixpkgs | Quartz (`site/build.sh`) |
 | Julia | **system** if ≥ 1.13, else nixpkgs `julia-bin` | Training |

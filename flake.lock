@@ -3,17 +3,17 @@
     "clap-validator": {
       "flake": false,
       "locked": {
-        "lastModified": 1784727644,
-        "narHash": "sha256-4GmmZIMRoPUEbsT34iCaOWRhYmhMonF9BXnc/rFQV0M=",
+        "lastModified": 1795967212,
+        "narHash": "sha256-XSYaS6Ms00MBO1sAl1/ljKHYcUJ3P18vykkKTTBIHbc=",
         "owner": "free-audio",
         "repo": "clap-validator",
-        "rev": "152b9823e992d782c5c1fd33bca0295478b919aa",
+        "rev": "55f0ff0ec38a0e8f67e8c7958ed8552ccc32e878",
         "type": "github"
       },
       "original": {
         "owner": "free-audio",
-        "ref": "0.4.1",
         "repo": "clap-validator",
+        "rev": "55f0ff0ec38a0e8f67e8c7958ed8552ccc32e878",
         "type": "github"
       }
     },

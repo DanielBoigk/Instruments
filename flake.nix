@@ -13,9 +13,11 @@
       url = "github:Graphicle-AI/graphicle/v0.1.19";
       flake = false;
     };
-    # CLAP plugin validator (not in nixpkgs): built from source below. Move the tag to update.
+    # CLAP plugin validator (not in nixpkgs): built from source below. Move the revision to update.
+    # Pinned past 0.4.1 to master 55f0ff0 (2026-11-29): 0.4.1 deadlocks on a preset location
+    # holding two or more presets (free-audio/clap-validator#54, fixed in 91ee840; T-019).
     clap-validator = {
-      url = "github:free-audio/clap-validator/0.4.1";
+      url = "github:free-audio/clap-validator/55f0ff0ec38a0e8f67e8c7958ed8552ccc32e878";
       flake = false;
     };
   };
@@ -54,7 +56,7 @@
       packages = forAllSystems (pkgs: {
         clap-validator = pkgs.rustPlatform.buildRustPackage {
           pname = "clap-validator";
-          version = "0.4.1";
+          version = "0.4.1-unstable-2026-11-29";
           src = clap-validator;
           # Its clack dependencies come from git; fetched at evaluation time at the revision
           # pinned in its Cargo.lock (works where GitHub's API is blocked).

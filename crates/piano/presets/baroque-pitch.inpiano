@@ -1,0 +1,16 @@
+format = "instruments-piano-preset"
+format_version = 1
+
+[preset]
+name = "Baroque pitch"
+creator = "Instruments"
+description = "Tunes A4 to 415 Hz."
+
+[model]
+name = "salamander-c5"
+version = "2026-12-02"
+
+[params]
+"1" = 0.0 # Gain
+"2" = 1.0 # Sustain
+"3" = 415.0 # A4

@@ -3,7 +3,7 @@ title: "T-019 — Plugin state and presets: a sectioned state v4 with the model'
 ---
 # T-019 — Plugin state and presets: a sectioned state v4 with the model's identity, a text preset format, factory and user presets through CLAP preset discovery
 
-**Status:** in progress (D1–D5 accepted by the maintainer, 2026-12-03) · **Implementation:** Codex · **Area:** rust · **Depends on:** T-009, T-025
+**Status:** done (D1–D5 accepted by the maintainer, 2026-12-03) · **Implementation:** Codex · **Area:** rust · **Depends on:** T-009, T-025
 
 **Read for that:** [[t-025-crates-params|T-025]] (*Decisions* D3, *Outcome*: state v3), [[spec-003-piano-editor|Spec 003]] (*Presets*, the theme in state, T-047's model-keyed overrides), [[plugin-formats|Plugin formats]] (audio-thread rules), `crates/params/src/state.rs`, `crates/piano/src/{lib,params,model}.rs`, clack-extensions 0.2 `src/preset_discovery/` (features `preset-discovery`).
 
@@ -36,3 +36,21 @@ Shared code: a `Snapshot { params: Vec<(u32, f32)>, model: Option<ModelId>, unkn
 - Tests (written from this page): v4 round-trip; v1, v2, v3 still load; malformed v4 refused (truncated section, `len` past the end, repeated section, no `PARM`, over the cap, count > 1024); unknown sections skipped; a mismatched model loads the parameters and reports; preset round-trip; preset with unknown ids or keys loads; wrong `format`, newer `format_version`, non-finite values (→ default) and over-long files handled; every factory preset parses and loads; a preset load and the equivalent state load leave the store identical; `no_alloc` still passes.
 - A host-side test (clack-host) loads a factory preset through `preset-load` and sees the values.
 - The default sound is unchanged (golden test).
+
+## Outcome
+
+- `crates/params`: `Snapshot { params, model: Option<ModelId> }` with `to_state`/`from_state` (v4 sections; v1–v3 still read) in `state.rs` and `to_preset`/`from_preset` (TOML) in `preset.rs`; `ParamStore::{snapshot, apply_snapshot}`; `load_state` parses fully before writing any cell. `MODL` strings carry a `u16` byte length each.
+- `crates/piano`: state save writes `PARM` and `MODL` (manifest `name`, `model_version`); `PianoMainThread::apply_snapshot` is the one path for a state load and a preset load (store, `sync_recompute`, model-mismatch warning to the host's `log`, value rescan, GUI repaint). `presets.rs`: the preset-discovery factory (provider `io.github.danielboigk.instruments.piano.presets`) and `preset-load`; `lib.rs` has a custom `PianoEntry` serving both factories.
+- Factory presets in `crates/piano/presets/*.inpiano` (load keys `default`, `baroque-pitch`, `long-sustain`), compiled in; a test requires each to name the built-in model, so **a new model means updating their `[model]` table**.
+- **Deviation from D4:** the user directory is declared only when it exists, since clap-validator fails to crawl a declared directory that does not exist; a host re-crawl picks it up once created. The macOS and Windows path branches are not run-tested.
+- **clap-validator pinned past 0.4.1** (`flake.nix`: master `55f0ff0`, 2026-11-29): 0.4.1 deadlocks in its own metadata receiver on the second `begin_preset()` of a location (free-audio/clap-validator#54, fixed upstream in `91ee840`, not yet released). Found by a backtrace of the hung `preset-discovery-crawl`.
+- Gates: `cargo nextest run` → 134 passed, 1 skipped; `clap-validator validate` → 44 run, 38 passed, 0 failed, 6 skipped (the three preset-discovery tests now pass); GUI smoke test passed; golden and `no_alloc` tests unchanged and passing.
+
+## Review triage (Mistral Large 4, 2026-12-03)
+
+Mistral wrote nine probes but could not run them (headless process approval denied) and stopped at the turn limit; I ran them.
+
+| Point | Right? | Done |
+| --- | --- | --- |
+| A preset with an unknown id holding a non-numeric value (`"999" = "x"`) is refused, contrary to D3 | **right** (probe failed) | a non-numeric value now reads as NaN (known id → default, unknown id ignored); regression test `preset_tolerates_non_numeric_values` |
+| v4 with 1025 sections; repeated `MODL`; `count = 0`; invalid UTF-8 in `MODL`; 64 KiB boundaries of state and preset; NaN records; preset without a model; preset load ≡ state load | probes passed | none |

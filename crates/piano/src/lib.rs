@@ -10,16 +10,22 @@ mod audio;
 mod gui;
 pub mod model;
 mod params;
+mod presets;
 mod view;
 
 use std::cell::{Cell, RefCell};
+use std::ffi::CStr;
 use std::sync::Arc;
 
 use clack_extensions::audio_ports::*;
 use clack_extensions::gui::PluginGui;
 use clack_extensions::note_ports::*;
 use clack_extensions::params::*;
+use clack_extensions::preset_discovery::prelude::{
+    PluginPresetLoad, PresetDiscoveryFactoryWrapper,
+};
 use clack_extensions::state::PluginState;
+use clack_plugin::entry::prelude::*;
 use clack_plugin::prelude::*;
 use instruments_model_format::piano::PianoModelV2;
 
@@ -47,6 +53,7 @@ impl Plugin for PianoPlugin {
             .register::<PluginNotePorts>()
             .register::<PluginParams>()
             .register::<PluginState>()
+            .register::<PluginPresetLoad>()
             .register::<PluginGui>();
     }
 }
@@ -159,4 +166,24 @@ impl PluginNotePortsImpl for PianoMainThread<'_> {
     }
 }
 
-clack_export_entry!(SinglePluginEntry<PianoPlugin>);
+/// CLAP entry point for the piano and its preset discovery provider.
+pub struct PianoEntry {
+    piano: SinglePluginEntry<PianoPlugin>,
+    presets: PresetDiscoveryFactoryWrapper<presets::PianoPresetFactory>,
+}
+
+impl Entry for PianoEntry {
+    fn new(bundle_path: Option<&CStr>) -> Result<Self, EntryLoadError> {
+        Ok(Self {
+            piano: SinglePluginEntry::new(bundle_path)?,
+            presets: PresetDiscoveryFactoryWrapper::new(presets::PianoPresetFactory::new()),
+        })
+    }
+
+    fn declare_factories<'a>(&'a self, builder: &mut EntryFactories<'a>) {
+        self.piano.declare_factories(builder);
+        builder.register_factory(&self.presets);
+    }
+}
+
+clack_export_entry!(PianoEntry);

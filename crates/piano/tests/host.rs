@@ -366,7 +366,7 @@ fn parameter_text_uses_stable_units_and_clamps_input() {
 }
 
 #[test]
-fn state_v3_round_trips_and_v1_and_v2_still_load() {
+fn state_v4_round_trips_and_v1_v2_v3_still_load() {
     let (_entry, mut plugin) = load();
     let handle = plugin.plugin_handle();
     let state = handle.get_extension::<PluginState>().unwrap();
@@ -374,7 +374,14 @@ fn state_v3_round_trips_and_v1_and_v2_still_load() {
 
     let mut initial = Vec::new();
     state.save(&handle, &mut initial).unwrap();
-    assert_eq!(&initial[..3], &[3, 3, 0], "state version and count");
+    assert_eq!(&initial[..3], &[4, 2, 0], "state version and section count");
+    let model = instruments_params::Snapshot::from_state(&initial, &[])
+        .unwrap()
+        .model
+        .unwrap();
+    let manifest = instruments_piano::model::model().unwrap().manifest();
+    assert_eq!(model.name, manifest.name);
+    assert_eq!(model.version, manifest.model_version);
     let mut inactive = plugin.inactive_plugin_handle().unwrap();
     let mut output = EventBuffer::new();
     for (id, value) in [(1, -7.0), (2, 2.5), (3, 450.0)] {
@@ -405,6 +412,13 @@ fn state_v3_round_trips_and_v1_and_v2_still_load() {
     }
     state.load(&handle, &mut v2.as_slice()).unwrap();
     for (id, value) in [(1, -12.5), (2, 2.0), (3, 450.0)] {
+        assert_eq!(params.get_value(&handle, ClapId::new(id)), Some(value));
+    }
+    let mut v3 = vec![3, 1, 0];
+    v3.extend(3u32.to_le_bytes());
+    v3.extend(415.0f32.to_le_bytes());
+    state.load(&handle, &mut v3.as_slice()).unwrap();
+    for (id, value) in [(1, 0.0), (2, 1.0), (3, 415.0)] {
         assert_eq!(params.get_value(&handle, ClapId::new(id)), Some(value));
     }
     assert!(state.load(&handle, &mut &saved[..saved.len() - 1]).is_err());
@@ -507,4 +521,204 @@ fn overlapping_same_key_addresses_release_independently() {
         assert_eq!(held, both_held.0, "the other address keeps the damper up");
         assert_ne!(tail, both_held.1, "the last release applies damping");
     }
+}
+
+#[test]
+fn factory_preset_loads_through_clap_and_matches_state_load() {
+    use clack_extensions::preset_discovery::prelude::*;
+
+    let (entry, mut plugin) = load();
+    assert_eq!(
+        entry
+            .get_factory::<PresetDiscoveryFactory>()
+            .unwrap()
+            .provider_count(),
+        1
+    );
+    let handle = plugin.plugin_handle();
+    let presets = handle.get_extension::<PluginPresetLoad>().unwrap();
+    let params = handle.get_extension::<PluginParams>().unwrap();
+    let state = handle.get_extension::<PluginState>().unwrap();
+
+    presets
+        .load_from_location(&handle, Location::Plugin, Some(c"baroque-pitch"))
+        .unwrap();
+    for (id, value) in [(1, 0.0), (2, 1.0), (3, 415.0)] {
+        assert_eq!(params.get_value(&handle, ClapId::new(id)), Some(value));
+    }
+    let mut from_preset = Vec::new();
+    state.save(&handle, &mut from_preset).unwrap();
+
+    let mut equivalent = vec![3, 1, 0];
+    equivalent.extend(3u32.to_le_bytes());
+    equivalent.extend(415.0f32.to_le_bytes());
+    presets
+        .load_from_location(&handle, Location::Plugin, Some(c"long-sustain"))
+        .unwrap();
+    state.load(&handle, &mut equivalent.as_slice()).unwrap();
+    let mut from_state = Vec::new();
+    state.save(&handle, &mut from_state).unwrap();
+    assert_eq!(from_preset, from_state);
+    assert!(
+        presets
+            .load_from_location(&handle, Location::Plugin, Some(c"missing"))
+            .is_err()
+    );
+    assert_eq!(params.get_value(&handle, ClapId::new(3)), Some(415.0));
+    plugin.access_handler(|host| {
+        assert_eq!(host.value_rescans.get(), 3);
+        assert_eq!(
+            *host.loaded_keys.borrow(),
+            [
+                Some(c"baroque-pitch".to_owned()),
+                Some(c"long-sustain".to_owned()),
+            ]
+        );
+        assert_eq!(host.load_errors.get(), 1);
+    });
+}
+
+#[test]
+fn mismatched_model_loads_parameters_and_logs_once() {
+    use clack_extensions::log::LogSeverity;
+    use instruments_params::{ModelId, Snapshot};
+
+    let (_entry, mut plugin) = load();
+    let handle = plugin.plugin_handle();
+    let state = handle.get_extension::<PluginState>().unwrap();
+    let params = handle.get_extension::<PluginParams>().unwrap();
+    let saved = Snapshot {
+        params: vec![(3, 415.0)],
+        model: Some(ModelId {
+            name: "another-piano".into(),
+            version: "older-version".into(),
+        }),
+    }
+    .to_state()
+    .unwrap();
+    state.load(&handle, &mut saved.as_slice()).unwrap();
+    assert_eq!(params.get_value(&handle, ClapId::new(3)), Some(415.0));
+    plugin.access_shared_handler(|host| {
+        let logs = host.logs.lock().unwrap();
+        assert_eq!(logs.len(), 1, "{logs:?}");
+        let (severity, message) = &logs[0];
+        assert_eq!(*severity, LogSeverity::Warning);
+        assert!(message.contains("another-piano") && message.contains("older-version"));
+        assert!(message.contains("salamander-c5"));
+        assert_eq!(message.lines().count(), 1);
+    });
+}
+
+#[test]
+fn discovery_reports_loadable_factory_and_file_presets() {
+    use std::ffi::{CStr, CString};
+
+    use clack_extensions::preset_discovery::prelude::*;
+
+    #[derive(Default)]
+    struct Indexer {
+        factory_locations: usize,
+        file_type_declared: bool,
+    }
+
+    impl IndexerImpl for Indexer {
+        fn declare_filetype(&mut self, file_type: FileType) -> Result<(), HostError> {
+            self.file_type_declared = file_type.file_extension == Some(c"inpiano");
+            Ok(())
+        }
+
+        fn declare_location(&mut self, location: LocationInfo) -> Result<(), HostError> {
+            if location.location == Location::Plugin {
+                assert!(location.flags.contains(Flags::IS_FACTORY_CONTENT));
+                self.factory_locations += 1;
+            } else {
+                assert!(location.flags.contains(Flags::IS_USER_CONTENT));
+            }
+            Ok(())
+        }
+
+        fn declare_soundpack(&mut self, _: Soundpack) -> Result<(), HostError> {
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct Receiver {
+        presets: Vec<(CString, Option<CString>)>,
+        matching_ids: usize,
+        errors: usize,
+    }
+
+    impl MetadataReceiverImpl for Receiver {
+        fn on_error(&mut self, _: i32, _: Option<&CStr>) {
+            self.errors += 1;
+        }
+
+        fn begin_preset(
+            &mut self,
+            name: Option<&CStr>,
+            load_key: Option<&CStr>,
+        ) -> Result<(), HostError> {
+            self.presets
+                .push((name.unwrap().to_owned(), load_key.map(CStr::to_owned)));
+            Ok(())
+        }
+
+        fn add_plugin_id(&mut self, id: UniversalPluginId) {
+            assert_eq!(
+                id,
+                UniversalPluginId::clap(c"io.github.danielboigk.instruments.piano")
+            );
+            self.matching_ids += 1;
+        }
+
+        fn set_soundpack_id(&mut self, _: &CStr) {}
+        fn set_flags(&mut self, _: Flags) {}
+        fn add_creator(&mut self, _: &CStr) {}
+        fn set_description(&mut self, _: &CStr) {}
+        fn set_timestamps(&mut self, _: Option<Timestamp>, _: Option<Timestamp>) {}
+        fn add_feature(&mut self, _: &CStr) {}
+        fn add_extra_info(&mut self, _: &CStr, _: &CStr) {}
+    }
+
+    let (entry, mut plugin) = load();
+    let factory = entry.get_factory::<PresetDiscoveryFactory>().unwrap();
+    let descriptor = factory.provider_descriptors().next().unwrap();
+    let info = HostInfo::new("instruments-test", "", "", "").unwrap();
+    let mut provider =
+        Provider::instantiate(Indexer::default(), &entry, descriptor.id().unwrap(), &info).unwrap();
+    assert_eq!(provider.indexer().factory_locations, 1);
+    assert!(provider.indexer().file_type_declared);
+
+    let mut receiver = Receiver::default();
+    provider.get_metadata(Location::Plugin, &mut receiver);
+    assert_eq!(
+        receiver.presets,
+        [
+            (c"Default".to_owned(), Some(c"default".to_owned())),
+            (
+                c"Baroque pitch".to_owned(),
+                Some(c"baroque-pitch".to_owned())
+            ),
+            (c"Long sustain".to_owned(), Some(c"long-sustain".to_owned())),
+        ]
+    );
+
+    let path = CString::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/presets/long-sustain.inpiano"
+    ))
+    .unwrap();
+    let file = Location::File { path: &path };
+    provider.get_metadata(file, &mut receiver);
+    assert_eq!(receiver.presets[3], (c"Long sustain".to_owned(), None));
+    assert_eq!(receiver.matching_ids, 4);
+    assert_eq!(receiver.errors, 0);
+
+    let handle = plugin.plugin_handle();
+    let presets = handle.get_extension::<PluginPresetLoad>().unwrap();
+    let params = handle.get_extension::<PluginParams>().unwrap();
+    presets.load_from_location(&handle, file, None).unwrap();
+    assert_eq!(params.get_value(&handle, ClapId::new(2)), Some(4.0));
+    plugin.access_handler(|host| assert_eq!(*host.loaded_keys.borrow(), [None]));
 }

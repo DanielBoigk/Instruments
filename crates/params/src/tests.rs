@@ -350,9 +350,9 @@ fn state_is_keyed_and_legacy_loads_by_explicit_ids() {
     .concat();
     assert!(store.load_state(&v2, LEGACY));
     store.cell(0).unwrap().set_from_gui(-13.0);
-    let v3 = store.save_state();
-    assert_eq!(&v3[..3], &[3, 3, 0]);
-    assert!(reordered.load_state(&v3, LEGACY));
+    let v4 = store.save_state();
+    assert_eq!(&v4[..3], &[4, 1, 0]);
+    assert!(reordered.load_state(&v4, LEGACY));
     let values = || {
         reordered
             .cells()
@@ -391,5 +391,140 @@ fn state_is_keyed_and_legacy_loads_by_explicit_ids() {
     ] {
         assert!(!reordered.load_state(invalid, LEGACY));
         assert_eq!(values(), [440.0, -60.0, 1.0]);
+    }
+}
+
+fn snapshot() -> Snapshot {
+    Snapshot {
+        params: vec![(3, 415.0), (1, -6.0)],
+        model: Some(ModelId {
+            name: "Test piano ♫".into(),
+            version: "2026-12-02".into(),
+        }),
+    }
+}
+
+fn sectioned(sections: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+    let mut bytes = vec![4];
+    bytes.extend((sections.len() as u16).to_le_bytes());
+    for (tag, body) in sections {
+        bytes.extend(*tag);
+        bytes.extend((body.len() as u32).to_le_bytes());
+        bytes.extend(*body);
+    }
+    bytes
+}
+
+#[test]
+fn state_v4_round_trips_and_skips_unknown_sections() {
+    let expected = snapshot();
+    let bytes = expected.to_state().unwrap();
+    assert_eq!(&bytes[..11], b"\x04\x02\x00PARM\x12\x00\x00\x00");
+    assert_eq!(Snapshot::from_state(&bytes, LEGACY), Some(expected.clone()));
+
+    let mut with_unknown = sectioned(&[(b"EDIT", b"future data")]);
+    with_unknown[1] = 3;
+    with_unknown.extend(&bytes[3..]);
+    assert_eq!(Snapshot::from_state(&with_unknown, LEGACY), Some(expected));
+}
+
+#[test]
+fn malformed_v4_preserves_pending_values_and_state() {
+    let store = ParamStore::new(TABLE);
+    store.cells()[0].set_from_gui(-13.0);
+    let initial = store.save_state();
+    let mut past_end = sectioned(&[(b"PARM", &[0, 0])]);
+    past_end[7..11].copy_from_slice(&u32::MAX.to_le_bytes());
+    let mut truncated = sectioned(&[(b"PARM", &[0, 0])]);
+    truncated.pop();
+    let too_many = [vec![1, 4], vec![0; 1025 * 8]].concat();
+    let over_cap = vec![0; 64 * 1024];
+    let invalid = [
+        truncated,
+        past_end,
+        sectioned(&[(b"PARM", &[0, 0]), (b"PARM", &[0, 0])]),
+        sectioned(&[(b"PARM", &[0, 0]), (b"EDIT", &[]), (b"EDIT", &[])]),
+        sectioned(&[(b"EDIT", &[])]),
+        sectioned(&[(b"PARM", &[0, 0]), (b"EDIT", &over_cap)]),
+        sectioned(&[(b"PARM", &too_many)]),
+        sectioned(&[(b"PARM", &[0, 0]), (b"MODL", &[1, 0, 255, 0, 0])]),
+    ];
+    for bytes in invalid {
+        assert!(!store.load_state(&bytes, LEGACY));
+        assert_eq!(store.save_state(), initial);
+        assert!(store.needs_gui_flush());
+        assert_eq!(store.cells()[0].applied_value(), GAIN.default);
+    }
+}
+
+const PRESET_HEADER: &str = r#"
+format = "instruments-piano-preset"
+format_version = 1
+extra = "ignored"
+
+[preset]
+name = "Edited"
+creator = "Test"
+description = "A description"
+extra = true
+"#;
+
+#[test]
+fn preset_round_trips_metadata_identity_and_parameter_comments() {
+    let mut expected = snapshot();
+    expected.params.sort_by_key(|(id, _)| *id);
+    let meta = PresetMetadata {
+        name: "Edited \"preset\"".into(),
+        creator: "Test".into(),
+        description: "Line 1\nLine 2".into(),
+    };
+    let text = expected.to_preset(&meta, TABLE).unwrap();
+    assert!(text.contains("\"1\" = -6.0 # Gain"), "{text}");
+    assert!(text.contains("\"3\" = 415.0 # A4"), "{text}");
+    assert_eq!(Snapshot::from_preset(&text).unwrap(), (expected, meta));
+}
+
+#[test]
+fn preset_load_tolerates_unknown_ids_and_keys_and_defaults_non_finite_values() {
+    let text = format!(
+        "{PRESET_HEADER}\n[params]\n\"1\" = nan\n\"2\" = +inf\n\"3\" = -inf\n\"999\" = 4\nfuture = true"
+    );
+    let (preset, _) = Snapshot::from_preset(&text).unwrap();
+    let store = ParamStore::new(TABLE);
+    for (cell, value) in store.cells().iter().zip([-10.0, 2.0, 450.0]) {
+        cell.set_from_gui(value);
+    }
+    store.apply_snapshot(&preset);
+    for cell in store.cells() {
+        assert_eq!(cell.value(), cell.desc().default);
+    }
+    assert!(!store.needs_gui_flush());
+}
+
+#[test]
+fn preset_rejects_wrong_format_newer_version_and_excess_bytes() {
+    let good = format!("{PRESET_HEADER}\n[params]\n\"1\" = -6.0");
+    assert!(Snapshot::from_preset(&good).is_ok());
+    for invalid in [
+        good.replace("instruments-piano-preset", "other"),
+        good.replace("format_version = 1", "format_version = 2"),
+        format!("{good}\n#{}", "a".repeat(64 * 1024)),
+    ] {
+        assert!(Snapshot::from_preset(&invalid).is_err());
+    }
+}
+
+// T-019 review (Mistral): an unknown id with a non-numeric value refused the whole preset.
+#[test]
+fn preset_tolerates_non_numeric_values() {
+    for value in ["\"hello\"", "true", "[1.0]"] {
+        let text = format!(
+            "{PRESET_HEADER}\n[params]\n\"999\" = {value}\n\"1\" = -6.0\n\"3\" = {value}\n"
+        );
+        let (snapshot, _) = Snapshot::from_preset(&text).expect("non-numeric values are tolerated");
+        let store = ParamStore::new(TABLE);
+        store.apply_snapshot(&snapshot);
+        assert_eq!(store.cell(0).unwrap().value(), -6.0);
+        assert_eq!(store.cell(2).unwrap().value(), A4.default);
     }
 }

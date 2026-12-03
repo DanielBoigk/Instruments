@@ -8,16 +8,17 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Last done
 
-**[[t-020-piano-editor|T-020]] done** (the maintainer's look at the final screenshot pending): the editor is built from T-025's table (A4, Sustain, Gain, grouped in Spec 001's order), with an 88-key display (held, sounding, undamped, pedal), stereo peak meters with hold and clip mark, and the model with its attribution and licences. Key state and peaks reach it through `EngineView` (`crates/piano/src/view.rs`; D1, D2). Implemented by Codex, reviewed by Mistral (no defects; triage on the page).
+**[[t-019-state-and-presets|T-019]] done:** state v4 (tagged sections `PARM`, `MODL`; v1–v3 still load) records the model's name and version; presets are TOML `.inpiano` files; three factory presets (Default, Baroque pitch, Long sustain) and the user directory reach hosts through CLAP preset discovery and `preset-load`. Implemented by Codex, reviewed by Mistral (one defect, fixed with a regression test; triage on the page). clap-validator is pinned past 0.4.1 to upstream master, whose preset-discovery deadlock fix is unreleased (#54).
 
 ## Next task
 
-**To be chosen by the maintainer.** Candidates: T-044 (the editor's Play shell, [[spec-003-piano-editor|Spec 003]], written 2026-12-03), T-019 (state and presets; no page yet; with T-020 done it unblocks T-030) or T-018 (velocity mapping and tuning). Waiting: the manual DAW checks of T-003 and T-009 (also Sustain and A4 with group names in a host's generic view, and the new editor in a real host).
+**To be chosen by the maintainer.** Candidates: T-044 (the editor's Play shell, [[spec-003-piano-editor|Spec 003]]; its theme then becomes a state section), T-030 (export/import from the GUI; now unblocked, builds on T-019's `Snapshot::to_preset`/`from_preset`) or T-018 (velocity mapping and tuning). Waiting: the manual DAW checks of T-003 and T-009 (also the new editor, and the factory presets in a host's preset browser, e.g. Bitwig or Reaper).
 
-- **Read for that:** the chosen task's backlog row (write its page first); for T-019 also [[t-025-crates-params|T-025]] (*Outcome*: state v3).
+- **Read for that:** the chosen task's backlog row (write its page first); for T-030 also [[t-019-state-and-presets|T-019]] (*Decisions*, *Outcome*).
 
 ## Hints for the next session
 
+- **State and presets (T-019):** new non-parameter state is a new v4 section (4-byte tag) in `crates/params/src/state.rs`, never a new version; state and preset loads both go through `PianoMainThread::apply_snapshot` (`crates/piano/src/params.rs`). A new model also means updating `[model]` in `crates/piano/presets/*.inpiano` (a test fails otherwise).
 - **Parameters (T-025):** a new parameter is one entry in `DESCRIPTIONS` in `crates/piano/src/params.rs` (new id, never reuse one) plus its application in `audio.rs` (`Class::Recompute` → `SettingsRequests` via `update_recompute`/`sync_recompute`); state v3 needs no bump. **Shared machine:** when told to limit cores, use `CARGO_BUILD_JOBS=2`, `nextest -j 2`, `nice`; for helpers `taskset -c 0,1`.
 
 - **Editor (T-020):** `crates/piano/src/gui.rs` lays out controls from the table (`control_sections`); a new parameter gets its control without GUI code. `GUI_SMOKE_PPM=<file.ppm> scripts/gui-smoke-test.sh` (in `.#gui-test`) captures the editor while a chord plays; convert the PPM to PNG (no ImageMagick in the shells; a stdlib-Python PNG writer works). Helpers in a sandbox (Codex) cannot run Xvfb or clap-validator's subprocess mode; run those two gates yourself.

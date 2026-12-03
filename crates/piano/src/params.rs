@@ -1,9 +1,10 @@
 //! Piano parameter descriptions and their CLAP and coefficient-worker adapters.
 
-use std::ffi::CStr;
+use std::ffi::{CStr, CString};
 use std::io::{Read, Write as _};
 use std::sync::Arc;
 
+use clack_extensions::log::{HostLog, LogSeverity};
 use clack_extensions::params::*;
 use clack_extensions::state::PluginStateImpl;
 use clack_plugin::events::event_types::{
@@ -13,7 +14,9 @@ use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::prelude::*;
 use clack_plugin::stream::{InputStream, OutputStream};
 use instruments_dsp::piano::{Settings, SettingsRequests};
-use instruments_params::{Class, GuiEvent, ParamDesc, ParamStore, ParamTable, Scale};
+use instruments_params::{
+    Class, GuiEvent, ModelId, ParamDesc, ParamStore, ParamTable, Scale, Snapshot,
+};
 
 use crate::PianoMainThread;
 
@@ -208,7 +211,16 @@ impl PluginMainThreadParams for PianoMainThread<'_> {
 
 impl PluginStateImpl for PianoMainThread<'_> {
     fn save(&self, output: &mut OutputStream) -> Result<(), PluginError> {
-        output.write_all(&self.shared.params.store.save_state())?;
+        let manifest = self.shared.model.manifest();
+        let model = ModelId {
+            name: manifest.name.clone(),
+            version: manifest.model_version.clone(),
+        };
+        let snapshot = self.shared.params.store.snapshot(Some(model));
+        let bytes = snapshot.to_state().ok_or(PluginError::Message(
+            "Instruments Piano state exceeds the format limits",
+        ))?;
+        output.write_all(&bytes)?;
         Ok(())
     }
 
@@ -217,20 +229,39 @@ impl PluginStateImpl for PianoMainThread<'_> {
         input
             .take((ParamStore::MAX_STATE_BYTES + 1) as u64)
             .read_to_end(&mut bytes)?;
+        let snapshot = Snapshot::from_state(&bytes, LEGACY_STATE).ok_or(PluginError::Message(
+            "Unknown or corrupt Instruments Piano state",
+        ))?;
+        self.apply_snapshot(&snapshot);
+        Ok(())
+    }
+}
+
+impl PianoMainThread<'_> {
+    /// Apply either project state or a preset, with the same worker and host notifications.
+    pub(crate) fn apply_snapshot(&self, snapshot: &Snapshot) {
         let params = &self.shared.params;
-        if !params.store.load_state(&bytes, LEGACY_STATE) {
-            return Err(PluginError::Message(
-                "Unknown or corrupt Instruments Piano state",
-            ));
-        }
+        params.store.apply_snapshot(snapshot);
         params.sync_recompute();
+        let current = self.shared.model.manifest();
+        if let Some(saved) = &snapshot.model
+            && (saved.name != current.name || saved.version != current.model_version)
+            && let Some(log) = self.host.get_extension::<HostLog>()
+        {
+            // Debug formatting quotes and escapes the identities, including newlines and NULs.
+            let message = CString::new(format!(
+                "Instruments Piano settings use model {:?} {:?}. The loaded model is {:?} {:?}.",
+                saved.name, saved.version, current.name, current.model_version,
+            ))
+            .unwrap();
+            log.log(self.host.as_shared(), LogSeverity::Warning, &message);
+        }
         if let Some(host_params) = self.host.get_extension::<HostParams>() {
             host_params.rescan(&self.host, ParamRescanFlags::VALUES);
         }
         if let Some(gui) = self.gui.borrow().as_ref() {
             gui.request_repaint();
         }
-        Ok(())
     }
 }
 
