@@ -50,7 +50,7 @@ const FIRST_KEY = 21
 const NKEYS = 88
 const NCOMP = 3
 const DAMPED_T60 = 0.3                       # T-007 H5 placeholder (s), without a fitted law
-const BELOW_FIRST_DB_PER_DECADE = 40.0       # H3: E(first) + 40 log10(vel / first) below the first layer
+const BELOW_FIRST_DB_PER_VELOCITY = 0.36     # T-050 D1: E(first) + 0.36 (vel − first) below the first layer; the fit on Salamander v1–v3 gives 0.3598 (t050_below_first.toml), rounded; was H3's guessed 40 dB/decade
 const COMPONENTS = ["prompt", "slow", "slow_partner"]
 const FIRST_UNDAMPED = 90                    # F#6: Yamaha C5, no dampers from here up
 const DB_FLOOR = -200.0
@@ -348,14 +348,14 @@ end
     excitation_db(T, key, vel) -> [S, P]
 
 `E` in dB of every mode of MIDI `key` struck at MIDI velocity `vel` (H3): linear in dB between
-the layers, held above the loudest, ``+ 40 \\log_{10}(v / v_1)`` below the quietest.
+the layers, held above the loudest, ``+ 0.36 (v - v_1)`` below the quietest (T-050 D1).
 """
 function excitation_db(T::PianoTables, key, vel)
     i = key - FIRST_KEY + 1
     E = T.excite_db
     lv = T.layer_vel
     if vel <= lv[1]
-        return E[1, i, :, :] .+ BELOW_FIRST_DB_PER_DECADE * log10(max(vel, 1e-3) / lv[1])
+        return E[1, i, :, :] .+ BELOW_FIRST_DB_PER_VELOCITY * (max(vel, 0.0) - lv[1])
     elseif vel >= lv[end]
         return E[end, i, :, :]
     end
@@ -578,7 +578,7 @@ function joint_theta(T::PianoTables, C::Curves, key, vel, t_on; fs = T.fs_ref, m
 end
 
 # ---------------------------------------------------------------------------------------
-# Export (H6): tensors of the model directory, format_version 2 (T-042)
+# Export (H6): tensors of the model directory, format_version 3 (T-042, T-050)
 
 """
     piano_tensors(T, C) -> Dict of tensors
@@ -626,20 +626,20 @@ end
 """
     piano_manifest(T; name, model_version, channel_names, license, sources, fit, golden = nothing)
 
-The manifest of a v2 piano model file (T-015, `InstrumentsTraining.PianoModelFile`) for the
+The manifest of a v3 piano model file (T-015, `InstrumentsTraining.PianoModelFile`) for the
 tables `T`; `golden` is the `[golden]` table when a golden file is written.
 """
 function piano_manifest(T::PianoTables; name, model_version, channel_names, license, sources, fit,
         golden = nothing, damper = Dict("placeholder" => true, "damped_t60_s" => DAMPED_T60))
     m = Dict{String,Any}(
-        "format" => "piano-modal", "format_version" => 2, "model" => "measured-modal",
+        "format" => "piano-modal", "format_version" => 3, "model" => "measured-modal",
         "name" => name, "model_version" => model_version, "units" => "SI",
         "reference_rate_hz" => round(Int, T.fs_ref),
         "keys" => Dict("first_midi" => FIRST_KEY, "count" => NKEYS),
         "max_strings" => NCOMP, "polarisations" => 1, "max_partials" => pmax(T),
         "velocity_layers" => length(T.layer_vel),
         "channels" => nchannels(T), "channel_names" => channel_names, "components" => COMPONENTS,
-        "excitation" => Dict("kind" => "hann_contact", "below_first_layer_db_per_decade" => BELOW_FIRST_DB_PER_DECADE),
+        "excitation" => Dict("kind" => "hann_contact", "below_first_layer_db_per_velocity" => BELOW_FIRST_DB_PER_VELOCITY),
         "output" => Dict("kind" => "re_complex_gain"),
         "damper" => damper,
         "license" => license, "sources" => sources, "fit" => fit)

@@ -226,3 +226,15 @@ note's first sample as a share of its peak); `step_impulse`, `step_contact`, `st
 (the largest sample-to-sample step from silence to the end of the contact time against the
 largest after it, to 300 ms; the recording's from its onset).
 
+
+## T-050 — the attack level of all 16 layers (t050_layers.csv)
+
+`t050_layers.jl measure` (needs the samples, ~1 min) writes `t050_layers.csv`: per sampled key from
+C2 to C7 (`note`, MIDI `key`) and layer 1–16, the attack level `level_db` in T-048's feature (the
+power in the key's harmonic bands 1–6 below 5 kHz, Hann window 10–110 ms after the onset, both
+channels averaged; dB, arbitrary reference). `t050_layers.jl fit` prints the table relative to v4 and
+writes `t050_below_first.toml`: the slope of the model's level below its first layer (MIDI 40),
+fitted through v4 on v1–v3 (velocities 13.5, 30.5, 35.5, the middles of their SFZ ranges), as
+`below_first_layer_db_per_velocity` (the law of model format v3; 0.36 dB per step, RMS 1.94 dB) and,
+for comparison, per decade (20.5 dB, RMS 2.28 dB; the guessed 40 dB/decade it replaces: RMS 5.95 dB).
+`t050_plot.py` draws `t050_layers.png`.

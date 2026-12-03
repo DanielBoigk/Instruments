@@ -36,7 +36,7 @@ fn partial(frequency: f64) -> PianoEngine {
     let mut engine = PianoEngine::from_model(PianoModel {
         keys,
         layers: vec![127.0],
-        below_first_db_per_decade: 20.0,
+        below_first_db_per_velocity: 0.5,
         log10_b: None,
     });
     engine.prepare(RATE, 512);
@@ -254,9 +254,9 @@ fn segmented_host_block_keeps_the_same_coefficients_until_the_next_block() {
 #[test]
 fn worker_applies_the_last_request_and_coalesces_a_burst() {
     let mut engine = PianoEngine::new(
-        &PianoModelV2::load(
+        &PianoModelV3::load(
             &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../models/piano/salamander-c5/2026-12-02"),
+                .join("../../models/piano/salamander-c5/2026-12-03"),
         )
         .unwrap(),
     )

@@ -113,4 +113,62 @@ header(fmt, ntrk, div) = vcat(Vector{UInt8}("MThd"), UInt8[0, 0, 0, 6, 0, fmt, 0
         @test sort(abs.(f.resid))[n ÷ 2] < 0.6
         @test_throws DimensionMismatch fit_gamma((i, v) -> model(v), u, D[1:10], (year, oct))
     end
+
+    @testset "shape_velocity: identity at the defaults, the hardest touch saturates" begin
+        @test shape_velocity(64, 1.0, 127.0) ≈ 64
+        @test shape_velocity(127, 2.0, 127.0) ≈ 127
+        @test shape_velocity(104, 2.0, 104.0) ≈ 127
+        @test shape_velocity(120, 2.0, 104.0) ≈ 127                  # held above H
+        @test shape_velocity(52, 2.0, 104.0) ≈ 127 / 4
+        v = [shape_velocity(u, 1.7, 99.0) for u in 1:127]
+        @test issorted(v)
+    end
+
+    @testset "fit_curve recovers a known γ and hardest touch under offsets and noise" begin
+        rng = Xoshiro(11)
+        n = 3000
+        γtrue, Htrue = 1.9, 104.0
+        u = rand(rng, 10:120, n)
+        g1 = rand(rng, 1:8, n)
+        go = 4 .* randn(rng, 8); go[1] = 0
+        model(v) = v < 40 ? 0.36 * (v - 40) : 25log10(v / 40)
+        D = [model(shape_velocity(u[i], γtrue, Htrue)) - go[g1[i]] + 0.3randn(rng) for i in 1:n]
+        f = fit_curve((i, v) -> model(v), u, D, (g1,))
+        @test f.H ≈ Htrue atol = 1.5
+        @test f.γ ≈ γtrue rtol = 0.05
+        @test sort(abs.(f.resid))[n ÷ 2] < 0.4
+        # with H = 127 the curve is fit_gamma's
+        f1 = fit_gamma((i, v) -> model(v), u, D, (g1,))
+        @test f.loss <= f1.loss
+    end
+
+    @testset "the fits stay within the plugin's exponents (γ ∈ [1/4, 4], c ∈ ±100 %)" begin
+        rng = Xoshiro(3)
+        n = 400
+        u = rand(rng, 10:120, n)
+        g = rand(rng, 1:3, n)
+        model(v) = 25log10(v / 40)
+        for γtrue in (4.8, 0.21)
+            D = [model(shape_velocity(u[i], γtrue, 127.0)) for i in 1:n]
+            f = fit_gamma((i, v) -> model(v), u, D, (g,))
+            @test 1 / 4 - 1e-9 <= f.γ <= 4 + 1e-9
+            @test -1 - 1e-9 <= curve_c(f.γ) <= 1 + 1e-9
+            fc = fit_curve((i, v) -> model(v), u, D, (g,); Hs = 96:16:128)
+            @test 1 / 4 - 1e-9 <= fc.γ <= 4 + 1e-9
+        end
+    end
+
+    @testset "fit_below_first: both laws through the first layer" begin
+        first = 40.0
+        vel = repeat([13.5, 30.5, 35.5], 5)
+        rel = 0.36 .* (vel .- first)
+        f = fit_below_first(vel, rel, first)
+        @test f.per_velocity ≈ 0.36
+        @test f.rms_velocity < 1e-12
+        @test f.rms_decade > 0.1
+        rel2 = 20 .* log10.(vel ./ first)
+        f2 = fit_below_first(vel, rel2, first)
+        @test f2.per_decade ≈ 20
+        @test f2.rms_decade < 1e-12
+    end
 end

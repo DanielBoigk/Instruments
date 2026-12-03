@@ -3,9 +3,9 @@ title: "Piano model file — the contract between the Julia fit and the Rust eng
 ---
 # Piano model file — the contract between the Julia fit and the Rust engine
 
-The piano's instance of the general model file of [[model-pipeline|Model pipeline]] ([[adr-0003-julia-trains-rust-infers-via-safetensors|ADR-0003]]). Julia writes it ([[piano-12-fitting-to-recordings|Piano 12]]); Rust reads and validates it ([[piano-13-real-time-implementation|Piano 13]]). Anything not in this file is not part of the model. The current format is **v2**: the stage-1 *measured modal* model of [[t-007-modal-reference-piano|T-007]] in the layout of v1 ([[t-015-piano-model-file-v1|T-015]]), with the hammer contact of [[t-042-hammer-contact-onset|T-042]] replacing v1's impulse excitation (v1 made every note click).
+The piano's instance of the general model file of [[model-pipeline|Model pipeline]] ([[adr-0003-julia-trains-rust-infers-via-safetensors|ADR-0003]]). Julia writes it ([[piano-12-fitting-to-recordings|Piano 12]]); Rust reads and validates it ([[piano-13-real-time-implementation|Piano 13]]). Anything not in this file is not part of the model. The current format is **v3**: the stage-1 *measured modal* model of [[t-007-modal-reference-piano|T-007]] in the layout of v1 ([[t-015-piano-model-file-v1|T-015]]), with the hammer contact of [[t-042-hammer-contact-onset|T-042]] replacing v1's impulse excitation (v1 made every note click), and since [[t-050-shaped-velocity-response|T-050]] a level below the first layer that is linear in velocity, fitted on Salamander's soft layers (v2 had a guessed 40 dB per decade).
 
-**Code:** writer and validator `InstrumentsTraining.PianoModelFile` (`write_piano_model`, `validate_piano_model`; `training/src/PianoModelFile.jl`, v2 only); reader `instruments-model-format` (`crates/model-format`: `piano::PianoModelV2`, `piano::PianoGolden`; v2 only). Both apply the checks under *Validation*; keep the two lists equal. The engine: `instruments_dsp::PianoEngine` ([[t-008-rust-engine-stage-1|T-008]], the contact: [[t-042-hammer-contact-onset|T-042]]), checked against the golden vectors. The model: `models/piano/salamander-c5/2026-12-02/` (v2, T-042; the v1 model `2026-12-01-r2/` is in Git history); a committed model directory never changes, a new fit gets a new directory.
+**Code:** writer and validator `InstrumentsTraining.PianoModelFile` (`write_piano_model`, `validate_piano_model`; `training/src/PianoModelFile.jl`, v3 only); reader `instruments-model-format` (`crates/model-format`: `piano::PianoModelV3`, `piano::PianoGolden`; v3 only). Both apply the checks under *Validation*; keep the two lists equal. The engine: `instruments_dsp::PianoEngine` ([[t-008-rust-engine-stage-1|T-008]], the contact: [[t-042-hammer-contact-onset|T-042]]), checked against the golden vectors. The model: `models/piano/salamander-c5/2026-12-03/` (v3, T-050; its tables are byte-identical to the v2 model `2026-12-02/`, which with the v1 model `2026-12-01-r2/` is in Git history); a committed model directory never changes, a new fit gets a new directory.
 
 ## Layout
 
@@ -18,16 +18,16 @@ models/piano/<name>/<version>/
   ATTRIBUTION.md        sources and credits
 ```
 
-## Format v2: the measured modal model with hammer contact
+## Format v3: the measured modal model with hammer contact
 
-v2 = v1 plus the hammer contact: `excitation.kind = "hann_contact"` and the table `key.contact_s`. Everything else means what it meant in v1.
+v2 = v1 plus the hammer contact: `excitation.kind = "hann_contact"` and the table `key.contact_s`. v3 = v2 with `excitation.below_first_layer_db_per_velocity` in place of `below_first_layer_db_per_decade` (T-050 D1). Everything else means what it meant in v1.
 
 Each key has S "strings" that are the **fitted components** of each partial (T-007 H2: `prompt` at $f_n$, `slow` at $f_n$, `slow_partner` at $f_n + f_b$), Q = 1 polarisation. A note-on adds a real **excitation** $10^{E/20}$ to each mode's complex state $z$; the mode rings at its frequency and decay; channel $c$ hears $\operatorname{Re}(G_c z)$. Hammer, mode shapes, bridge and radiation are all folded into $E$ and $G_c$ (T-007 H1).
 
 **Mechanisms fixed by the format** (the manifest carries only their parameters):
 
 - **Resonator:** per sample, in delta form, $z \mathrel{+}= (e^{(-\sigma + 2\pi i f)/f_s} - 1)\,z$, with $\sigma$ = `partial.decay`, or `partial.damped_decay` while damped.
-- **Excitation** (`[excitation] kind = "hann_contact"`, T-042): $E$ from `partial.excite_db`, linear in dB in MIDI velocity between `velocity.layers`, held above the last layer, $E_1 + s\log_{10}(\text{vel}/v_1)$ below the first ($s$ = `below_first_layer_db_per_decade`, 40). The amplitude $a = 10^{E/20}$ is added to a second, **pending** state $u$ of each mode, not to $z$; the note-on starts the key's **contact** of $L = T_c f_s$ samples, $T_c$ from `key.contact_s` (linear in MIDI velocity between the layers, held outside). Per sample, after the output and the update of $z$ and $u$ (both with the mode's current coefficient, free or damped): during contact step $k$ (0 after the note-on's own sample), $r_k = 1 - C(1 - \tfrac{k+1}{L}) / C(1 - \tfrac{k}{L})$ with $C(x) = x - \sin(2\pi x)/(2\pi)$ (the running integral of a Hann pulse; $r = 1$ at the last step, $k + 1 \ge L$), then $z \mathrel{+}= r_k u$, $u \mathrel{-}= r_k u$; after contact $u = 0$. A single strike's mode is therefore $a\,p^n\,C(n/L)$: it rises to exactly the amplitude and phase an impulse gives, and from the end of contact on the output equals v1's. A **re-strike** adds to $u$ and restarts the contact (what is still pending follows the new pulse); a struck mode keeps what $z$ holds.
+- **Excitation** (`[excitation] kind = "hann_contact"`, T-042): $E$ from `partial.excite_db`, linear in dB in MIDI velocity between `velocity.layers`, held above the last layer, $E_1 + r\,(\text{vel} - v_1)$ below the first ($r$ = `below_first_layer_db_per_velocity` ≥ 0, 0.36 dB per MIDI step, the fit 0.3598 rounded, on Salamander's layers v1–v3 by T-050: RMS 1.9 dB over 21 keys, where v2's guessed 40 dB/decade missed by 6 dB). The amplitude $a = 10^{E/20}$ is added to a second, **pending** state $u$ of each mode, not to $z$; the note-on starts the key's **contact** of $L = T_c f_s$ samples, $T_c$ from `key.contact_s` (linear in MIDI velocity between the layers, held outside). Per sample, after the output and the update of $z$ and $u$ (both with the mode's current coefficient, free or damped): during contact step $k$ (0 after the note-on's own sample), $r_k = 1 - C(1 - \tfrac{k+1}{L}) / C(1 - \tfrac{k}{L})$ with $C(x) = x - \sin(2\pi x)/(2\pi)$ (the running integral of a Hann pulse; $r = 1$ at the last step, $k + 1 \ge L$), then $z \mathrel{+}= r_k u$, $u \mathrel{-}= r_k u$; after contact $u = 0$. A single strike's mode is therefore $a\,p^n\,C(n/L)$: it rises to exactly the amplitude and phase an impulse gives, and from the end of contact on the output equals v1's. A **re-strike** adds to $u$ and restarts the contact (what is still pending follows the new pulse); a struck mode keeps what $z$ holds.
 - **Output** (`[output] kind = "re_complex_gain"`): channel $c$ = $\sum_\text{modes} \operatorname{Re}(G_c z)$, $G_c$ = `partial.out_gain[c, …, 0] + i·[…, 1]`.
 - **Damper:** a key's modes decay at `partial.damped_decay` while the key has a damper (`has_damper = 1`), is not held and the sustain pedal is up, and at `partial.decay` otherwise; the state is re-evaluated at every event.
 
@@ -37,10 +37,10 @@ Unknown fields are refused, so a typo cannot pass silently. Values of the Salama
 
 ```toml
 format = "piano-modal"
-format_version = 2                  # bump on any change that alters meaning or shapes
+format_version = 3                  # bump on any change that alters meaning or shapes
 model = "measured-modal"            # a later version adds "physical"
 name = "salamander-c5"
-model_version = "2026-12-02"        # date of the fit, -rN for a revision of that date
+model_version = "2026-12-03"        # date of the fit, -rN for a revision of that date
 units = "SI"                        # Hz, 1/s, s
 reference_rate_hz = 48000           # all frequencies are below its Nyquist
 keys = { first_midi = 21, count = 88 }
@@ -55,7 +55,7 @@ license = "CC-BY-4.0"               # ADR-0007: most restrictive source
 
 [excitation]
 kind = "hann_contact"               # v1: "impulse"
-below_first_layer_db_per_decade = 40.0
+below_first_layer_db_per_velocity = 0.36
 
 [output]
 kind = "re_complex_gain"
@@ -116,7 +116,7 @@ An event stream and the expected output of the Julia reference ([[t-007-modal-re
 
 A model that fails any check is refused with an error, never half-loaded:
 
-- **Structure:** `format`, `format_version = 2` (v1 is refused, naming the version), `model`; all manifest fields present with the right types, no unknown ones; K = 88 from MIDI 21; dimensions positive; `channel_names` and `components` one per channel and string; `excitation.kind`, `output.kind` as above; `license` and `sources` (ADR-0007); every table present with its dtype and the shape the dimensions give, no other tensor than `curve.*` pairs (equal length ≥ 2, knots strictly increasing, finite); the manifest's `[tensors]` equal to the file's header; `[golden]` present exactly when the golden file is.
+- **Structure:** `format`, `format_version = 3` (v1 and v2 are refused, naming the version), `model`; all manifest fields present with the right types, no unknown ones; K = 88 from MIDI 21; dimensions positive; `channel_names` and `components` one per channel and string; `excitation.kind`, `output.kind` as above; `below_first_layer_db_per_velocity` finite and ≥ 0; `license` and `sources` (ADR-0007); every table present with its dtype and the shape the dimensions give, no other tensor than `curve.*` pairs (equal length ≥ 2, knots strictly increasing, finite); the manifest's `[tensors]` equal to the file's header; `[golden]` present exactly when the golden file is.
 - **Values:** `has_damper` ∈ {0, 1}; 1 ≤ `n_partials` ≤ P; for valid partials 0 < `freq_hz` < `reference_rate_hz`/2, `decay` > 0 and finite, `damped_decay` ≥ `decay` and finite, `excite_db` and `out_gain` finite; invalid partials zero; `velocity.layers` as above; every `key.contact_s` finite and in (0, 0.01] s.
 - **Golden:** the five tensors with their dtypes and no others, equal event counts, events in time order and inside the output, kinds 1–4, note keys on the keyboard, note-on velocities in (0, 127], output finite with shape [N, C].
 

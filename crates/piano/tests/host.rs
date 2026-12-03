@@ -267,11 +267,12 @@ fn recompute_parameters_have_stable_host_metadata() {
     let (_entry, mut plugin) = load();
     let handle = plugin.plugin_handle();
     let params = handle.get_extension::<PluginParams>().unwrap();
-    assert_eq!(params.count(&handle), 8);
+    assert_eq!(params.count(&handle), 9);
     let mut info = ParamInfoBuffer::new();
     for (index, id, name, min, max, default) in [
         (1, 2, b"String sustain".as_slice(), 0.25, 4.0, 1.0),
         (2, 3, b"A4".as_slice(), 415.0, 466.0, 440.0),
+        (8, 9, b"Hardest touch".as_slice(), 64.0, 127.0, 127.0), // T-050
     ] {
         let info = params.get_info(&handle, index, &mut info).unwrap();
         assert_eq!(info.id, ClapId::new(id));
@@ -294,6 +295,31 @@ fn automated_note(id: u32, value: f64, key: u16) -> Vec<f32> {
     let samples = run(&mut processor, &EventBuffer::new(), blocks(1.0)).0;
     plugin.deactivate(processor.stop_processing());
     samples
+}
+
+fn struck_after(id: u32, value: f64, velocity: f64, key: u16) -> Vec<f32> {
+    let (_entry, mut plugin) = load();
+    let processor = plugin.activate(|_, _| HostAudio, config(48_000.0)).unwrap();
+    let mut processor = processor.start_processing().unwrap();
+    run(&mut processor, &parameter(id, value), 1);
+    let samples = run(&mut processor, &note_on(key, velocity), blocks(0.3)).0;
+    plugin.deactivate(processor.stop_processing());
+    samples
+}
+
+/// T-050 D2: a lower *Hardest touch* (id 9) makes the same input velocity strike harder; at
+/// input velocity ≥ H the strike is the loudest.
+#[test]
+fn hardest_touch_strikes_a_soft_note_harder() {
+    let default = rms(&struck_after(9, 127.0, 0.4, 60));
+    let compressed = rms(&struck_after(9, 64.0, 0.4, 60));
+    assert!(compressed > 1.5 * default, "{compressed} vs {default}");
+    let loudest = rms(&struck_after(9, 127.0, 1.0, 60));
+    let saturated = rms(&struck_after(9, 64.0, 0.6, 60));
+    assert!(
+        (saturated / loudest - 1.0).abs() < 1e-3,
+        "{saturated} vs {loudest}"
+    );
 }
 
 #[test]
@@ -810,7 +836,14 @@ fn new_parameters_round_trip_through_state_and_preset() {
     let state = handle.get_extension::<PluginState>().unwrap();
     let presets = handle.get_extension::<PluginPresetLoad>().unwrap();
     let snapshot = Snapshot {
-        params: vec![(4, -30.0), (5, 0.8), (6, 125.0), (7, 2.7), (8, 5.6)],
+        params: vec![
+            (4, -30.0),
+            (5, 0.8),
+            (6, 125.0),
+            (7, 2.7),
+            (8, 5.6),
+            (9, 70.0),
+        ],
         model: None,
         theme: instruments_params::Theme::System,
     };
@@ -835,7 +868,14 @@ fn new_parameters_round_trip_through_state_and_preset() {
     let loaded = presets.load_from_location(&handle, Location::File { path: &clap_path }, None);
     std::fs::remove_file(path).unwrap();
     loaded.unwrap();
-    for (id, value) in [(4, -30.0), (5, 1.0), (6, 125.0), (7, 3.0), (8, 6.0)] {
+    for (id, value) in [
+        (4, -30.0),
+        (5, 1.0),
+        (6, 125.0),
+        (7, 3.0),
+        (8, 6.0),
+        (9, 70.0),
+    ] {
         assert_eq!(params.get_value(&handle, ClapId::new(id)), Some(value));
     }
 }
@@ -896,6 +936,16 @@ fn maestro_velocity_preset_loads_from_file() {
         (-100.0..=100.0).contains(&curve),
         "Velocity curve {curve} out of range"
     );
+    // T-050: the preset also holds the Hardest touch
+    let &(_, hardest) = snapshot
+        .params
+        .iter()
+        .find(|(id, _)| *id == 9)
+        .expect("the preset holds Hardest touch (id 9)");
+    assert!(
+        (64.0..=127.0).contains(&hardest),
+        "Hardest touch {hardest} out of range"
+    );
 
     let (_entry, mut plugin) = load();
     let handle = plugin.plugin_handle();
@@ -908,5 +958,9 @@ fn maestro_velocity_preset_loads_from_file() {
     assert_eq!(
         params.get_value(&handle, ClapId::new(4)),
         Some(f64::from(curve))
+    );
+    assert_eq!(
+        params.get_value(&handle, ClapId::new(9)),
+        Some(f64::from(hardest))
     );
 }

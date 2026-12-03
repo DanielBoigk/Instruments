@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use instruments_model_format::piano::{EventKind, PianoGolden, PianoModelV2};
+use instruments_model_format::piano::{EventKind, PianoGolden, PianoModelV3};
 use instruments_model_format::{Error, Result};
 use safetensors::Dtype;
 use safetensors::tensor::TensorView;
@@ -67,7 +67,7 @@ struct Fixture {
 
 const MANIFEST: &str = r#"
 format = "piano-modal"
-format_version = 2
+format_version = 3
 model = "measured-modal"
 name = "small"
 model_version = "2026-12-01"
@@ -86,7 +86,7 @@ first_midi = 21
 count = 88
 [excitation]
 kind = "hann_contact"
-below_first_layer_db_per_decade = 40.0
+below_first_layer_db_per_velocity = 0.36
 [output]
 kind = "re_complex_gain"
 [damper]
@@ -208,8 +208,8 @@ impl Fixture {
         toml::to_string(&m).unwrap()
     }
 
-    fn model(&self) -> Result<PianoModelV2> {
-        PianoModelV2::from_bytes(&self.manifest_text(), &serialize(&self.model))
+    fn model(&self) -> Result<PianoModelV3> {
+        PianoModelV3::from_bytes(&self.manifest_text(), &serialize(&self.model))
     }
 
     fn golden(&self) -> Result<PianoGolden> {
@@ -250,8 +250,8 @@ fn small_model_loads() {
     assert_eq!(m.contact_s().shape(), &[V, K]);
     assert_eq!(m.contact_s().at(&[1, 0]), 0.004);
     assert_eq!(m.curves()["cents_et"].knots.len(), K);
-    assert_eq!(PianoModelV2::key_index(21), Some(0));
-    assert_eq!(PianoModelV2::key_index(109), None);
+    assert_eq!(PianoModelV3::key_index(21), Some(0));
+    assert_eq!(PianoModelV3::key_index(109), None);
     let g = fx.golden().unwrap();
     assert_eq!(g.events().len(), 4);
     assert_eq!(g.events()[1].kind, EventKind::NoteOn);
@@ -295,6 +295,17 @@ const BROKEN: &[(&str, bool, Mutation)] = &[
     }),
     ("version 1", false, |f| {
         f.manifest.insert("format_version".into(), 1.into());
+    }),
+    ("version 2", false, |f| {
+        f.manifest.insert("format_version".into(), 2.into());
+    }),
+    ("negative slope below the first layer", false, |f| {
+        f.manifest["excitation"]["below_first_layer_db_per_velocity"] = (-0.1).into();
+    }),
+    ("old slope field", true, |f| {
+        let e = f.manifest["excitation"].as_table_mut().unwrap();
+        e.remove("below_first_layer_db_per_velocity");
+        e.insert("below_first_layer_db_per_decade".into(), 40.0.into());
     }),
     ("impulse excitation", false, |f| {
         f.manifest["excitation"]
@@ -442,8 +453,14 @@ const EXPECT: &[(&str, &str)] = &[
     ),
     ("manifest/header mismatch", "[tensors] table"),
     ("wrong format", "format must be"),
-    ("wrong version", "format_version must be 2"),
-    ("version 1", "format_version must be 2"),
+    ("wrong version", "format_version must be 3"),
+    ("version 1", "format_version must be 3"),
+    ("version 2", "format_version must be 3"),
+    (
+        "negative slope below the first layer",
+        "below_first_layer_db_per_velocity must be finite and >= 0",
+    ),
+    ("old slope field", "below_first_layer_db_per_decade"),
     (
         "impulse excitation",
         "excitation.kind must be \"hann_contact\"",
@@ -553,19 +570,19 @@ fn malformed_safetensors_is_refused() {
     let mut bytes = serialize(&fx.model);
     bytes.truncate(bytes.len() - 1);
     assert!(matches!(
-        PianoModelV2::from_bytes(&fx.manifest_text(), &bytes),
+        PianoModelV3::from_bytes(&fx.manifest_text(), &bytes),
         Err(Error::SafeTensors { .. })
     ));
 }
 
 fn salamander() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models/piano/salamander-c5/2026-12-02")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models/piano/salamander-c5/2026-12-03")
 }
 
 #[test]
 fn committed_salamander_model_loads() {
     let dir = salamander();
-    let m = PianoModelV2::load(&dir).unwrap();
+    let m = PianoModelV3::load(&dir).unwrap();
     let man = m.manifest();
     assert_eq!(
         (man.name.as_str(), man.max_strings, man.polarisations),
@@ -615,7 +632,7 @@ fn committed_salamander_model_loads() {
 #[test]
 fn missing_directory_is_an_io_error() {
     assert!(matches!(
-        PianoModelV2::load(&salamander().join("nope")),
+        PianoModelV3::load(&salamander().join("nope")),
         Err(Error::Io { .. })
     ));
 }

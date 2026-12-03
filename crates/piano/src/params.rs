@@ -29,7 +29,8 @@ const TUNING: usize = 4;
 const STRETCH: usize = 5;
 const TEMPERAMENT: usize = 6;
 const ROOT: usize = 7;
-pub const PARAM_COUNT: usize = 8;
+pub const HARDEST_TOUCH: usize = 8;
+pub const PARAM_COUNT: usize = 9;
 
 // IDs are stable forever. Hosts store automation and state by id.
 const GAIN_ID: u32 = 1;
@@ -40,6 +41,7 @@ const TUNING_ID: u32 = 5;
 const STRETCH_ID: u32 = 6;
 const TEMPERAMENT_ID: u32 = 7;
 const ROOT_ID: u32 = 8;
+const HARDEST_TOUCH_ID: u32 = 9;
 const LEGACY_STATE: &[&[u32]] = &[&[GAIN_ID], &[GAIN_ID, SUSTAIN_ID, A4_ID]];
 
 const GAIN_MIN_DB: f32 = -60.0;
@@ -166,6 +168,23 @@ const DESCRIPTIONS: [ParamDesc; PARAM_COUNT] = [
         default: Settings::ROOT_DEFAULT as f32,
         scale: Scale::Linear,
         class: Class::Recompute,
+        decimals: 0,
+        automatable: true,
+    },
+    // T-050 D2: the input MIDI velocity that strikes as hard as the loudest key press; the input
+    // range below it is stretched to the full range (`audio::shape_velocity`). Appended so that
+    // index = id − 1 stays true; the editor shows it beside the Velocity curve (same group).
+    ParamDesc {
+        id: HARDEST_TOUCH_ID,
+        name: "Hardest touch",
+        group: "Hammer",
+        unit: "",
+        labels: &[],
+        min: 64.0,
+        max: 127.0,
+        default: 127.0,
+        scale: Scale::Linear,
+        class: Class::AtStrike,
         decimals: 0,
         automatable: true,
     },

@@ -1,0 +1,6 @@
+# T-050 (D1): the law below the model's first layer, fitted on Salamander v1–v3 (CC BY 4.0)
+below_first_layer_db_per_velocity = 0.3598
+rms_db = 1.943
+db_per_decade_alternative = 20.54
+rms_db_per_decade_alternative = 2.284
+keys = 21

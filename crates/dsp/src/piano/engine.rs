@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use instruments_model_format::piano::{KEYS, PianoModelV2};
+use instruments_model_format::piano::{KEYS, PianoModelV3};
 
 use super::coeffs::{CoeffSet, Settings};
 use super::contact;
@@ -86,7 +86,7 @@ impl Drop for PianoEngine {
 
 impl PianoEngine {
     /// Copies the model into the engine's layout and prepares it for 48 kHz. Allocates.
-    pub fn new(model: &PianoModelV2) -> Result<Self, ModelError> {
+    pub fn new(model: &PianoModelV3) -> Result<Self, ModelError> {
         Ok(Self::from_model(PianoModel::new(model)?))
     }
 
@@ -229,7 +229,7 @@ impl PianoEngine {
     }
 
     fn key_index(key: u8) -> Option<usize> {
-        PianoModelV2::key_index(key)
+        PianoModelV3::key_index(key)
     }
 
     fn note_on(&mut self, k: usize, midi_velocity: f64) {

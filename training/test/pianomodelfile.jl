@@ -1,4 +1,4 @@
-# Tests of the v2 piano model file (T-015, T-042, InstrumentsTraining.PianoModelFile): a small valid
+# Tests of the v3 piano model file (T-015, T-042, T-050, InstrumentsTraining.PianoModelFile): a small valid
 # model round-trips; every validation rule refuses one broken fixture and writes nothing.
 using InstrumentsTraining.PianoModelFile
 using InstrumentsTraining: write_model, read_model
@@ -26,12 +26,12 @@ function small_piano()
         "key.contact_s" => Float32[0.0015 - 0.000005k + 0.0002v for v in 1:V_, k in 1:K_],
         "curve.cents_et.knots" => Float32.(21:108), "curve.cents_et.values" => zeros(Float32, 88))
     m = Dict{String,Any}(
-        "format" => "piano-modal", "format_version" => 2, "model" => "measured-modal",
+        "format" => "piano-modal", "format_version" => 3, "model" => "measured-modal",
         "name" => "small", "model_version" => "2026-12-01", "units" => "SI", "reference_rate_hz" => 48000,
         "keys" => Dict("first_midi" => 21, "count" => 88), "max_strings" => S_, "polarisations" => Q_,
         "max_partials" => P_, "velocity_layers" => V_, "channels" => C_, "channel_names" => ["l", "r"],
         "components" => ["prompt", "slow", "slow_partner"],
-        "excitation" => Dict("kind" => "hann_contact", "below_first_layer_db_per_decade" => 40.0),
+        "excitation" => Dict("kind" => "hann_contact", "below_first_layer_db_per_velocity" => 0.36),
         "output" => Dict("kind" => "re_complex_gain"),
         "damper" => Dict("placeholder" => true, "damped_t60_s" => 0.3),
         "license" => "CC-BY-4.0", "sources" => [Dict("name" => "test", "license" => "CC0-1.0")],
@@ -58,8 +58,11 @@ const BROKEN = [
     ("unexpected tensor", "unexpected tensor `partial.extra`", (t, m, g) -> t["partial.extra"] = zeros(Float32, 3)),
     ("curve without values", "curve `cents_et` needs both", (t, m, g) -> delete!(t, "curve.cents_et.values")),
     ("wrong format", "format must be", (t, m, g) -> m["format"] = "piano"),
-    ("wrong version", "format_version must be 2", (t, m, g) -> m["format_version"] = 0),
-    ("version 1 (impulse)", "format_version must be 2", (t, m, g) -> m["format_version"] = 1),
+    ("wrong version", "format_version must be 3", (t, m, g) -> m["format_version"] = 0),
+    ("version 1 (impulse)", "format_version must be 3", (t, m, g) -> m["format_version"] = 1),
+    ("version 2 (per-decade slope)", "format_version must be 3", (t, m, g) -> m["format_version"] = 2),
+    ("negative slope below the first layer", "below_first_layer_db_per_velocity", (t, m, g) -> m["excitation"]["below_first_layer_db_per_velocity"] = -0.1),
+    ("old slope field", "excitation", (t, m, g) -> (delete!(m["excitation"], "below_first_layer_db_per_velocity"); m["excitation"]["below_first_layer_db_per_decade"] = 40.0)),
     ("impulse excitation", "excitation.kind must be \"hann_contact\"", (t, m, g) -> m["excitation"]["kind"] = "impulse"),
     ("no contact table", "missing tensor `key.contact_s`", (t, m, g) -> delete!(t, "key.contact_s")),
     ("contact shape", "`key.contact_s` has shape [88, 2]", (t, m, g) -> t["key.contact_s"] = zeros(Float32, 88, 2)),
@@ -94,13 +97,13 @@ const BROKEN = [
     ("golden without table", "without a [golden] table", (t, m, g) -> delete!(m, "golden")),
 ]
 
-@testset "PianoModelFile v2" begin
+@testset "PianoModelFile v3" begin
     t, m, g = small_piano()
     @testset "valid model round-trips" begin
         mktempdir() do dir
             write_piano_model(dir; tensors = t, manifest = m, golden = g)
             r = validate_piano_model(dir)
-            @test r.manifest["format_version"] == 2
+            @test r.manifest["format_version"] == 3
             @test r.manifest["tensors"]["partial.out_gain"]["shape"] == [C_, K_, S_, Q_, P_, 2]
             for (k, v) in t
                 @test r.tensors[k] == v && eltype(r.tensors[k]) == eltype(v)

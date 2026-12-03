@@ -116,7 +116,9 @@ onset_sample(θ) = round(Int, ReferencePiano.onset_s(θ) * 48000)
                                                           2 .* log10.(abs.(Tc.out_gain[:, 60-20, :, :]))) ./ 3)
         @test angle.(Tc.out_gain[:, 59-20, :, :]) ≈ angle.(Tc.out_gain[:, 60-20, :, :])
         @test excitation_db(T, 60, (LVEL[2] + LVEL[3]) / 2) ≈ (T.excite_db[2, 40, :, :] .+ T.excite_db[3, 40, :, :]) ./ 2
-        @test excitation_db(T, 60, 20.0) ≈ T.excite_db[1, 40, :, :] .+ 40log10(0.5)
+        @test excitation_db(T, 60, 20.0) ≈ T.excite_db[1, 40, :, :] .+ 0.36 * (20.0 - 40.0)   # T-050 D1: linear in velocity
+        @test excitation_db(T, 60, 0.0) ≈ T.excite_db[1, 40, :, :] .- 0.36 * 40.0
+        @test excitation_db(T, 60, 40.0) == T.excite_db[1, 40, :, :]
         @test excitation_db(T, 60, 127.0) == T.excite_db[4, 40, :, :]
         # keys beyond the sampled ones take the nearest
         @test T.excite_db[:, 21-20, :, :] ≈ e57
@@ -235,7 +237,8 @@ onset_sample(θ) = round(Int, ReferencePiano.onset_s(θ) * 48000)
                                            "block_sizes" => [1, 64, 513]))
         write_piano_model(dir; tensors = d, manifest = man, golden = golden_tensors(ev, y))
         r = validate_piano_model(dir)
-        @test r.manifest["format_version"] == 2
+        @test r.manifest["format_version"] == 3
+        @test r.manifest["excitation"]["below_first_layer_db_per_velocity"] == 0.36
         @test r.manifest["excitation"]["kind"] == "hann_contact"
         @test r.tensors["partial.out_gain"] == d["partial.out_gain"]
         @test r.golden["events.sample"] == UInt32[e.t for e in ev]

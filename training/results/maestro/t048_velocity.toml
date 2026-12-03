@@ -1,8 +1,14 @@
 # T-048: the Velocity curve fitted on MAESTRO v3.0.0 (CC BY-NC-SA 4.0, ADR-0007)
-gamma = 1.4260203592879237
-velocity_curve = -0.255997289640567
+gamma = 1.7803288724565483
+velocity_curve = -0.4160718843140192
 onsets = 1136
 pieces = 44
-rms_db = 3.6774818948114625
-rms_db_default_curve = 3.7895986616938475
-model = "salamander-c5/2026-12-02"
+rms_db = 3.565236118668296
+rms_db_default_curve = 3.7772325467457595
+model = "salamander-c5/2026-12-03"
+
+# T-050 D2: γ and the Hardest touch together
+curve_gamma = 2.379564917690524
+curve_velocity_curve = -0.6253489068358042
+hardest_touch = 85.30277383928714
+rms_db_curve = 3.4550188860156847

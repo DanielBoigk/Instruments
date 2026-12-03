@@ -153,7 +153,7 @@ fn editor_accepts_typed_values_and_resets_the_clicked_parameter() {
     let fields = rects_with_width(VALUE_WIDTH);
     let sliders = rects_with_width(SLIDER_WIDTH);
     assert_eq!(fields.len(), sliders.len());
-    assert_eq!(fields.len(), 5); // All continuous controls fit in the Play viewport.
+    assert_eq!(fields.len(), 6); // All continuous controls fit in the Play viewport.
     assert!(
         fields
             .iter()

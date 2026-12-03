@@ -28,7 +28,7 @@ use clack_extensions::preset_discovery::prelude::{
 use clack_extensions::state::{HostState, PluginState};
 use clack_plugin::entry::prelude::*;
 use clack_plugin::prelude::*;
-use instruments_model_format::piano::PianoModelV2;
+use instruments_model_format::piano::PianoModelV3;
 use instruments_params::Theme;
 
 pub use audio::PianoAudioProcessor;
@@ -103,7 +103,7 @@ pub struct PianoShared {
     theme: Arc<AtomicU8>,
     theme_dirty: Arc<AtomicBool>,
     /// The built-in model, parsed once per process.
-    model: &'static PianoModelV2,
+    model: &'static PianoModelV3,
 }
 
 impl PluginShared<'_> for PianoShared {}

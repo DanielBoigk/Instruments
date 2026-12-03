@@ -1,13 +1,13 @@
 use super::*;
 use crate::piano::coeffs::CoeffSet;
 use crate::piano::resonator::delta_coeff;
-use instruments_model_format::piano::PianoModelV2;
+use instruments_model_format::piano::PianoModelV3;
 use std::path::Path;
 
 fn salamander() -> PianoModel {
     let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/piano/salamander-c5/2026-12-02");
-    PianoModel::new(&PianoModelV2::load(&path).unwrap()).unwrap()
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/piano/salamander-c5/2026-12-03");
+    PianoModel::new(&PianoModelV3::load(&path).unwrap()).unwrap()
 }
 
 fn equal_frequency(key: usize) -> f64 {

@@ -6,11 +6,12 @@ format_version = 1
 [preset]
 name = "MAESTRO velocity"
 creator = "Instruments"
-description = "Velocity curve fitted so that Disklavier (MAESTRO) MIDI velocities give the recorded change of loudness. CC BY-NC-SA 4.0."
+description = "Velocity curve and Hardest touch fitted so that Disklavier (MAESTRO) MIDI velocities give the recorded change of loudness. CC BY-NC-SA 4.0."
 
 [model]
 name = "salamander-c5"
-version = "2026-12-02"
+version = "2026-12-03"
 
 [params]
-"4" = -25.6 # Velocity curve
+"4" = -62.5 # Velocity curve
+"9" = 85.3 # Hardest touch (T-050)

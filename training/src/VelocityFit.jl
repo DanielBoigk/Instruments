@@ -11,13 +11,17 @@ T-048: the *Velocity curve* calibrated on MAESTRO (decisions D1–D3 on the T-04
    scaled so that a sine of amplitude ``A`` gives ``A^2/2``.
 4. [`fit_gamma`](@ref): the exponent ``\\gamma`` of the curve ``v = 127 (u/127)^\\gamma`` and
    free offsets per group, minimising a Huber loss of ``M(v) - D - \\text{offsets}``.
+5. T-050: [`shape_velocity`](@ref) with the *Hardest touch* ``H``, [`fit_curve`](@ref) fitting
+   ``\\gamma`` and ``H`` together, and [`fit_below_first`](@ref), the model's law below its
+   first layer fitted on Salamander's soft layers.
 """
 module VelocityFit
 
 using FFTW: rfft
 using LinearAlgebra: qr, ColumnNorm
 
-export Note, read_smf, isolated, sounding_until, band_power, fit_gamma, curve_c, curve_gamma
+export Note, read_smf, isolated, sounding_until, band_power, fit_gamma, curve_c, curve_gamma,
+       shape_velocity, fit_curve, fit_below_first
 
 # ------------------------------------------------------------------------------- MIDI
 
@@ -251,7 +255,7 @@ function offsets(r0, groups, w)
 end
 
 """
-    fit_gamma(M, u, D, groups; δ = 2.0, γs = exp.(range(log(1/5), log(5); length = 401)))
+    fit_gamma(M, u, D, groups; δ = 2.0, γs = exp.(range(log(1/4), log(4); length = 401)), hardest = 127)
         -> (; γ, offsets, resid, loss)
 
 `u[i]` the input velocity (1–127) of observation `i`, `D[i]` its measured level (dB),
@@ -259,15 +263,17 @@ end
 tuple of vectors, each assigning every observation a group (e.g. recording year, octave).
 Finds ``\\gamma`` minimising the Huber loss (threshold `δ` dB, by IRLS) of
 ``M(i, 127 (u_i/127)^\\gamma) - D_i - \\sum_g o_g`` with free offsets: one per level of each
-grouping, the first level of every grouping after the first fixed at 0. Grid search over
+grouping, the first level of every grouping after the first fixed at 0. The default grid spans
+the plugin's exponents, ``4^{\\mp 1}`` (*Velocity curve* ±100 %). With `hardest = H`
+the curve is [`shape_velocity`](@ref)`(u, γ, H)`. Grid search over
 `γs`, then golden-section refinement between the grid neighbours. `offsets` maps
 `(grouping index, level)` to its offset; `resid` is per observation.
 """
-function fit_gamma(M, u, D, groups::Tuple; δ = 2.0, γs = exp.(range(log(1 / 5), log(5); length = 401)))
+function fit_gamma(M, u, D, groups::Tuple; δ = 2.0, γs = exp.(range(log(1 / 4), log(4); length = 401)), hardest = 127)
     n = length(u)
     length(D) == n && all(g -> length(g) == n, groups) || throw(DimensionMismatch("u, D and groups differ in length"))
     function solve(γ)
-        r0 = [M(i, 127 * (u[i] / 127)^γ) - D[i] for i in 1:n]
+        r0 = [M(i, shape_velocity(u[i], γ, hardest)) - D[i] for i in 1:n]
         w = ones(n)
         fit = nothing
         for _ in 1:20
@@ -292,6 +298,59 @@ function fit_gamma(M, u, D, groups::Tuple; δ = 2.0, γs = exp.(range(log(1 / 5)
     γ = exp((a + b) / 2)
     loss, r, off = solve(γ)
     return (; γ, offsets = off, resid = r, loss)
+end
+
+"""
+    shape_velocity(u, γ, H) -> v
+
+T-050 D2: the MIDI velocity the model plays for input velocity `u` (1–127):
+``v = 127 \\min(1, u/H)^\\gamma``. `H = 127` is T-018's curve ``127 (u/127)^\\gamma``; a smaller
+*Hardest touch* `H` reaches the loudest layer at `u = H`. The plugin's `shape_velocity` is the
+same on ``x = u/127``.
+"""
+shape_velocity(u, γ, H) = 127 * min(1.0, u / H)^γ
+
+"""
+    fit_curve(M, u, D, groups; Hs = 64:4:128, γs = exp.(range(log(1/4), log(4); length = 81)), kw...)
+        -> (; γ, H, offsets, resid, loss)
+
+[`fit_gamma`](@ref) for each *Hardest touch* in `Hs` (MIDI, a coarse grid), keeping the `H` of
+least loss, then refined between its grid neighbours by golden-section search (each `fit_gamma`
+refines `γ` the same way, so its grid `γs` is coarse too); `kw` go to `fit_gamma`. `H` is clamped to
+127 at most.
+"""
+function fit_curve(M, u, D, groups::Tuple; Hs = 64:4:128, γs = exp.(range(log(1 / 4), log(4); length = 81)), kw...)
+    Hs = min.(Hs, 127)
+    fits = [fit_gamma(M, u, D, groups; hardest = H, γs, kw...) for H in Hs]
+    j = argmin([f.loss for f in fits])
+    a, b = Float64(Hs[max(j - 1, 1)]), Float64(Hs[min(j + 1, end)])
+    best = (fits[j], Float64(Hs[j]))
+    φ = (sqrt(5) - 1) / 2
+    loss(H) = (f = fit_gamma(M, u, D, groups; hardest = H, γs, kw...); f.loss < best[1].loss && (best = (f, H)); f.loss)
+    for _ in 1:20
+        c, d = b - φ * (b - a), a + φ * (b - a)
+        loss(c) < loss(d) ? (b = d) : (a = c)
+    end
+    loss((a + b) / 2)
+    f, H = best
+    return (; f.γ, H, f.offsets, f.resid, f.loss)
+end
+
+"""
+    fit_below_first(vel, rel, first) -> (; per_decade, per_velocity, rms_decade, rms_velocity)
+
+T-050 D1: least-squares fits, through the first layer's level, of the two laws below it:
+``s \\log_{10}(v / v_1)`` (dB per decade, format v2) and ``r (v - v_1)`` (dB per MIDI velocity
+step, format v3). `vel` and `rel` are the soft layers' velocities and their levels (dB)
+relative to the first layer at velocity `first`.
+"""
+function fit_below_first(vel, rel, first)
+    a = log10.(vel ./ first)
+    b = vel .- first
+    s = sum(a .* rel) / sum(abs2, a)
+    r = sum(b .* rel) / sum(abs2, b)
+    rms(e) = sqrt(sum(abs2, e) / length(e))
+    return (per_decade = s, per_velocity = r, rms_decade = rms(rel .- s .* a), rms_velocity = rms(rel .- r .* b))
 end
 
 end # module

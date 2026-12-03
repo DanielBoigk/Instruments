@@ -1,8 +1,8 @@
-//! The engine's own copy of a v2 model: per key, the list of its modes with everything the
+//! The engine's own copy of a v3 model: per key, the list of its modes with everything the
 //! engine needs, independent of the sample rate. Built off the audio thread from
-//! `instruments_model_format::piano::PianoModelV2` (T-015), which has already validated it.
+//! `instruments_model_format::piano::PianoModelV3` (T-015), which has already validated it.
 
-use instruments_model_format::piano::{Curve, FIRST_MIDI, KEYS, PianoModelV2};
+use instruments_model_format::piano::{Curve, FIRST_MIDI, KEYS, PianoModelV3};
 
 /// Why a model cannot be played by this engine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,13 +61,13 @@ pub struct PianoModel {
     pub log10_b: Option<[f64; KEYS]>,
     /// MIDI velocity of each excitation layer, strictly increasing.
     pub layers: Vec<f64>,
-    /// Slope below the first layer, dB per decade of velocity.
-    pub below_first_db_per_decade: f64,
+    /// Slope below the first layer, dB per MIDI velocity step (format v3, T-050).
+    pub below_first_db_per_velocity: f64,
 }
 
 impl PianoModel {
-    /// Copies a validated v2 model into the engine's layout. Allocates.
-    pub fn new(m: &PianoModelV2) -> Result<Self, ModelError> {
+    /// Copies a validated v3 model into the engine's layout. Allocates.
+    pub fn new(m: &PianoModelV3) -> Result<Self, ModelError> {
         let man = m.manifest();
         let (s_n, q_n, v_n, c_n) = (
             man.max_strings,
@@ -123,12 +123,12 @@ impl PianoModel {
                 .iter()
                 .map(|&v| f64::from(v))
                 .collect(),
-            below_first_db_per_decade: man.excitation.below_first_layer_db_per_decade,
+            below_first_db_per_velocity: man.excitation.below_first_layer_db_per_velocity,
         })
     }
 
     /// Where MIDI velocity `vel` falls between the layers: `(lower layer, weight of the upper
-    /// layer, dB offset)`, so that `E = (1 − w)·E[j] + w·E[j+1] + offset` (format v2,
+    /// layer, dB offset)`, so that `E = (1 − w)·E[j] + w·E[j+1] + offset` (format v3,
     /// *Excitation*; the Julia reference's `excitation_db`). `j + 1` is only read when `w > 0`.
     pub fn velocity_weights(&self, vel: f64) -> (usize, f64, f64) {
         let l = &self.layers;
@@ -137,7 +137,7 @@ impl PianoModel {
             (
                 0,
                 0.0,
-                self.below_first_db_per_decade * (vel.max(1e-3) / l[0]).log10(),
+                self.below_first_db_per_velocity * (vel.max(0.0) - l[0]),
             )
         } else if vel >= l[last] {
             (last, 0.0, 0.0)
@@ -175,4 +175,38 @@ fn curve_at(curve: &Curve, midi: f32) -> f64 {
     let start = f64::from(curve.knots[lower]);
     let amount = (f64::from(midi) - start) / (f64::from(curve.knots[upper]) - start);
     low + amount * (f64::from(curve.values[upper]) - low)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn layered(slope: f64) -> PianoModel {
+        PianoModel {
+            keys: Vec::new(),
+            log10_b: None,
+            layers: vec![40.0, 60.5, 92.5, 124.0],
+            below_first_db_per_velocity: slope,
+        }
+    }
+
+    /// Format v3 (T-050 D1): below the first layer the level falls linearly in velocity,
+    /// `slope · (vel − first)` dB, from the first layer's excitation; as Julia's `excitation_db`.
+    #[test]
+    fn velocity_weights_below_between_and_above_the_layers() {
+        let m = layered(0.36);
+        for vel in [0.0, 1.0, 13.5, 20.0, 39.9, 40.0] {
+            let (j, w, db) = m.velocity_weights(vel);
+            assert_eq!((j, w), (0, 0.0), "vel {vel}");
+            assert!((db - 0.36 * (vel - 40.0)).abs() < 1e-12, "vel {vel}: {db}");
+        }
+        assert!((m.velocity_weights(-5.0).2 - m.velocity_weights(0.0).2).abs() < 1e-12);
+        let (j, w, db) = m.velocity_weights(76.5);
+        assert_eq!((j, db), (1, 0.0));
+        assert!((w - 0.5).abs() < 1e-12);
+        for vel in [124.0, 127.0] {
+            assert_eq!(m.velocity_weights(vel), (3, 0.0, 0.0));
+        }
+        assert_eq!(layered(0.0).velocity_weights(10.0).2, 0.0);
+    }
 }

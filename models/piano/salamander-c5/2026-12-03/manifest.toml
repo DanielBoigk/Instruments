@@ -2,12 +2,12 @@ channel_names = ["Salamander mic 1", "Salamander mic 2"]
 channels = 2
 components = ["prompt", "slow", "slow_partner"]
 format = "piano-modal"
-format_version = 2
+format_version = 3
 license = "CC-BY-4.0"
 max_partials = 60
 max_strings = 3
 model = "measured-modal"
-model_version = "2026-12-02"
+model_version = "2026-12-03"
 name = "salamander-c5"
 polarisations = 1
 reference_rate_hz = 48000
@@ -18,11 +18,11 @@ velocity_layers = 4
 placeholder = false
 
 [excitation]
-below_first_layer_db_per_decade = 40.0
+below_first_layer_db_per_velocity = 0.36
 kind = "hann_contact"
 
 [fit]
-commit = "c4837aa7955df173a12d96d77a4eb203d5c575c6"
+commit = "c504f6e51bb126ca0d44d0b53c232a44481d920b"
 julia_manifest_sha256 = "d10a434766cc81aaa664429f62c757cf749b7a05963e7eb64728e27fa9000578"
 tasks = ["T-006", "T-037", "T-038", "T-007", "T-039", "T-042"]
 

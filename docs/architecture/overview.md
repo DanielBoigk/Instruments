@@ -25,7 +25,7 @@ Julia  training/  ──export──▶  models/<instrument>/<version>/
 | Path | What | Language |
 | --- | --- | --- |
 | `crates/dsp/` (`instruments-dsp`) | Framework-free DSP and model inference: the `Processor` trait, no allocation in `event`/`render`. Today: `PianoEngine` (stage 1, format v1; T-008) and the placeholder `SineVoices` | Rust |
-| `crates/model-format/` (`instruments-model-format`, T-015) | Reads and validates model files (safetensors + manifest + golden vectors); the piano's format v2 as `PianoModelV2` ([[piano-model-file\|Piano model file]]) | Rust |
+| `crates/model-format/` (`instruments-model-format`, T-015) | Reads and validates model files (safetensors + manifest + golden vectors); the piano's format v3 as `PianoModelV3` ([[piano-model-file\|Piano model file]]) | Rust |
 | `crates/piano/` (`instruments-piano`) | The piano's CLAP plugin on clack: ports, params, state, egui GUI in the host window; plays `PianoEngine` with the committed `salamander-c5` model compiled in (T-009); tests with an in-process host | Rust |
 | `crates/demos/` (`instruments-demos`, T-040) | Offline demo renders: reads MIDI files (midly), plays them through `PianoEngine` with the plugin's model in 64-sample blocks, writes WAV; `compose` writes the pieces that are the project's own | Rust |
 | `crates/gui/` (planned) | Shared egui widgets (knobs, meters, keyboard) behind an `Editor` trait ([[adr-0006-gui-with-egui\|ADR-0006]]) | Rust |

@@ -19,7 +19,7 @@ title: "T-018 — Velocity curve and tuning: stretch from B, historical temperam
 3. **A stepped parameter kind** in `crates/params` for Tuning, Temperament and Root: integer values with labels, CLAP `IS_STEPPED`, text from and to the labels, a combo box in the editor from the table.
 4. **Factory presets:** one or two that use the new controls (e.g. *Werckmeister III*).
 
-Out of scope (D1): MAESTRO calibration of the velocity curve (new task T-048), MTS-ESP (new task T-049), unison detune and inharmonicity scale (need a model with per-string data; with T-010/T-035), the physical hammer's $v_H$ mapping of Piano 13 (format with a hammer).
+Out of scope (D1): MAESTRO calibration of the velocity curve (new task T-048; its follow-up [[t-050-shaped-velocity-response|T-050]] added *Hardest touch* beside the exponent, the input velocity that reaches the loudest strike), MTS-ESP (new task T-049), unison detune and inharmonicity scale (need a model with per-string data; with T-010/T-035), the physical hammer's $v_H$ mapping of Piano 13 (format with a hammer).
 
 ## Decisions (accepted by the maintainer, 2026-12-03)
 
