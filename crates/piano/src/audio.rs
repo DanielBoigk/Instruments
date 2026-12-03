@@ -6,7 +6,7 @@ use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::prelude::*;
 use instruments_dsp::{Event, PianoEngine, Processor, db_to_gain};
 
-use crate::params::{GAIN, PARAM_COUNT, param_index};
+use crate::params::{GAIN, PARAM_COUNT, VELOCITY_CURVE, param_index};
 use crate::{PianoMainThread, PianoShared};
 
 /// Bounded storage for distinct note addresses sharing a physical key.
@@ -34,7 +34,7 @@ pub struct PianoAudioProcessor<'a> {
 impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAudioProcessor<'a> {
     fn activate(
         host: HostAudioProcessorHandle<'a>,
-        _main_thread: &PianoMainThread,
+        main_thread: &PianoMainThread,
         shared: &'a PianoShared,
         config: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
@@ -43,6 +43,7 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
             PluginError::Message("Cannot play the piano model")
         })?;
         shared.params.sync_recompute();
+        main_thread.warn_if_stretch_unavailable();
         engine
             .activate(config.sample_rate, shared.params.recompute.clone())
             .map_err(|e| {
@@ -184,6 +185,9 @@ impl PianoAudioProcessor<'_> {
                 address,
                 held: true,
             });
+            let curve = self.shared.params.store.cells()[VELOCITY_CURVE].applied_value();
+            let velocity =
+                shape_velocity(velocity.max(f32::MIN_POSITIVE), curve).max(f32::MIN_POSITIVE); // a shaped positive strike can underflow
             self.engine.event(Event::NoteOn { key, velocity });
         }
     }
@@ -232,11 +236,7 @@ impl PianoAudioProcessor<'_> {
             Some(CoreEventSpace::NoteOn(e)) => {
                 if let Match::Specific(key @ 0..=127) = e.key() {
                     // CLAP allows velocity zero. Use the engine's lowest positive strike.
-                    self.strike(
-                        key as u8,
-                        (e.velocity() as f32).max(f32::MIN_POSITIVE),
-                        e.pckn(),
-                    );
+                    self.strike(key as u8, e.velocity() as f32, e.pckn());
                 }
             }
             Some(CoreEventSpace::NoteOff(e)) => self.end_notes(e.pckn(), false),
@@ -278,6 +278,14 @@ impl PianoAudioProcessor<'_> {
     }
 }
 
+fn shape_velocity(velocity: f32, curve: f32) -> f32 {
+    if curve == 0.0 {
+        return velocity;
+    }
+    let gamma = (-2.0 * (curve / 100.0)).exp2();
+    velocity.powf(gamma)
+}
+
 #[derive(Default)]
 struct ParamChanges {
     gain: bool,
@@ -298,5 +306,30 @@ impl PluginAudioProcessorParams for PianoAudioProcessor<'_> {
         if changes.gain || changes.recompute || self.shared.params.store.needs_gui_flush() {
             self.host.request_callback();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shape_velocity;
+
+    #[test]
+    fn velocity_curve_identity_monotonicity_and_endpoints() {
+        for step in 0..=127 {
+            let input = step as f32 / 127.0;
+            assert_eq!(shape_velocity(input, 0.0).to_bits(), input.to_bits());
+        }
+        for curve in [-100.0, -50.0, 0.0, 50.0, 100.0] {
+            assert_eq!(shape_velocity(0.0, curve), 0.0);
+            assert_eq!(shape_velocity(1.0, curve), 1.0);
+            for step in 0..127 {
+                assert!(
+                    shape_velocity(step as f32 / 127.0, curve)
+                        < shape_velocity((step + 1) as f32 / 127.0, curve)
+                );
+            }
+        }
+        assert_eq!(shape_velocity(0.0625, 100.0), 0.5);
+        assert_eq!(shape_velocity(0.5, -100.0), 0.0625);
     }
 }

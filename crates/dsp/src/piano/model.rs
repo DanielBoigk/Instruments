@@ -2,7 +2,7 @@
 //! engine needs, independent of the sample rate. Built off the audio thread from
 //! `instruments_model_format::piano::PianoModelV2` (T-015), which has already validated it.
 
-use instruments_model_format::piano::{KEYS, PianoModelV2};
+use instruments_model_format::piano::{Curve, FIRST_MIDI, KEYS, PianoModelV2};
 
 /// Why a model cannot be played by this engine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +57,8 @@ pub struct KeyModel {
 pub struct PianoModel {
     /// 88 keys, key `k` is MIDI `21 + k`.
     pub keys: Vec<KeyModel>,
+    /// Fitted log10 inharmonicity at each MIDI key, when supplied.
+    pub log10_b: Option<[f64; KEYS]>,
     /// MIDI velocity of each excitation layer, strictly increasing.
     pub layers: Vec<f64>,
     /// Slope below the first layer, dB per decade of velocity.
@@ -112,6 +114,9 @@ impl PianoModel {
             .collect();
         Ok(Self {
             keys,
+            log10_b: m.curves().get("log10_B").map(|curve| {
+                std::array::from_fn(|key| curve_at(curve, f32::from(FIRST_MIDI) + key as f32))
+            }),
             layers: m
                 .velocity_layers()
                 .data()
@@ -153,4 +158,21 @@ impl PianoModel {
             c[j]
         }
     }
+}
+
+// Curves may also be supplied as sparse MIDI knots; hold the endpoints and
+// interpolate linearly in the stored units between knots.
+fn curve_at(curve: &Curve, midi: f32) -> f64 {
+    let upper = curve.knots.partition_point(|&knot| knot <= midi);
+    if upper == 0 {
+        return f64::from(curve.values[0]);
+    }
+    let lower = upper - 1;
+    let low = f64::from(curve.values[lower]);
+    if upper == curve.knots.len() || midi == curve.knots[lower] {
+        return low;
+    }
+    let start = f64::from(curve.knots[lower]);
+    let amount = (f64::from(midi) - start) / (f64::from(curve.knots[upper]) - start);
+    low + amount * (f64::from(curve.values[upper]) - low)
 }

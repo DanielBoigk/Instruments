@@ -15,6 +15,7 @@ mod exchange;
 mod key;
 mod model;
 pub mod resonator;
+mod tuning;
 
 pub use coeffs::Settings;
 pub use engine::{ACTIVITY_THRESHOLD, PianoEngine, PianoKeyState};

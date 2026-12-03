@@ -37,6 +37,8 @@ pub struct ParamDesc {
     pub name: &'static str,
     pub group: &'static str,
     pub unit: &'static str,
+    /// Labels indexed by plain value. An empty slice describes a continuous control.
+    pub labels: &'static [&'static str],
     pub min: f32,
     pub max: f32,
     pub default: f32,
@@ -51,11 +53,19 @@ impl ParamDesc {
         if value.is_nan() {
             self.default
         } else {
-            value.clamp(self.min, self.max)
+            let value = value.clamp(self.min, self.max);
+            if self.labels.is_empty() {
+                value
+            } else {
+                value.round()
+            }
         }
     }
 
     pub fn format(&self, value: f64, out: &mut impl fmt::Write) -> fmt::Result {
+        if !self.labels.is_empty() {
+            return out.write_str(self.labels[self.clamp(value as f32) as usize]);
+        }
         write!(
             out,
             "{value:.decimals$} {}",
@@ -66,6 +76,13 @@ impl ParamDesc {
 
     pub fn parse(&self, text: &str) -> Option<f64> {
         let text = text.trim();
+        if !self.labels.is_empty() {
+            return self
+                .labels
+                .iter()
+                .position(|label| *label == text)
+                .map(|index| index as f64);
+        }
         let value = text
             .strip_suffix(self.unit)
             .unwrap_or(text)
@@ -91,7 +108,18 @@ impl ParamTable {
             let desc = &entries[i];
             assert!(desc.id != 0, "parameter id must be nonzero");
             assert!(desc.min.is_finite() && desc.max.is_finite() && desc.default.is_finite());
-            assert!(desc.min < desc.max && desc.min <= desc.default && desc.default <= desc.max);
+            assert!(desc.min <= desc.default && desc.default <= desc.max);
+            if desc.labels.is_empty() {
+                assert!(desc.min < desc.max);
+            } else {
+                assert!(
+                    desc.min == 0.0
+                        && desc.max == (desc.labels.len() - 1) as f32
+                        && desc.default == (desc.default as usize) as f32
+                        && matches!(desc.scale, Scale::Linear),
+                    "stepped parameters need a linear range of label indices and an integer default"
+                );
+            }
             assert!(
                 !matches!(desc.scale, Scale::Log) || desc.min > 0.0,
                 "a logarithmic parameter needs a positive range"

@@ -3,7 +3,7 @@ title: "T-018 — Velocity curve and tuning: stretch from B, historical temperam
 ---
 # T-018 — Velocity curve and tuning: stretch from B, historical temperaments, a stepped parameter kind
 
-**Status:** in progress (D1–D6 accepted by the maintainer, 2026-12-03) · **Implementation:** Codex · **Area:** rust · **Depends on:** T-008, T-016, T-025
+**Status:** in progress (implementation complete, maintainer CLAP and GUI gates pending) · **Implementation:** Codex · **Area:** rust · **Depends on:** T-008, T-016, T-025
 
 **Read for that:** [[piano-13-real-time-implementation|Piano 13]] (*Velocity and tuning*, the parameter classes), [[piano-04-stiffness-and-inharmonicity|Piano 04]] (partials $f_n = n f_0\sqrt{1+Bn^2}$), [[piano-model-file|Model file]] (`partial.freq_hz`, `curve.cents_et`, `curve.log10_B`, `velocity.layers`), [[t-016-parameter-changes-and-coefficient-swap|T-016]] (the recompute path), [[t-025-crates-params|T-025]] (*Outcome*), `crates/dsp/src/piano/{coeffs,exchange,engine}.rs`, `crates/params/src/lib.rs`, `crates/piano/src/{params,audio,gui}.rs`.
 
@@ -42,3 +42,14 @@ Velocity in hosts: CLAP's note velocity is 0..1; MIDI velocity 0 stays a note-of
 - The default sound is unchanged: golden test, and `cargo xtask render-demos` produces identical files (no demo refresh needed).
 
 ## Outcome
+
+- `crates/params/src/lib.rs` validates stepped descriptors, normalizes values at the cell write paths and formats/parses labels. Tests in `crates/params/src/tests.rs` cover all write paths (`stepped_parameters_round_on_every_write`), text (`stepped_parameter_text_is_the_label`) and invalid tables (`invalid_stepped_descriptions_are_rejected`).
+- `crates/dsp/src/piano/{model,tuning,coeffs,exchange}.rs` reads the optional B curve, computes first-partial targets and applies one frequency multiplier per key. The historical tables use Yamaha's Pythagorean, ¼-comma meantone, Werckmeister III and Kirnberger III values, Vallotti's six tempered fifths starting at F, and Young's practical 1799 scheme (Young II). [Yamaha HD-200 reference table](https://data.yamaha.com/download/files/2103786#page=25), [Vallotti comparison table](https://www.lmaleidykla.lt/ojs/index.php/menotyra/article/download/6677/5577/#page=8), [Young's description](https://en.wikisource.org/wiki/Page:Young_-_Outlines_of_experiments_and_inquiries_respecting_sound_and_light_(1800).djvu/47).
+- `crates/dsp/src/piano/tuning/tests.rs` contains `recorded_equal_keeps_legacy_coefficients_bit_for_bit`, `stretch_anchors_a4_and_is_linear_with_pure_octaves_at_full_stretch`, `temperaments_match_published_intervals_shift_root_and_preserve_a` and `stretched_coefficients_scale_a4_and_mute_modes_crossing_nyquist`. The golden test passed unchanged.
+- `crates/piano/src/{audio,params,gui,presets}.rs` wires velocity and tuning to ids 4–8, provides table-driven combo boxes and registers `crates/piano/presets/werckmeister-iii.inpiano`. Tests include `velocity_curve_identity_monotonicity_and_endpoints`, `host_temperament_automation_retunes_a_held_note`, `stepped_clap_metadata_labels_and_inactive_host_rounding` and `new_parameters_round_trip_through_state_and_preset`. `process_does_not_allocate` now changes the velocity curve and tuning while notes ring.
+- Gates (2026-12-03): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo nextest run` (145 passed, 1 skipped), Julia `Pkg.test()` (2,439 passed), `cargo xtask bundle piano --release`, `clap-validator validate` (38 passed, 0 failed, 6 skipped) and `scripts/gui-smoke-test.sh` all green. The default sound is unchanged: golden test, and all seven demo WAVs byte-identical to the render before the change, so no demo refresh.
+- Recorded tuning keeps the model's own A4 first partial (440.08 Hz at A4 = 440); Stretched anchors A4 exactly. Sparse `log10_B` knots are interpolated linearly in log10 units.
+
+### Review triage (Mistral Large, 2026-12-03)
+
+Reviewed against this page; it re-derived the temperament tables, the stretch recursion, the velocity curve and every stepped write path and found **no defects**. One unverified suspicion: `warn_if_stretch_unavailable` logs from `PianoAudioProcessor::activate`. Not a defect: CLAP calls `activate` on the main thread (`plugin.h`: `[main-thread & !active]`), as the existing allocation there already relies on. Nothing changed.

@@ -3,6 +3,7 @@
 
 use super::model::PianoModel;
 use super::resonator::{Bank, PAD, Span, delta_coeff};
+use super::tuning::{key_cents, recorded_cents};
 
 /// Controls that require rebuilding the coefficients.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -11,6 +12,14 @@ pub struct Settings {
     pub sustain: f32,
     /// Reference pitch in Hz.
     pub a4_hz: f32,
+    /// Base tuning: recorded or computed from B.
+    pub tuning: usize,
+    /// Percent of the computed stretch to apply.
+    pub stretch: f32,
+    /// Historical temperament table index.
+    pub temperament: usize,
+    /// Pitch class of the temperament root, with C at zero.
+    pub root: usize,
 }
 
 impl Settings {
@@ -20,6 +29,20 @@ impl Settings {
     pub const A4_MIN: f32 = 415.0;
     pub const A4_MAX: f32 = 466.0;
     pub const A4_DEFAULT: f32 = 440.0;
+    pub const TUNING_RECORDED: usize = 0;
+    pub const TUNING_STRETCHED: usize = 1;
+    pub const TUNING_MIN: usize = Self::TUNING_RECORDED;
+    pub const TUNING_MAX: usize = Self::TUNING_STRETCHED;
+    pub const TUNING_DEFAULT: usize = Self::TUNING_RECORDED;
+    pub const STRETCH_MIN: f32 = 0.0;
+    pub const STRETCH_MAX: f32 = 200.0;
+    pub const STRETCH_DEFAULT: f32 = 100.0;
+    pub const TEMPERAMENT_MIN: usize = 0;
+    pub const TEMPERAMENT_MAX: usize = 6;
+    pub const TEMPERAMENT_DEFAULT: usize = 0;
+    pub const ROOT_MIN: usize = 0;
+    pub const ROOT_MAX: usize = 11;
+    pub const ROOT_DEFAULT: usize = 0;
 }
 
 impl Default for Settings {
@@ -27,6 +50,10 @@ impl Default for Settings {
         Self {
             sustain: Self::SUSTAIN_DEFAULT,
             a4_hz: Self::A4_DEFAULT,
+            tuning: Self::TUNING_DEFAULT,
+            stretch: Self::STRETCH_DEFAULT,
+            temperament: Self::TEMPERAMENT_DEFAULT,
+            root: Self::ROOT_DEFAULT,
         }
     }
 }
@@ -74,6 +101,7 @@ impl CoeffSet {
     /// reference. Tuning can mute modes in that layout. Allocates.
     pub fn new(model: &PianoModel, fs: f64, settings: &Settings) -> Self {
         let tuning = f64::from(settings.a4_hz) / f64::from(Settings::A4_DEFAULT);
+        let target = key_cents(model, settings);
         let sustain = f64::from(settings.sustain);
         let kept: Vec<Vec<usize>> = model
             .keys
@@ -101,7 +129,14 @@ impl CoeffSet {
         let mut excite_db = vec![0.0; layers * total];
         let mut gain_abs = vec![0.0; total];
         let mut muted = vec![false; total];
-        for ((key, kk), sp) in model.keys.iter().zip(&kept).zip(&spans) {
+        for (k, ((key, kk), sp)) in model.keys.iter().zip(&kept).zip(&spans).enumerate() {
+            let shift = target[k] - recorded_cents(model, k);
+            // Retain the legacy A4 multiplier when there is no per-key adjustment.
+            let tuning = if shift == 0.0 {
+                tuning
+            } else {
+                (shift / 1200.0).exp2() * tuning
+            };
             let n = key.modes.len();
             for (j, &i) in kk.iter().enumerate() {
                 let b = sp.start + j;

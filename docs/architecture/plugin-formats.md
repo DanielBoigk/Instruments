@@ -45,10 +45,10 @@ Validation tools: `clap-validator` (CLAP), Steinberg's `validator` (VST3), `plug
 - The sample rate is known only at `initialize`; anything depending on it (filter coefficients, SSM discretisation, see [[model-pipeline|Model pipeline]]) is recomputed there.
 - Flush denormals (FTZ/DAZ) on the audio thread; nih-plug/nice-plug do this.
 - Parameter changes are smoothed; GUI ↔ audio communication only through lock-free structures.
-- **Recompute-class parameters** (piano *Sustain*, *A4*; later tuning, model, quality) are block-accurate: a worker rebuilds the coefficients and the audio thread swaps them in at the start of the next block, ~10 ms after the change; automation ramps become steps of that size ([[t-016-parameter-changes-and-coefficient-swap|T-016]]).
+- **Recompute-class parameters** (piano *Sustain*, *A4*, *Tuning*, *Stretch*, *Temperament* and *Root*) are block-accurate: a worker rebuilds the coefficients and the audio thread swaps them in at the start of the next block, ~10 ms after the change; automation ramps become steps of that size ([[t-016-parameter-changes-and-coefficient-swap|T-016]]).
 
 ## Piano parameter state
 
-The piano writes state v3 with a version byte `3`, a little-endian `u16` record count and that many records. Each record contains a stable `u32` parameter id and an `f32` value in plain units, both little-endian. Unknown ids are skipped and missing ids reset to their table defaults. A load clamps values and maps NaN to the default. Incorrect lengths and counts above 1,024 are rejected.
+The piano writes sectioned state v4 with `PARM` records for stable `u32` parameter ids and plain `f32` values, plus `MODL` for the model identity. Unknown ids are skipped and missing ids reset to table defaults. Earlier v1–v3 state still loads. Presets and state use the same snapshot application path. [[t-019-state-and-presets|T-019]]
 
-The positional v1 format stores Gain alone. V2 stores Gain, Sustain and A4 in that order. Both still load, with defaults for fields absent from v1. The piano's parameter table supplies the CLAP metadata and editor values, and the shared store applies the same edit and gesture rules to all three parameters. [[t-025-crates-params|T-025]]
+The parameter table supplies CLAP metadata and editor controls. Stepped parameters expose labels to the host and use combo boxes in the editor. Host, editor and snapshot writes round to an integer index in range, which state and presets store as an `f32`. [[t-025-crates-params|T-025]], [[t-018-velocity-and-tuning|T-018]]

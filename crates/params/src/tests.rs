@@ -5,6 +5,7 @@ const GAIN: ParamDesc = ParamDesc {
     name: "Gain",
     group: "",
     unit: "dB",
+    labels: &[],
     min: -60.0,
     max: 6.0,
     default: 0.0,
@@ -19,6 +20,7 @@ const A4: ParamDesc = ParamDesc {
     name: "A4",
     group: "",
     unit: "Hz",
+    labels: &[],
     min: 415.0,
     max: 466.0,
     default: 440.0,
@@ -32,6 +34,7 @@ const SUSTAIN: ParamDesc = ParamDesc {
     id: 2,
     name: "Sustain",
     unit: "×",
+    labels: &[],
     min: 0.25,
     max: 4.0,
     default: 1.0,
@@ -526,5 +529,87 @@ fn preset_tolerates_non_numeric_values() {
         store.apply_snapshot(&snapshot);
         assert_eq!(store.cell(0).unwrap().value(), -6.0);
         assert_eq!(store.cell(2).unwrap().value(), A4.default);
+    }
+}
+
+const STEPPED: ParamDesc = ParamDesc {
+    id: 8,
+    min: 0.0,
+    max: 2.0,
+    default: 1.0,
+    labels: &["C", "C♯", "D"],
+    ..GAIN
+};
+const STEPPED_TABLE: ParamTable = ParamTable::new(&[STEPPED]);
+
+#[test]
+fn stepped_parameters_round_on_every_write() {
+    let store = ParamStore::new(STEPPED_TABLE);
+    let cell = &store.cells()[0];
+    cell.set_from_host(0.5);
+    assert_eq!(cell.value(), 1.0);
+    cell.set_from_host(19.0);
+    assert_eq!(cell.value(), 2.0);
+    cell.publish_from_audio(0.4, cell.host_epoch());
+    assert_eq!(cell.value(), 0.0);
+    cell.set_from_gui(1.7);
+    assert_eq!(cell.value(), 2.0);
+    store.emit_gui_changes(|_, _| true, |_, value| assert_eq!(value, 2.0));
+    assert_eq!(cell.applied_value(), 2.0);
+
+    let snapshot = Snapshot {
+        params: vec![(STEPPED.id, 0.6)],
+        model: None,
+    };
+    assert!(store.load_state(&snapshot.to_state().unwrap(), &[]));
+    assert_eq!(cell.value(), 1.0);
+
+    let preset = r#"
+format = "instruments-piano-preset"
+format_version = 1
+[preset]
+name = "Rounded"
+creator = "Instruments"
+description = "Stepped input test."
+[params]
+"8" = 1.6
+"#;
+    let (snapshot, _) = Snapshot::from_preset(preset).unwrap();
+    store.apply_snapshot(&snapshot);
+    assert_eq!(cell.value(), 2.0);
+}
+
+#[test]
+fn stepped_parameter_text_is_the_label() {
+    let mut text = String::new();
+    STEPPED.format(1.2, &mut text).unwrap();
+    assert_eq!(text, "C♯");
+    assert_eq!(STEPPED.parse(" C♯ "), Some(1.0));
+    assert_eq!(STEPPED.parse("1"), None);
+    assert_eq!(STEPPED.parse("E"), None);
+}
+
+#[test]
+fn invalid_stepped_descriptions_are_rejected() {
+    for entries in [
+        &[ParamDesc {
+            min: -1.0,
+            ..STEPPED
+        }][..],
+        &[ParamDesc {
+            max: 3.0,
+            ..STEPPED
+        }],
+        &[ParamDesc {
+            default: 1.5,
+            ..STEPPED
+        }],
+        &[ParamDesc {
+            min: 1.0,
+            scale: Scale::Log,
+            ..STEPPED
+        }],
+    ] {
+        assert!(std::panic::catch_unwind(|| ParamTable::new(entries)).is_err());
     }
 }

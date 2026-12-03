@@ -22,6 +22,10 @@ const FACTORY_PRESETS: &[(&CStr, &str)] = &[
         c"long-sustain",
         include_str!("../presets/long-sustain.inpiano"),
     ),
+    (
+        c"werckmeister-iii",
+        include_str!("../presets/werckmeister-iii.inpiano"),
+    ),
 ];
 
 pub(crate) struct PianoPresetFactory(ProviderDescriptor);

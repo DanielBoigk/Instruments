@@ -42,8 +42,8 @@ fn process_does_not_allocate() {
         Pckn::match_all(),
         -6.0,
     ));
-    // Sustain and A4: the worker rebuilds the coefficients, the audio thread swaps them in.
-    for (id, value) in [(2, 2.0), (3, 445.0)] {
+    // Edit the velocity curve and tuning while the chord rings.
+    for (id, value) in [(2, 2.0), (3, 445.0), (4, 100.0), (5, 1.0), (7, 3.0)] {
         events.push(&ParamValueEvent::new(
             215,
             ClapId::new(id),
@@ -55,6 +55,11 @@ fn process_does_not_allocate() {
         220,
         Pckn::new(0u16, 0u16, 60u16, Match::All),
         0.0,
+    ));
+    events.push(&NoteOnEvent::new(
+        230,
+        Pckn::new(0u16, 0u16, 62u16, Match::All),
+        0.3,
     ));
     let mut pedal_up = EventBuffer::with_capacity(1);
     pedal_up.push(&MidiEvent::new(0, 0, [0xB0, 64, 0]));

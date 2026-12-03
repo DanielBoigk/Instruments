@@ -245,7 +245,22 @@ impl EditorApp {
         let mut value = original;
         let dragging = ui
             .horizontal(|ui| {
-                let label = ui.add_sized([68.0, 18.0], egui::Label::new(desc.name));
+                let label = ui.add_sized([78.0, 18.0], egui::Label::new(desc.name));
+                if !desc.labels.is_empty() {
+                    let mut selected = original as usize;
+                    egui::ComboBox::from_id_salt(desc.id)
+                        .width(165.0)
+                        .selected_text(desc.labels[selected])
+                        .show_ui(ui, |ui| {
+                            for (index, label) in desc.labels.iter().enumerate() {
+                                ui.selectable_value(&mut selected, index, *label);
+                            }
+                        })
+                        .response
+                        .labelled_by(label.id);
+                    value = selected as f32;
+                    return false;
+                }
                 let range = desc.min..=desc.max;
                 let rail = ui
                     .add(

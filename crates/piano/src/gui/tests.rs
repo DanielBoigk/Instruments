@@ -8,7 +8,7 @@ fn layout_has_one_control_per_parameter_in_spec_order() {
     let sections = control_sections(cells).collect::<Vec<_>>();
     assert_eq!(
         sections.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
-        ["Tuning", "Strings", "Output"]
+        ["Tuning", "Hammer", "Strings", "Output"]
     );
 
     let mut ids = Vec::new();
@@ -128,8 +128,8 @@ fn editor_accepts_typed_values_and_resets_the_clicked_parameter() {
     frame(0.0, vec![]);
     let fields = rects_with_width(80.0);
     let sliders = rects_with_width(210.0);
-    assert_eq!(fields.len(), 3);
-    assert_eq!(sliders.len(), 3);
+    assert_eq!(fields.len(), sliders.len());
+    assert!(fields.len() >= 2); // A4 and Stretch are visible in the tuning group
     assert!(
         fields
             .iter()

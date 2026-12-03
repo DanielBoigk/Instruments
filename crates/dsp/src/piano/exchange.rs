@@ -20,6 +20,10 @@ const POLL_INTERVAL: Duration = Duration::from_millis(5);
 pub struct SettingsRequests {
     sustain: AtomicU32,
     a4_hz: AtomicU32,
+    tuning: AtomicUsize,
+    stretch: AtomicU32,
+    temperament: AtomicUsize,
+    root: AtomicUsize,
     generation: AtomicUsize,
 }
 
@@ -29,6 +33,10 @@ impl Default for SettingsRequests {
         Self {
             sustain: AtomicU32::new(settings.sustain.to_bits()),
             a4_hz: AtomicU32::new(settings.a4_hz.to_bits()),
+            tuning: AtomicUsize::new(settings.tuning),
+            stretch: AtomicU32::new(settings.stretch.to_bits()),
+            temperament: AtomicUsize::new(settings.temperament),
+            root: AtomicUsize::new(settings.root),
             generation: AtomicUsize::new(0),
         }
     }
@@ -40,13 +48,26 @@ impl SettingsRequests {
         Settings {
             sustain: f32::from_bits(self.sustain.load(Ordering::Relaxed)),
             a4_hz: f32::from_bits(self.a4_hz.load(Ordering::Relaxed)),
+            tuning: self.tuning.load(Ordering::Relaxed),
+            stretch: f32::from_bits(self.stretch.load(Ordering::Relaxed)),
+            temperament: self.temperament.load(Ordering::Relaxed),
+            root: self.root.load(Ordering::Relaxed),
         }
     }
 
-    /// Requests both settings, for example when loading a saved state.
+    /// Requests all settings, for example when loading a saved state.
     pub fn request(&self, settings: Settings) {
         self.store_sustain(settings.sustain);
         self.store_a4_hz(settings.a4_hz);
+        self.store_stretch(settings.stretch);
+        self.tuning
+            .store(settings.tuning.min(Settings::TUNING_MAX), Ordering::Relaxed);
+        self.temperament.store(
+            settings.temperament.min(Settings::TEMPERAMENT_MAX),
+            Ordering::Relaxed,
+        );
+        self.root
+            .store(settings.root.min(Settings::ROOT_MAX), Ordering::Relaxed);
         self.publish();
     }
 
@@ -60,6 +81,40 @@ impl SettingsRequests {
     pub fn set_a4_hz(&self, a4_hz: f32) {
         self.store_a4_hz(a4_hz);
         self.publish();
+    }
+
+    pub fn set_tuning(&self, tuning: usize) {
+        self.tuning
+            .store(tuning.min(Settings::TUNING_MAX), Ordering::Relaxed);
+        self.publish();
+    }
+
+    pub fn set_stretch(&self, stretch: f32) {
+        self.store_stretch(stretch);
+        self.publish();
+    }
+
+    pub fn set_temperament(&self, temperament: usize) {
+        self.temperament.store(
+            temperament.min(Settings::TEMPERAMENT_MAX),
+            Ordering::Relaxed,
+        );
+        self.publish();
+    }
+
+    pub fn set_root(&self, root: usize) {
+        self.root
+            .store(root.min(Settings::ROOT_MAX), Ordering::Relaxed);
+        self.publish();
+    }
+
+    fn store_stretch(&self, stretch: f32) {
+        let stretch = if stretch.is_nan() {
+            Settings::STRETCH_DEFAULT
+        } else {
+            stretch.clamp(Settings::STRETCH_MIN, Settings::STRETCH_MAX)
+        };
+        self.stretch.store(stretch.to_bits(), Ordering::Relaxed);
     }
 
     fn store_sustain(&self, sustain: f32) {

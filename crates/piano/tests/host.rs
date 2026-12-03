@@ -267,7 +267,7 @@ fn recompute_parameters_have_stable_host_metadata() {
     let (_entry, mut plugin) = load();
     let handle = plugin.plugin_handle();
     let params = handle.get_extension::<PluginParams>().unwrap();
-    assert_eq!(params.count(&handle), 3);
+    assert_eq!(params.count(&handle), 8);
     let mut info = ParamInfoBuffer::new();
     for (index, id, name, min, max, default) in [
         (1, 2, b"Sustain".as_slice(), 0.25, 4.0, 1.0),
@@ -304,33 +304,32 @@ fn host_sustain_automation_lengthens_a_held_tail() {
     assert!(rms(&longer[tail..]) > 1.25 * rms(&original[tail..]));
 }
 
+fn pitch(samples: &[f32], bins: std::ops::Range<i32>) -> f64 {
+    let window = &samples[..16_384];
+    bins.map(|bin| {
+        let hz = f64::from(bin) / 10.0;
+        let step = hz * std::f64::consts::TAU / 48_000.0;
+        let (re, im) = window
+            .iter()
+            .enumerate()
+            .fold((0.0, 0.0), |(re, im), (i, &v)| {
+                let phase = i as f64;
+                let hann = 0.5 - 0.5 * (phase * std::f64::consts::TAU / window.len() as f64).cos();
+                let (sin, cos) = (phase * step).sin_cos();
+                let v = f64::from(v) * hann;
+                (re + v * cos, im + v * sin)
+            });
+        (hz, re.hypot(im))
+    })
+    .max_by(|a, b| a.1.total_cmp(&b.1))
+    .unwrap()
+    .0
+}
+
 #[test]
 fn host_a4_automation_changes_a_struck_keys_pitch() {
-    let pitch = |samples: &[f32]| {
-        let window = &samples[..16_384];
-        (4250..4800)
-            .map(|bin| {
-                let hz = f64::from(bin) / 10.0;
-                let step = hz * std::f64::consts::TAU / 48_000.0;
-                let (re, im) = window
-                    .iter()
-                    .enumerate()
-                    .fold((0.0, 0.0), |(re, im), (i, &v)| {
-                        let phase = i as f64;
-                        let hann =
-                            0.5 - 0.5 * (phase * std::f64::consts::TAU / window.len() as f64).cos();
-                        let (sin, cos) = (phase * step).sin_cos();
-                        let v = f64::from(v) * hann;
-                        (re + v * cos, im + v * sin)
-                    });
-                (hz, re.hypot(im))
-            })
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-            .unwrap()
-            .0
-    };
-    let original = pitch(&automated_note(3, 440.0, 69));
-    let tuned = pitch(&automated_note(3, 466.0, 69));
+    let original = pitch(&automated_note(3, 440.0, 69), 4250..4800);
+    let tuned = pitch(&automated_note(3, 466.0, 69), 4250..4800);
     assert!(
         (tuned / original - 466.0 / 440.0).abs() < 0.002,
         "{original} Hz -> {tuned} Hz"
@@ -701,6 +700,10 @@ fn discovery_reports_loadable_factory_and_file_presets() {
                 Some(c"baroque-pitch".to_owned())
             ),
             (c"Long sustain".to_owned(), Some(c"long-sustain".to_owned())),
+            (
+                c"Werckmeister III".to_owned(),
+                Some(c"werckmeister-iii".to_owned())
+            ),
         ]
     );
 
@@ -711,8 +714,8 @@ fn discovery_reports_loadable_factory_and_file_presets() {
     .unwrap();
     let file = Location::File { path: &path };
     provider.get_metadata(file, &mut receiver);
-    assert_eq!(receiver.presets[3], (c"Long sustain".to_owned(), None));
-    assert_eq!(receiver.matching_ids, 4);
+    assert_eq!(receiver.presets[4], (c"Long sustain".to_owned(), None));
+    assert_eq!(receiver.matching_ids, 5);
     assert_eq!(receiver.errors, 0);
 
     let handle = plugin.plugin_handle();
@@ -721,4 +724,116 @@ fn discovery_reports_loadable_factory_and_file_presets() {
     presets.load_from_location(&handle, file, None).unwrap();
     assert_eq!(params.get_value(&handle, ClapId::new(2)), Some(4.0));
     plugin.access_handler(|host| assert_eq!(*host.loaded_keys.borrow(), [None]));
+}
+
+#[test]
+fn host_temperament_automation_retunes_a_held_note() {
+    let (_entry, mut plugin) = load();
+    let processor = plugin.activate(|_, _| HostAudio, config(48_000.0)).unwrap();
+    let mut processor = processor.start_processing().unwrap();
+    let empty = EventBuffer::new();
+    run(&mut processor, &note_on(60, 0.8), blocks(0.08));
+    let before = pitch(&run(&mut processor, &empty, 256).0, 2570..2670);
+    // Fractional automation is rounded on the audio thread to Werckmeister III (index 3).
+    run(&mut processor, &parameter(7, 2.6), 1);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        let after = pitch(&run(&mut processor, &empty, 256).0, 2570..2670);
+        let cents = 1200.0 * (after / before).log2();
+        if (cents - 11.7).abs() < 1.0 {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{before} Hz -> {after} Hz ({cents} cents)"
+        );
+    }
+    plugin.deactivate(processor.stop_processing());
+    let handle = plugin.plugin_handle();
+    let params = handle.get_extension::<PluginParams>().unwrap();
+    assert_eq!(params.get_value(&handle, ClapId::new(7)), Some(3.0));
+}
+
+#[test]
+fn stepped_clap_metadata_labels_and_inactive_host_rounding() {
+    let (_entry, mut plugin) = load();
+    let handle = plugin.plugin_handle();
+    let params = handle.get_extension::<PluginParams>().unwrap();
+    let mut info = ParamInfoBuffer::new();
+    let mut text = [0; 64];
+    for (id, max, label) in [
+        (5, 1.0, c"Stretched from B"),
+        (7, 6.0, c"Young (1799)"),
+        (8, 11.0, c"B"),
+    ] {
+        let info = params.get_info(&handle, id - 1, &mut info).unwrap();
+        assert_eq!(info.id, ClapId::new(id));
+        assert!(
+            info.flags
+                .contains(ParamInfoFlags::IS_STEPPED | ParamInfoFlags::IS_ENUM)
+        );
+        assert_eq!(
+            (info.min_value, info.max_value, info.default_value),
+            (0.0, max, 0.0)
+        );
+        let id = ClapId::new(id);
+        assert_eq!(
+            params
+                .value_to_text(&handle, id, max - 0.25, &mut text)
+                .unwrap(),
+            label.to_bytes()
+        );
+        assert_eq!(params.text_to_value(&handle, id, label), Some(max));
+        assert_eq!(params.text_to_value(&handle, id, c"1"), None);
+    }
+    params.flush(
+        &mut plugin.inactive_plugin_handle().unwrap(),
+        &parameter(8, 1.6).as_input(),
+        &mut EventBuffer::new().as_output(),
+    );
+    assert_eq!(
+        params.get_value(&plugin.plugin_handle(), ClapId::new(8)),
+        Some(2.0)
+    );
+}
+
+#[test]
+fn new_parameters_round_trip_through_state_and_preset() {
+    use clack_extensions::preset_discovery::prelude::*;
+    use instruments_params::Snapshot;
+
+    let (_entry, mut plugin) = load();
+    let handle = plugin.plugin_handle();
+    let params = handle.get_extension::<PluginParams>().unwrap();
+    let state = handle.get_extension::<PluginState>().unwrap();
+    let presets = handle.get_extension::<PluginPresetLoad>().unwrap();
+    let snapshot = Snapshot {
+        params: vec![(4, -30.0), (5, 0.8), (6, 125.0), (7, 2.7), (8, 5.6)],
+        model: None,
+    };
+    state
+        .load(&handle, &mut snapshot.to_state().unwrap().as_slice())
+        .unwrap();
+    let mut saved = Vec::new();
+    state.save(&handle, &mut saved).unwrap();
+    let (mut round_trip, metadata) =
+        Snapshot::from_preset(include_str!("../presets/default.inpiano")).unwrap();
+    round_trip.params = Snapshot::from_state(&saved, &[]).unwrap().params;
+    let preset = round_trip
+        .to_preset(&metadata, instruments_params::ParamTable::new(&[]))
+        .unwrap();
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("t018-round-trip-{}.inpiano", std::process::id()));
+    std::fs::write(&path, preset).unwrap();
+    let clap_path = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+    presets
+        .load_from_location(&handle, Location::Plugin, Some(c"default"))
+        .unwrap();
+    let loaded = presets.load_from_location(&handle, Location::File { path: &clap_path }, None);
+    std::fs::remove_file(path).unwrap();
+    loaded.unwrap();
+    for (id, value) in [(4, -30.0), (5, 1.0), (6, 125.0), (7, 3.0), (8, 6.0)] {
+        assert_eq!(params.get_value(&handle, ClapId::new(id)), Some(value));
+    }
 }

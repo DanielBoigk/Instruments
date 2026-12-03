@@ -5,11 +5,12 @@ use crate::params::{PARAMETERS, SharedParams};
 fn every_factory_preset_parses_and_loads() {
     let plugin_model = crate::model::model().unwrap().manifest();
     let params = SharedParams::default();
-    assert_eq!(FACTORY_PRESETS.len(), 3);
+    assert_eq!(FACTORY_PRESETS.len(), 4);
     for (key, name, changed) in [
         (c"default", "Default", None),
         (c"baroque-pitch", "Baroque pitch", Some((3, 415.0))),
         (c"long-sustain", "Long sustain", Some((2, 4.0))),
+        (c"werckmeister-iii", "Werckmeister III", Some((7, 3.0))),
     ] {
         for cell in params.store.cells() {
             cell.set_from_gui(cell.desc().min);

@@ -3,8 +3,8 @@
 //! It plays `instruments_dsp::PianoEngine` (stage 1: the measured modal model of format v2) with
 //! the committed `salamander-c5` model compiled in (T-009). CLAP is written directly with clack
 //! (ADR-0001), the DSP core is framework-free (ADR-0002), the egui GUI is embedded in the host's
-//! window (ADR-0006). Notes are sample-accurate, the sustain pedal is MIDI CC 64, and Gain,
-//! Sustain and A4 have automation and state.
+//! window (ADR-0006). Notes and velocity-curve edits are sample-accurate, the sustain pedal is
+//! MIDI CC 64, and the parameter table drives automation, state and editor controls.
 
 mod audio;
 mod gui;
@@ -87,6 +87,7 @@ impl DefaultPluginFactory for PianoPlugin {
             shared,
             gui: RefCell::new(None),
             gui_scale: Cell::new(1.0),
+            warned_missing_b: Cell::new(false),
         })
     }
 }
@@ -108,11 +109,13 @@ pub struct PianoMainThread<'a> {
     gui: RefCell<Option<PianoGui<'a>>>,
     /// Scale factor the host gave through `gui.set_scale` (1.0 until then).
     gui_scale: Cell<f64>,
+    warned_missing_b: Cell<bool>,
 }
 
 impl<'a> PluginMainThread<'a, PianoShared> for PianoMainThread<'a> {
     /// Repaint after host automation and request another flush for pending GUI events.
     fn on_main_thread(&self) {
+        self.warn_if_stretch_unavailable();
         if let Some(gui) = self.gui.borrow().as_ref() {
             gui.request_repaint();
         }

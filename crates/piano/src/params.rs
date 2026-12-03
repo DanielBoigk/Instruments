@@ -23,12 +23,22 @@ use crate::PianoMainThread;
 pub const GAIN: usize = 0;
 const SUSTAIN: usize = 1;
 const A4: usize = 2;
-pub const PARAM_COUNT: usize = 3;
+pub const VELOCITY_CURVE: usize = 3;
+const TUNING: usize = 4;
+const STRETCH: usize = 5;
+const TEMPERAMENT: usize = 6;
+const ROOT: usize = 7;
+pub const PARAM_COUNT: usize = 8;
 
 // IDs are stable forever. Hosts store automation and state by id.
 const GAIN_ID: u32 = 1;
 const SUSTAIN_ID: u32 = 2;
 const A4_ID: u32 = 3;
+const VELOCITY_CURVE_ID: u32 = 4;
+const TUNING_ID: u32 = 5;
+const STRETCH_ID: u32 = 6;
+const TEMPERAMENT_ID: u32 = 7;
+const ROOT_ID: u32 = 8;
 const LEGACY_STATE: &[&[u32]] = &[&[GAIN_ID], &[GAIN_ID, SUSTAIN_ID, A4_ID]];
 
 const GAIN_MIN_DB: f32 = -60.0;
@@ -41,6 +51,7 @@ const DESCRIPTIONS: [ParamDesc; PARAM_COUNT] = [
         name: "Gain",
         group: "Output",
         unit: "dB",
+        labels: &[],
         min: GAIN_MIN_DB,
         max: GAIN_MAX_DB,
         default: GAIN_DEFAULT_DB,
@@ -54,6 +65,7 @@ const DESCRIPTIONS: [ParamDesc; PARAM_COUNT] = [
         name: "Sustain",
         group: "Strings",
         unit: "×",
+        labels: &[],
         min: Settings::SUSTAIN_MIN,
         max: Settings::SUSTAIN_MAX,
         default: Settings::SUSTAIN_DEFAULT,
@@ -67,12 +79,93 @@ const DESCRIPTIONS: [ParamDesc; PARAM_COUNT] = [
         name: "A4",
         group: "Tuning",
         unit: "Hz",
+        labels: &[],
         min: Settings::A4_MIN,
         max: Settings::A4_MAX,
         default: Settings::A4_DEFAULT,
         scale: Scale::Linear,
         class: Class::Recompute,
         decimals: 2,
+        automatable: true,
+    },
+    ParamDesc {
+        id: VELOCITY_CURVE_ID,
+        name: "Velocity curve",
+        group: "Hammer",
+        unit: "%",
+        labels: &[],
+        min: -100.0,
+        max: 100.0,
+        default: 0.0,
+        scale: Scale::Linear,
+        class: Class::AtStrike,
+        decimals: 0,
+        automatable: true,
+    },
+    ParamDesc {
+        id: TUNING_ID,
+        name: "Tuning",
+        group: "Tuning",
+        unit: "",
+        labels: &["Recorded", "Stretched from B"],
+        min: Settings::TUNING_MIN as f32,
+        max: Settings::TUNING_MAX as f32,
+        default: Settings::TUNING_DEFAULT as f32,
+        scale: Scale::Linear,
+        class: Class::Recompute,
+        decimals: 0,
+        automatable: true,
+    },
+    ParamDesc {
+        id: STRETCH_ID,
+        name: "Stretch",
+        group: "Tuning",
+        unit: "%",
+        labels: &[],
+        min: Settings::STRETCH_MIN,
+        max: Settings::STRETCH_MAX,
+        default: Settings::STRETCH_DEFAULT,
+        scale: Scale::Linear,
+        class: Class::Recompute,
+        decimals: 0,
+        automatable: true,
+    },
+    ParamDesc {
+        id: TEMPERAMENT_ID,
+        name: "Temperament",
+        group: "Tuning",
+        unit: "",
+        labels: &[
+            "Equal",
+            "Pythagorean",
+            "¼-comma meantone",
+            "Werckmeister III",
+            "Kirnberger III",
+            "Vallotti",
+            "Young (1799)",
+        ],
+        min: Settings::TEMPERAMENT_MIN as f32,
+        max: Settings::TEMPERAMENT_MAX as f32,
+        default: Settings::TEMPERAMENT_DEFAULT as f32,
+        scale: Scale::Linear,
+        class: Class::Recompute,
+        decimals: 0,
+        automatable: true,
+    },
+    ParamDesc {
+        id: ROOT_ID,
+        name: "Root",
+        group: "Tuning",
+        unit: "",
+        labels: &[
+            "C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B",
+        ],
+        min: Settings::ROOT_MIN as f32,
+        max: Settings::ROOT_MAX as f32,
+        default: Settings::ROOT_DEFAULT as f32,
+        scale: Scale::Linear,
+        class: Class::Recompute,
+        decimals: 0,
         automatable: true,
     },
 ];
@@ -104,6 +197,10 @@ impl SharedParams {
         let settings = Settings {
             sustain: cells[SUSTAIN].applied_value(),
             a4_hz: cells[A4].applied_value(),
+            tuning: cells[TUNING].applied_value() as usize,
+            stretch: cells[STRETCH].applied_value(),
+            temperament: cells[TEMPERAMENT].applied_value() as usize,
+            root: cells[ROOT].applied_value() as usize,
         };
         if self.recompute.settings() != settings {
             self.recompute.request(settings);
@@ -115,6 +212,10 @@ impl SharedParams {
         match index {
             SUSTAIN => self.recompute.set_sustain(value),
             A4 => self.recompute.set_a4_hz(value),
+            TUNING => self.recompute.set_tuning(value as usize),
+            STRETCH => self.recompute.set_stretch(value),
+            TEMPERAMENT => self.recompute.set_temperament(value as usize),
+            ROOT => self.recompute.set_root(value as usize),
             _ => {}
         }
     }
@@ -153,13 +254,16 @@ impl PluginMainThreadParams for PianoMainThread<'_> {
 
     fn get_info(&self, param_index: u32, info: &mut ParamInfoWriter) {
         if let Some(param) = PARAMETERS.entries().get(param_index as usize) {
+            let mut flags = ParamInfoFlags::empty();
+            if param.automatable {
+                flags |= ParamInfoFlags::IS_AUTOMATABLE;
+            }
+            if !param.labels.is_empty() {
+                flags |= ParamInfoFlags::IS_STEPPED | ParamInfoFlags::IS_ENUM;
+            }
             info.set(&ParamInfo {
                 id: ClapId::new(param.id),
-                flags: if param.automatable {
-                    ParamInfoFlags::IS_AUTOMATABLE
-                } else {
-                    ParamInfoFlags::empty()
-                },
+                flags,
                 cookie: Default::default(),
                 name: param.name.as_bytes(),
                 module: param.group.as_bytes(),
@@ -203,6 +307,7 @@ impl PluginMainThreadParams for PianoMainThread<'_> {
                 }
             }
         }
+        self.warn_if_stretch_unavailable();
         if params.store.needs_gui_flush() {
             self.host.request_callback();
         }
@@ -238,11 +343,29 @@ impl PluginStateImpl for PianoMainThread<'_> {
 }
 
 impl PianoMainThread<'_> {
+    pub(crate) fn warn_if_stretch_unavailable(&self) {
+        if self.shared.params.store.cells()[TUNING].applied_value() as usize
+            != Settings::TUNING_STRETCHED
+            || self.shared.model.curves().contains_key("log10_B")
+            || self.warned_missing_b.replace(true)
+        {
+            return;
+        }
+
+        let message = c"Instruments Piano: model has no curve.log10_B. Using 0% stretch.";
+        if let Some(log) = self.host.get_extension::<HostLog>() {
+            log.log(self.host.as_shared(), LogSeverity::Warning, message);
+        } else {
+            eprintln!("{}", message.to_string_lossy());
+        }
+    }
+
     /// Apply either project state or a preset, with the same worker and host notifications.
     pub(crate) fn apply_snapshot(&self, snapshot: &Snapshot) {
         let params = &self.shared.params;
         params.store.apply_snapshot(snapshot);
         params.sync_recompute();
+        self.warn_if_stretch_unavailable();
         let current = self.shared.model.manifest();
         if let Some(saved) = &snapshot.model
             && (saved.name != current.name || saved.version != current.model_version)
@@ -314,7 +437,8 @@ mod tests {
             params.recompute.settings(),
             Settings {
                 sustain: 2.0,
-                a4_hz: 450.0
+                a4_hz: 450.0,
+                ..Settings::default()
             }
         );
     }

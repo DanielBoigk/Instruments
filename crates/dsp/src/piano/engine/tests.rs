@@ -37,6 +37,7 @@ fn partial(frequency: f64) -> PianoEngine {
         keys,
         layers: vec![127.0],
         below_first_db_per_decade: 20.0,
+        log10_b: None,
     });
     engine.prepare(RATE, 512);
     engine
@@ -268,6 +269,7 @@ fn worker_applies_the_last_request_and_coalesces_a_burst() {
         requests.request(Settings {
             sustain: 1.0 + i as f32 * 0.01,
             a4_hz: 440.0 + i as f32 * 0.25,
+            ..Settings::default()
         });
     }
     while engine.set.settings != requests.settings() && start.elapsed() < Duration::from_millis(20)
