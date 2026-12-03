@@ -164,5 +164,6 @@ include("TailFit.jl")
 include("ReferencePiano.jl")
 include("ReleaseFit.jl")
 include("Datasets.jl")
+include("VelocityFit.jl")
 
 end # module

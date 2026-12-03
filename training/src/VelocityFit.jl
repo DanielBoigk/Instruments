@@ -1,0 +1,297 @@
+"""
+    VelocityFit
+
+T-048: the *Velocity curve* calibrated on MAESTRO (decisions D1–D3 on the T-048 page).
+
+1. [`read_smf`](@ref): notes (on, off, key, velocity) and sustain-pedal changes of a
+   Standard MIDI File, times in seconds through the tempo map.
+2. [`isolated`](@ref) and [`sounding_until`](@ref): the onsets with no other onset nearby,
+   and how long each note still rings (held, or under the pedal, plus a release).
+3. [`band_power`](@ref): the power of a signal in frequency bands of one Hann window,
+   scaled so that a sine of amplitude ``A`` gives ``A^2/2``.
+4. [`fit_gamma`](@ref): the exponent ``\\gamma`` of the curve ``v = 127 (u/127)^\\gamma`` and
+   free offsets per group, minimising a Huber loss of ``M(v) - D - \\text{offsets}``.
+"""
+module VelocityFit
+
+using FFTW: rfft
+using LinearAlgebra: qr, ColumnNorm
+
+export Note, read_smf, isolated, sounding_until, band_power, fit_gamma, curve_c, curve_gamma
+
+# ------------------------------------------------------------------------------- MIDI
+
+"A note: onset and release (s), MIDI key, MIDI velocity 1–127."
+struct Note
+    on::Float64
+    off::Float64
+    key::Int
+    vel::Int
+end
+
+function varlen(b, i)
+    v = 0
+    while true
+        c = b[i]; i += 1
+        v = (v << 7) | (c & 0x7f)
+        c & 0x80 == 0 && return v, i
+    end
+end
+
+be16(b, i) = (Int(b[i]) << 8) | Int(b[i+1])
+be32(b, i) = (Int(b[i]) << 24) | (Int(b[i+1]) << 16) | (Int(b[i+2]) << 8) | Int(b[i+3])
+
+"""
+    read_smf(path_or_bytes) -> (notes::Vector{Note}, pedal::Vector{Tuple{Float64,Bool}})
+
+Notes of all tracks and channels, sorted by onset, and the sustain pedal (CC 64, down at
+values ≥ 64) as `(time, down)` at each change of state. A note-on with velocity 0 is a
+note-off; a key struck again before its note-off ends the earlier note there; a note never
+released ends at the file's last event. Running status (cancelled by meta and sysex events, as SMF 1.0 says), meta and sysex events are handled;
+tempo changes (meta `51`) in any track apply to all (format 0 and 1; format 2 and SMPTE division refused).
+"""
+read_smf(path::AbstractString) = read_smf(read(path))
+
+function read_smf(b::AbstractVector{UInt8})
+    String(b[1:4]) == "MThd" || throw(ArgumentError("not a MIDI file"))
+    hlen = be32(b, 5)
+    be16(b, 9) in (0, 1) || throw(ArgumentError("SMF format $(be16(b, 9)) is not supported (0 or 1)"))
+    ntrk = be16(b, 11)
+    div = be16(b, 13)
+    div & 0x8000 == 0 || throw(ArgumentError("SMPTE time division is not supported"))
+    i = 9 + hlen
+    raw = Tuple{Int,Int,Int,Int,Int}[]    # (tick, order, kind, a, b): kind 1 on, 2 off, 3 cc64, 4 tempo
+    order = 0
+    for _ in 1:ntrk
+        String(b[i:i+3]) == "MTrk" || throw(ArgumentError("track chunk expected at byte $i"))
+        len = be32(b, i + 4)
+        j, stop = i + 8, i + 8 + len
+        tick, status = 0, 0
+        while j < stop
+            d, j = varlen(b, j)
+            tick += d
+            c = Int(b[j])
+            if c == 0xff
+                typ = b[j+1]
+                n, j = varlen(b, j + 2)
+                typ == 0x51 && push!(raw, (tick, order += 1, 4, (Int(b[j]) << 16) | (Int(b[j+1]) << 8) | Int(b[j+2]), 0))
+                j += n
+                typ == 0x2f && break
+                status = 0                          # meta and sysex events cancel running status
+                continue
+            elseif c == 0xf0 || c == 0xf7
+                n, j = varlen(b, j + 1)
+                j += n
+                status = 0
+                continue
+            end
+            if c & 0x80 != 0
+                status = c; j += 1
+            end
+            status == 0 && throw(ArgumentError("running status without a status byte"))
+            hi = status & 0xf0
+            nd = hi in (0xc0, 0xd0) ? 1 : 2
+            d1 = Int(b[j]); d2 = nd == 2 ? Int(b[j+1]) : 0
+            j += nd
+            ch = status & 0x0f
+            if hi == 0x90 && d2 > 0
+                push!(raw, (tick, order += 1, 1, ch * 128 + d1, d2))
+            elseif hi == 0x80 || hi == 0x90
+                push!(raw, (tick, order += 1, 2, ch * 128 + d1, 0))
+            elseif hi == 0xb0 && d1 == 64
+                push!(raw, (tick, order += 1, 3, d2, 0))
+            end
+        end
+        i = stop
+    end
+    sort!(raw; by = r -> (r[1], r[2]))
+    # tempo map: seconds at each event's tick
+    tempo, lasttick, secs = 500_000, 0, 0.0
+    open_notes = Dict{Int,Tuple{Float64,Int}}()        # channel*128+key → (on, vel)
+    notes = Note[]
+    pedal = Tuple{Float64,Bool}[]
+    down = false
+    t = 0.0
+    for (tick, _, kind, a, v) in raw
+        secs += (tick - lasttick) * tempo / (1e6 * div)
+        lasttick = tick
+        t = secs
+        if kind == 4
+            tempo = a
+        elseif kind == 1
+            if haskey(open_notes, a)
+                on, vel = open_notes[a]
+                push!(notes, Note(on, t, a % 128, vel))
+            end
+            open_notes[a] = (t, v)
+        elseif kind == 2
+            if haskey(open_notes, a)
+                on, vel = pop!(open_notes, a)
+                push!(notes, Note(on, t, a % 128, vel))
+            end
+        elseif kind == 3
+            d = a >= 64
+            d == down || push!(pedal, (t, d))
+            down = d
+        end
+    end
+    for (a, (on, vel)) in open_notes
+        push!(notes, Note(on, t, a % 128, vel))
+    end
+    sort!(notes; by = n -> (n.on, n.key))
+    return notes, pedal
+end
+
+# ---------------------------------------------------------------------------- onsets
+
+"""
+    isolated(notes; before = 0.15, after = 0.10) -> Vector{Int}
+
+Indices of the notes (sorted by onset) with no other onset in `[on - before, on + after]`;
+two onsets at the same time are both not isolated.
+"""
+function isolated(notes::AbstractVector{Note}; before = 0.15, after = 0.10)
+    on = [n.on for n in notes]
+    issorted(on) || throw(ArgumentError("notes must be sorted by onset"))
+    keep = Int[]
+    for i in eachindex(notes)
+        ok = (i == firstindex(notes) || on[i] - on[i-1] > before) &&
+             (i == lastindex(notes) || on[i+1] - on[i] > after)
+        ok && push!(keep, i)
+    end
+    return keep
+end
+
+"""
+    sounding_until(notes, pedal; release = 0.3) -> Vector{Float64}
+
+For each note, the time it stops ringing: its release, or, if the sustain pedal is down then,
+the next pedal release after it; plus `release` seconds of damped decay. A later onset of
+the same key ends it no later than that onset (the hammer restrikes the string).
+"""
+function sounding_until(notes::AbstractVector{Note}, pedal::AbstractVector{Tuple{Float64,Bool}}; release = 0.3)
+    function pedal_down_at(t)
+        d = false
+        for (tp, dn) in pedal
+            tp <= t || break
+            d = dn
+        end
+        return d
+    end
+    next_up(t) = (k = findfirst(p -> p[1] > t && !p[2], pedal)) === nothing ? Inf : pedal[k][1]
+    ends = Vector{Float64}(undef, length(notes))
+    nextsame = Dict{Int,Float64}()
+    for i in reverse(eachindex(notes))
+        n = notes[i]
+        e = pedal_down_at(n.off) ? next_up(n.off) : n.off
+        ends[i] = min(e + release, get(nextsame, n.key, Inf))
+        nextsame[n.key] = n.on
+    end
+    return ends
+end
+
+# ---------------------------------------------------------------------------- feature
+
+"""
+    band_power(x, fs, t0, t1, centres, halfwidth; nfft = nothing) -> Vector{Float64}
+
+Power of `x` (a vector, sample `j` at time `(j-1)/fs`) in `[t0, t1)` under a Hann window, in
+each band `centre ± halfwidth` (Hz; `halfwidth` a number or one per band), summed over the
+one-sided spectrum's bins and scaled so that a sine of amplitude `A` well inside a band gives
+`A^2/2`. Samples outside `x` count as zero. `nfft` defaults to the next power of two ≥ 4×
+the window.
+"""
+function band_power(x::AbstractVector, fs, t0, t1, centres, halfwidth; nfft = nothing)
+    a = round(Int, t0 * fs) + 1
+    n = round(Int, (t1 - t0) * fs)
+    n >= 2 || throw(ArgumentError("window too short"))
+    w = [sinpi(j / n)^2 for j in 0:n-1]
+    seg = zeros(nfft === nothing ? nextpow(2, 4n) : nfft)
+    for j in 1:n
+        k = a + j - 1
+        1 <= k <= length(x) && (seg[j] = x[k] * w[j])
+    end
+    N = length(seg)
+    X = abs2.(rfft(seg))
+    scale = 2 / (N * sum(abs2, w))
+    hw = halfwidth isa Number ? fill(halfwidth, length(centres)) : halfwidth
+    return map(eachindex(centres)) do b
+        lo = max(1, ceil(Int, (centres[b] - hw[b]) * N / fs) + 1)
+        hi = min(length(X), floor(Int, (centres[b] + hw[b]) * N / fs) + 1)
+        lo > hi ? 0.0 : scale * sum(view(X, lo:hi))
+    end
+end
+
+# ------------------------------------------------------------------------------- fit
+
+"The *Velocity curve* parameter `c` of exponent `γ` (T-018 D2: ``\\gamma = 4^{-c}``)."
+curve_c(γ) = -log(γ) / log(4)
+"The exponent of *Velocity curve* `c`."
+curve_gamma(c) = 4.0^(-c)
+
+huber_w(r, δ) = abs(r) <= δ ? 1.0 : δ / abs(r)
+
+# weighted least squares for the offsets of fixed residuals r0 (one offset per used group of
+# each grouping; the first level of every grouping but the first is fixed at 0). Where the
+# groupings are not connected the offsets are not unique; the fitted values (and residuals) are.
+function offsets(r0, groups, w)
+    levels = [sort(unique(g)) for g in groups]
+    cols = Vector{Vector{Float64}}()
+    names = Tuple{Int,Any}[]
+    for (gi, (g, lv)) in enumerate(zip(groups, levels))
+        for (li, l) in enumerate(lv)
+            gi > 1 && li == 1 && continue
+            push!(cols, Float64.(g .== l)); push!(names, (gi, l))
+        end
+    end
+    A = reduce(hcat, cols)
+    sw = sqrt.(w)
+    β = qr(A .* sw, ColumnNorm()) \ (r0 .* sw)     # pivoted: groups that are not connected leave it rank-deficient
+    return A * β, Dict(names[j] => β[j] for j in eachindex(β))
+end
+
+"""
+    fit_gamma(M, u, D, groups; δ = 2.0, γs = exp.(range(log(1/5), log(5); length = 401)))
+        -> (; γ, offsets, resid, loss)
+
+`u[i]` the input velocity (1–127) of observation `i`, `D[i]` its measured level (dB),
+`M(i, v)` the model's level (dB) of observation `i` at MIDI velocity `v`, and `groups` a
+tuple of vectors, each assigning every observation a group (e.g. recording year, octave).
+Finds ``\\gamma`` minimising the Huber loss (threshold `δ` dB, by IRLS) of
+``M(i, 127 (u_i/127)^\\gamma) - D_i - \\sum_g o_g`` with free offsets: one per level of each
+grouping, the first level of every grouping after the first fixed at 0. Grid search over
+`γs`, then golden-section refinement between the grid neighbours. `offsets` maps
+`(grouping index, level)` to its offset; `resid` is per observation.
+"""
+function fit_gamma(M, u, D, groups::Tuple; δ = 2.0, γs = exp.(range(log(1 / 5), log(5); length = 401)))
+    n = length(u)
+    length(D) == n && all(g -> length(g) == n, groups) || throw(DimensionMismatch("u, D and groups differ in length"))
+    function solve(γ)
+        r0 = [M(i, 127 * (u[i] / 127)^γ) - D[i] for i in 1:n]
+        w = ones(n)
+        fit = nothing
+        for _ in 1:20
+            fit = offsets(r0, groups, w)
+            r = r0 .- fit[1]
+            wn = huber_w.(r, δ)
+            maximum(abs.(wn .- w)) < 1e-6 && break
+            w = wn
+        end
+        r = r0 .- fit[1]
+        loss = sum(abs(x) <= δ ? x^2 / 2 : δ * (abs(x) - δ / 2) for x in r)
+        return loss, r, fit[2]
+    end
+    L = [solve(γ)[1] for γ in γs]
+    j = argmin(L)
+    a, b = log(γs[max(j - 1, 1)]), log(γs[min(j + 1, end)])
+    φ = (sqrt(5) - 1) / 2
+    for _ in 1:40
+        c, d = b - φ * (b - a), a + φ * (b - a)
+        solve(exp(c))[1] < solve(exp(d))[1] ? (b = d) : (a = c)
+    end
+    γ = exp((a + b) / 2)
+    loss, r, off = solve(γ)
+    return (; γ, offsets = off, resid = r, loss)
+end
+
+end # module

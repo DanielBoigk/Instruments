@@ -1,0 +1,116 @@
+# Tests of the T-048 code (InstrumentsTraining.VelocityFit): the SMF reader, isolated onsets,
+# how long notes ring, the band-power feature and the γ fit.
+using InstrumentsTraining.VelocityFit
+using Random: Xoshiro
+
+vlq(n) = (b = UInt8[n & 0x7f]; n >>= 7; while n > 0; pushfirst!(b, 0x80 | (n & 0x7f)); n >>= 7; end; b)
+track(bytes) = vcat(Vector{UInt8}("MTrk"), reinterpret(UInt8, [hton(UInt32(length(bytes)))]), bytes)
+header(fmt, ntrk, div) = vcat(Vector{UInt8}("MThd"), UInt8[0, 0, 0, 6, 0, fmt, 0, ntrk, div >> 8, div & 0xff])
+
+@testset "VelocityFit" begin
+    @testset "read_smf: format 1, tempo change, running status, CC64, sysex" begin
+        # division 480; tempo track: 500 000 µs/qn, at tick 960 → 250 000 µs/qn
+        t0 = vcat(vlq(0), [0xff, 0x51, 0x03, 0x07, 0xa1, 0x20],
+                  vlq(960), [0xff, 0x51, 0x03, 0x03, 0xd0, 0x90],
+                  vlq(0), [0xff, 0x2f, 0x00])
+        t1 = vcat(vlq(0), [0xf0, 0x03, 0x7e, 0x09, 0xf7],                 # sysex, skipped
+                  vlq(0), [0x90, 60, 100],                                 # C4 on at 0 s
+                  vlq(480), [64, 80],                                      # running status: E4 on at 0.5 s
+                  vlq(0), [0xb0, 64, 127],                                 # pedal down at 0.5 s
+                  vlq(0), [0xc0, 5],                                       # program change (1 data byte)
+                  vlq(480), [0x90, 60, 0],                                 # C4 off (vel 0) at 1.0 s
+                  vlq(0), [0xb0, 64, 100],                                 # still down: no change
+                  vlq(480), [0x80, 64, 0],                                 # E4 off at 1.25 s (faster tempo)
+                  vlq(0), [0xb0, 64, 10],                                  # pedal up at 1.25 s
+                  vlq(480), [0x90, 67, 50],                                # G4 on at 1.5 s, never released
+                  vlq(480), [0xff, 0x2f, 0x00])                            # end at 1.75 s
+        b = UInt8.(vcat(header(1, 2, 480), track(t0), track(t1)))
+        notes, pedal = read_smf(b)
+        @test [(n.key, n.vel) for n in notes] == [(60, 100), (64, 80), (67, 50)]
+        @test [n.on for n in notes] ≈ [0.0, 0.5, 1.5]
+        @test [n.off for n in notes] ≈ [1.0, 1.25, 1.5]           # G4 ends at the last note event
+        @test first.(pedal) ≈ [0.5, 1.25]
+        @test last.(pedal) == [true, false]
+        @test_throws ArgumentError read_smf(UInt8[0x00, 0x01, 0x02, 0x03])
+    end
+
+    @testset "read_smf: a restrike ends the earlier note" begin
+        t = vcat(vlq(0), [0x90, 60, 30], vlq(96), [0x90, 60, 90], vlq(96), [0x80, 60, 0], vlq(0), [0xff, 0x2f, 0x00])
+        notes, _ = read_smf(UInt8.(vcat(header(0, 1, 96), track(t))))
+        @test [(n.on, n.off, n.vel) for n in notes] == [(0.0, 0.5, 30), (0.5, 1.0, 90)]
+    end
+
+    @testset "read_smf: meta and sysex cancel running status; format 2 refused" begin
+        # after a meta event a data byte without a status byte is malformed (SMF 1.0)
+        t = vcat(vlq(0), [0x90, 60, 64], vlq(0), [0xff, 0x01, 0x01, 0x41], vlq(10), [62, 64],
+                 vlq(0), [0xff, 0x2f, 0x00])
+        @test_throws ArgumentError read_smf(UInt8.(vcat(header(0, 1, 96), track(t))))
+        t = vcat(vlq(0), [0x90, 60, 64], vlq(0), [0xf0, 0x01, 0xf7], vlq(10), [62, 64],
+                 vlq(0), [0xff, 0x2f, 0x00])
+        @test_throws ArgumentError read_smf(UInt8.(vcat(header(0, 1, 96), track(t))))
+        ok = vcat(vlq(0), [0x90, 60, 64], vlq(0), [0xff, 0x2f, 0x00])
+        @test_throws ArgumentError read_smf(UInt8.(vcat(header(2, 1, 96), track(ok))))
+        @test length(read_smf(UInt8.(vcat(header(0, 1, 96), track(ok))))[1]) == 1
+    end
+
+    @testset "isolated" begin
+        N(t) = Note(t, t + 0.1, 60, 64)
+        notes = N.([0.0, 1.0, 1.05, 2.0, 2.0, 3.0, 3.2, 3.29])
+        # 0.0: alone · 1.0, 1.05: 0.05 apart · 2.0 twice · 3.0: neighbours −1.0 and +0.2 → isolated ·
+        # 3.2, 3.29: 0.09 apart; with 0.04 either side all but the two at 2.0 are isolated
+        @test isolated(notes) == [1, 6]
+        @test isolated(notes; before = 0.04, after = 0.04) == [1, 2, 3, 6, 7, 8]
+        @test isolated(Note[]) == Int[]
+        @test_throws ArgumentError isolated(N.([1.0, 0.0]))
+    end
+
+    @testset "sounding_until" begin
+        notes = [Note(0.0, 1.0, 60, 64), Note(0.5, 1.5, 64, 64), Note(2.0, 2.5, 60, 64), Note(3.0, 3.5, 67, 64)]
+        pedal = [(0.9, true), (2.8, false)]
+        e = sounding_until(notes, pedal; release = 0.3)
+        @test e[1] ≈ 2.0          # under the pedal until 3.1, but C4 is struck again at 2.0
+        @test e[2] ≈ 3.1          # released under the pedal: pedal up 2.8 + 0.3
+        @test e[3] ≈ 3.1
+        @test e[4] ≈ 3.8
+    end
+
+    @testset "band_power: a sine gives A²/2, bands are separate" begin
+        fs = 44100.0
+        t = (0:round(Int, 0.3fs)-1) ./ fs
+        x = 0.5 .* sin.(2π * 440 .* t) .+ 0.05 .* sin.(2π * 880 .* t .+ 1)
+        P = band_power(x, fs, 0.1, 0.16, [440.0, 880.0, 1320.0], 60.0)
+        @test 10log10(P[1] / (0.5^2 / 2)) ≈ 0 atol = 0.5
+        @test 10log10(P[2] / (0.05^2 / 2)) ≈ 0 atol = 0.5
+        @test P[3] < 1e-4 * P[2]
+        @test band_power(x, fs, 0.1, 0.16, [440.0], 60.0)[1] ≈ P[1]
+        # outside the signal counts as zero
+        @test band_power(x, fs, 10.0, 10.06, [440.0], 60.0) == [0.0]
+    end
+
+    @testset "curve_c / curve_gamma" begin
+        @test curve_gamma(0) == 1
+        @test curve_gamma(1) ≈ 1 / 4
+        @test curve_gamma(-1) ≈ 4
+        @test curve_c(curve_gamma(0.37)) ≈ 0.37
+    end
+
+    @testset "fit_gamma recovers a known γ under offsets, noise and outliers" begin
+        rng = Xoshiro(7)
+        n = 3000
+        γtrue = 0.62
+        u = rand(rng, 10:120, n)
+        year = rand(rng, 1:5, n)
+        oct = rand(rng, 1:6, n)
+        gy = [0.0, 3.0, -2.0, 5.5, 1.0]
+        go = [0.0, -4.0, 2.0, 1.0, -1.5, 3.0]
+        model(v) = v < 40 ? 40log10(v / 40) : 25log10(v / 40)   # a kinked model level
+        D = [model(127 * (u[i] / 127)^γtrue) - gy[year[i]] - go[oct[i]] + 0.5randn(rng) for i in 1:n]
+        D[1:30] .+= 25                                          # outliers
+        f = fit_gamma((i, v) -> model(v), u, D, (year, oct))
+        @test f.γ ≈ γtrue rtol = 0.01
+        @test f.offsets[(1, 4)] - f.offsets[(1, 1)] ≈ gy[4] - gy[1] atol = 0.1
+        @test f.offsets[(2, 2)] ≈ go[2] - go[1] atol = 0.1
+        @test sort(abs.(f.resid))[n ÷ 2] < 0.6
+        @test_throws DimensionMismatch fit_gamma((i, v) -> model(v), u, D[1:10], (year, oct))
+    end
+end

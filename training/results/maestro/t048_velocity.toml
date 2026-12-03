@@ -1,0 +1,8 @@
+# T-048: the Velocity curve fitted on MAESTRO v3.0.0 (CC BY-NC-SA 4.0, ADR-0007)
+gamma = 1.4260203592879237
+velocity_curve = -0.255997289640567
+onsets = 1136
+pieces = 44
+rms_db = 3.6774818948114625
+rms_db_default_curve = 3.7895986616938475
+model = "salamander-c5/2026-12-02"

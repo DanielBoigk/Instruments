@@ -1,0 +1,13 @@
+# MAESTRO results (CC BY-NC-SA 4.0)
+
+Derived from MAESTRO v3.0.0 (ATTRIBUTION.md); research use, never compiled into the plugin (ADR-0007).
+
+| File | Written by | Content |
+| --- | --- | --- |
+| `t048_velocity.toml` | `t048_velocity.jl fit` | fitted exponent `gamma`, the *Velocity curve* value `velocity_curve` (−1…1; the preset holds it in %), onset and piece counts, Huber-clamped RMS residual (±6 dB) with the fit and with the default curve, the model |
+| `t048_bins.csv` | `fit` | per Disklavier-velocity bin: onsets, mean and median residual (dB) with the fit and the default curve, the MIDI velocity the fitted curve gives at the bin's centre, and the velocity that zeroes the bin's median residual (the measured curve) |
+| `t048_velocity.png` | `t048_plot.py` | the measured curve against the fitted exponent and the identity; the residual of every onset over velocity, per year |
+| `t048_points.csv` | `fit` | per onset: piece (index in the sorted subset), year, key, Disklavier velocity `u`, measured level shifted by its fitted offsets, model level at the fitted curve, residual (dB) |
+
+Inputs (not committed, under `data/t048/`): `model.csv` (band powers of the reference model per key
+36–96, MIDI velocity 1–127, harmonic 1–6), `partials.csv`, `onsets.csv` (`measure`).

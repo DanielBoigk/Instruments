@@ -8,16 +8,17 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Last done
 
-**[[t-044-editor-play-shell|T-044]] done** (the maintainer's look at the captures pending): the editor's Play shell at 720 × 400: light/dark theme (System/Light/Dark, state section `EDIT`, not in presets; *System* reads the OS on a helper thread, Linux via `gdbus`), the website's `math𝄞truct` wordmark and look (pills, black sliders, round theme button), Play/Edit tabs (Edit a placeholder), pedal dock with Sostenuto/Soft *unsupported*, monochrome keyboard, labelled meters, Details with font licences, 33/250 ms repaint. *Sustain* renamed **String sustain**. Also fixed: the X11 window size at host scales ≠ 1 (baseview ignored the fallback scale when sizing). Implemented by Codex, reviewed by Mistral (no defects).
+**[[t-048-maestro-velocity-calibration|T-048]] done**: the *Velocity curve* fitted on MAESTRO (50 test-split pieces, 1,136 isolated onsets, attack level in harmonic bands against the reference model, offsets per piece and key): $\gamma = 1.43$, **−25.6 %**, shipped as `presets/maestro/maestro-velocity.inpiano` (CC BY-NC-SA 4.0, outside the plugin, ADR-0007). One exponent barely helps (RMS 3.79 → 3.68 dB): the measured curve is S-shaped (plot `training/results/maestro/t048_velocity.png`), so **T-050** was opened.
 
 ## Next task
 
-**To be chosen by the maintainer.** Unblocked now: T-045 (resizable editor), T-046 (keys from the editor; also needs T-043, done), T-047 (inspector, Instrument and Note scopes). Still open: T-030 (export/import from the GUI), T-048 (MAESTRO velocity calibration), T-049 (MTS-ESP).
+**To be chosen by the maintainer.** Unblocked: T-050 (shaped velocity response, new), T-045 (resizable editor), T-046 (keys from the editor), T-047 (inspector), T-030 (export/import from the GUI), T-049 (MTS-ESP).
 
-- **Read for that:** the chosen task's backlog row (write its page first); for T-045–T-047 [[spec-003-piano-editor|Spec 003]] and [[t-044-editor-play-shell|T-044]] (*Decisions*, *Outcome*); for T-030 [[t-019-state-and-presets|T-019]].
+- **Read for that:** the chosen task's backlog row (write its page first); for T-050 [[t-048-maestro-velocity-calibration|T-048]] (*Outcome*) and [[t-018-velocity-and-tuning|T-018]] (D2); for T-045–T-047 [[spec-003-piano-editor|Spec 003]] and [[t-044-editor-play-shell|T-044]] (*Decisions*, *Outcome*); for T-030 [[t-019-state-and-presets|T-019]].
 
 ## Hints for the next session
 
+- **T-048's driver:** `t048_velocity.jl model | measure | fit` (~12 s, ~10 s, ~40 s with `-t 8`; needs `download.jl maestro`, 1.9 GB), `t048_plot.py` for the plot (matplotlib in a scratch venv). It `include`s T-007's script, so all scripts share `Main`: give new helpers distinct names (`read_csv` and `halfwidth` already exist there). Anything from MAESTRO goes to `training/results/maestro/` or `presets/maestro/` (CC BY-NC-SA), never into `crates/`.
 - **Tuning (T-018):** maths in `crates/dsp/src/piano/tuning.rs` (`key_cents`: per-key first-partial cents from 12-TET; `CoeffSet::new` multiplies every mode of a key by one ratio, and keeps the old `freq × A4/440` path exactly when the shift is 0). A stepped parameter is a `DESCRIPTIONS` entry with `labels`; its value is the label index, stored as `f32`. Parameter text stays within Latin-1 (the editor's font has no ♯/♭; a test checks).
 - **State and presets (T-019):** new non-parameter state is a new v4 section (4-byte tag) in `crates/params/src/state.rs`, never a new version; state and preset loads both go through `PianoMainThread::apply_snapshot` (`crates/piano/src/params.rs`). A new model also means updating `[model]` in `crates/piano/presets/*.inpiano` (a test fails otherwise).
 - **Parameters (T-025):** a new parameter is one entry in `DESCRIPTIONS` in `crates/piano/src/params.rs` (new id, never reuse one) plus its application in `audio.rs` (`Class::Recompute` → `SettingsRequests` via `update_recompute`/`sync_recompute`); state v3 needs no bump. **Shared machine:** when told to limit cores, use `CARGO_BUILD_JOBS=2`, `nextest -j 2`, `nice`; for helpers `taskset -c 0,1`.

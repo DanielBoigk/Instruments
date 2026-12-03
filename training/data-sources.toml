@@ -65,13 +65,14 @@ method = "zip-subset"
 zip_url = "https://storage.googleapis.com/magentadata/datasets/maestro/v3.0.0/maestro-v3.0.0.zip"
 zip_size = 108445099632
 zip_prefix = "maestro-v3.0.0/"
-total_size = 318383126
+total_size = 1897390218
 notes = """
 The full release is one 108 GB zip. We take the complete MIDI package (all 1276 \
 performances, for velocity and pedal statistics) and the metadata, plus the audio of a \
 documented subset read from the big zip with HTTP range requests: from the test split, \
 the shortest recording of each of the ten years (2004–2018), i.e. ten pieces, about \
-24 minutes, one per recording year and so per recording setup. The 2015 file name says \
+24 minutes, one per recording year and so per recording setup (T-014); T-048 extends this to \
+the five shortest of each year, 50 pieces, about 169 minutes, for velocity statistics. The 2015 file name says \
 \"AUDIO-from_mp3\", which suggests a lossy source: check its spectrum before using it \
 for spectral fits. Audio is 16 bit stereo WAV, 44.1 kHz up to 2015 and 48 kHz in 2017 and \
 2018. The MD5s of the MIDI package and the CSV match those Google Storage reports. Research \
@@ -138,3 +139,203 @@ size = 40643000
 path = "2018/MIDI-Unprocessed_Recital17-19_MID--AUDIO_18_R1_2018_wav--3.wav"
 sha256 = "77d6a7e740474fa1d05fe78c1892ba21fe5578f6e9ffc6600eae9dbfdc04bd2b"
 size = 27256068
+
+[[maestro.members]]
+path = "2004/MIDI-Unprocessed_XP_18_R1_2004_01-02_ORIG_MID--AUDIO_18_R1_2004_03_Track03_wav.wav"
+sha256 = "b35dbcf0d6a7b7fa8b15c032b11f082173d0b57ba969e0c347692388c90ad8cf"
+size = 33502192
+
+[[maestro.members]]
+path = "2004/MIDI-Unprocessed_SMF_02_R1_2004_01-05_ORIG_MID--AUDIO_02_R1_2004_08_Track08_wav.wav"
+sha256 = "9bc150a23cc57fa24e7037c8baa5850f0e15fbcbfadac77911b387f773022f3f"
+size = 34321496
+
+[[maestro.members]]
+path = "2004/MIDI-Unprocessed_XP_04_R1_2004_03-05_ORIG_MID--AUDIO_04_R1_2004_06_Track06_wav.wav"
+sha256 = "fda2a48a5457106defbe408d61453bdedb125548759cc18bf570e977ecf8cf47"
+size = 34783792
+
+[[maestro.members]]
+path = "2004/MIDI-Unprocessed_XP_14_R1_2004_04_ORIG_MID--AUDIO_14_R1_2004_05_Track05_wav.wav"
+sha256 = "a23b6c4a295d342e875477b549da5a978afa5eedb77d589dbdae17dbd52b1ee4"
+size = 42678728
+
+[[maestro.members]]
+path = "2006/MIDI-Unprocessed_06_R1_2006_01-04_ORIG_MID--AUDIO_06_R1_2006_02_Track02_wav.wav"
+sha256 = "abea021bdead6cbf14bbafbae321ae317330254116dfc8c94e53dca5028eed31"
+size = 55169184
+
+[[maestro.members]]
+path = "2006/MIDI-Unprocessed_01_R1_2006_01-09_ORIG_MID--AUDIO_01_R1_2006_02_Track02_wav.wav"
+sha256 = "c1da3837d0588b8722ba3840b2ebcd29b64c2ee955641ffba6c983eac1e28f88"
+size = 66144936
+
+[[maestro.members]]
+path = "2006/MIDI-Unprocessed_24_R1_2006_01-05_ORIG_MID--AUDIO_24_R1_2006_03_Track03_wav.wav"
+sha256 = "a907ded0080d769dd68316048563e1eb125c1e31f8da8aa901268ba4d5d5ba3d"
+size = 75996284
+
+[[maestro.members]]
+path = "2006/MIDI-Unprocessed_01_R1_2006_01-09_ORIG_MID--AUDIO_01_R1_2006_04_Track04_wav.wav"
+sha256 = "51b76e06293d2b310f96c787025f43b1f443ded1033805b1cdc05838117cd9d0"
+size = 84630404
+
+[[maestro.members]]
+path = "2008/MIDI-Unprocessed_10_R2_2008_01-05_ORIG_MID--AUDIO_10_R2_2008_wav--1.wav"
+sha256 = "a79f165c889b4695e4ce5f4f0218c1e6f6dcf8e28017b808bdf3d187a716043d"
+size = 17137212
+
+[[maestro.members]]
+path = "2008/MIDI-Unprocessed_10_R2_2008_01-05_ORIG_MID--AUDIO_10_R2_2008_wav--2.wav"
+sha256 = "83e0e263e16f3f15857b263d5dafffec9ba8bd7b7cd599e743ac00792e9fea9d"
+size = 24654700
+
+[[maestro.members]]
+path = "2008/MIDI-Unprocessed_08_R1_2008_01-05_ORIG_MID--AUDIO_08_R1_2008_wav--3.wav"
+sha256 = "2dede341a9ebb57f986fc040462f6679cd93b219c7aebe5c3dc4d1c5d31c7838"
+size = 29216644
+
+[[maestro.members]]
+path = "2008/MIDI-Unprocessed_12_R3_2008_01-04_ORIG_MID--AUDIO_12_R3_2008_wav--3.wav"
+sha256 = "a24c9c736ec5b1a43e9176e99fc94b777959282dcbbc431298ea9e45a709e7e6"
+size = 30237868
+
+[[maestro.members]]
+path = "2009/MIDI-Unprocessed_11_R1_2009_06-09_ORIG_MID--AUDIO_11_R1_2009_11_R1_2009_07_WAV.wav"
+sha256 = "70390e33235b390d34a492414b98ad883c43d0c6daeb5b7f847b4c58357e0a84"
+size = 29061164
+
+[[maestro.members]]
+path = "2009/MIDI-Unprocessed_08_R1_2009_01-04_ORIG_MID--AUDIO_08_R1_2009_08_R1_2009_03_WAV.wav"
+sha256 = "95aa8bd56156bd1002482b0127047c9ce8a37cf7d64d77b99ae6d911e983144b"
+size = 42290436
+
+[[maestro.members]]
+path = "2009/MIDI-Unprocessed_11_R1_2009_01-05_ORIG_MID--AUDIO_11_R1_2009_11_R1_2009_04_WAV.wav"
+sha256 = "521412a3d0865ce6588fd75e097483f69e4900e7c9223af2e8cfc117c5492fc1"
+size = 47928496
+
+[[maestro.members]]
+path = "2009/MIDI-Unprocessed_08_R1_2009_01-04_ORIG_MID--AUDIO_08_R1_2009_08_R1_2009_04_WAV.wav"
+sha256 = "ba578c5519fa7d7c563e3b48430ad26c6b16385750000dccb6cc0cec70d4757f"
+size = 48687764
+
+[[maestro.members]]
+path = "2011/MIDI-Unprocessed_03_R2_2011_MID--AUDIO_R2-D1_06_Track06_wav.wav"
+sha256 = "bcfefed60076129edbc77b549bd99b96ed2fc038401203cee640330e329c3cc5"
+size = 22931500
+
+[[maestro.members]]
+path = "2011/MIDI-Unprocessed_07_R1_2011_MID--AUDIO_R1-D3_03_Track03_wav.wav"
+sha256 = "5c6f0113bdc0e1d3af5afdd7c0363441150824302212cb26b05f62f19a0a7b68"
+size = 24540680
+
+[[maestro.members]]
+path = "2011/MIDI-Unprocessed_02_R1_2011_MID--AUDIO_R1-D1_10_Track10_wav.wav"
+sha256 = "236e4cc3776eb838074168380bac0dd02cb6ac8aafc57546fa1453fc0697b2be"
+size = 27514364
+
+[[maestro.members]]
+path = "2011/MIDI-Unprocessed_18_R1_2011_MID--AUDIO_R1-D7_07_Track07_wav.wav"
+sha256 = "d84a3eaf94d491f2c939faf2f0bd177c170abd718e290bcdef4eb249702373a1"
+size = 31029412
+
+[[maestro.members]]
+path = "2013/ORIG-MIDI_03_7_6_13_Group__MID--AUDIO_09_R1_2013_wav--3.wav"
+sha256 = "1fdc6bb09daf206a9248206387385d006e3c61260cc1d25f7c3ab68a758918e0"
+size = 34217932
+
+[[maestro.members]]
+path = "2013/ORIG-MIDI_01_7_6_13_Group__MID--AUDIO_04_R1_2013_wav--1.wav"
+sha256 = "e69b778489fad4c30ec163df1ebb69bc02d1684995dcfdc2a5d9e8127dd9f686"
+size = 36901860
+
+[[maestro.members]]
+path = "2013/ORIG-MIDI_02_7_6_13_Group__MID--AUDIO_08_R1_2013_wav--4.wav"
+sha256 = "254cad50b70e5a7870519c7bfea903439c41d0825f07d561d0921534dd4aee65"
+size = 39076468
+
+[[maestro.members]]
+path = "2013/ORIG-MIDI_01_7_7_13_Group__MID--AUDIO_13_R1_2013_wav--3.wav"
+sha256 = "6006435a3f79bca016898f36c2b5b21ace2a211b005c115594c71fa140bdbaac"
+size = 45560248
+
+[[maestro.members]]
+path = "2014/MIDI-UNPROCESSED_01-03_R1_2014_MID--AUDIO_01_R1_2014_wav--2.wav"
+sha256 = "fe4b6d9298bc62d258dc74f1e11ffeec4380b27c39966acc68e7cb1d1434c393"
+size = 26321168
+
+[[maestro.members]]
+path = "2014/MIDI-UNPROCESSED_04-05_R1_2014_MID--AUDIO_04_R1_2014_wav--5.wav"
+sha256 = "739ae7254f7ff19f8d85cd666dfbb6ac2874d21deee7a690fdd6aa3b974de575"
+size = 35018424
+
+[[maestro.members]]
+path = "2014/MIDI-UNPROCESSED_11-13_R1_2014_MID--AUDIO_11_R1_2014_wav--1.wav"
+sha256 = "395dec82e36939f43c8c02b361bedda09d0f92d7c80c1f09421c24972283692c"
+size = 38600368
+
+[[maestro.members]]
+path = "2014/MIDI-UNPROCESSED_19-21_R3_2014_MID--AUDIO_21_R3_2014_wav--1.wav"
+sha256 = "672235b3a5dacbd2def313cd658afeb4be6afce6c2e33029bf916250a5d21ebc"
+size = 43054652
+
+[[maestro.members]]
+path = "2015/MIDI-Unprocessed_R2_D1-2-3-6-7-8-11_mid--AUDIO-from_mp3_03_R2_2015_wav--1.wav"
+sha256 = "4ad44caf3896990b507e209e41e5e4632da003f7796d39783b028cbbbb4ccf7a"
+size = 20276672
+
+[[maestro.members]]
+path = "2015/MIDI-Unprocessed_R1_D1-1-8_mid--AUDIO-from_mp3_06_R1_2015_wav--6.wav"
+sha256 = "9ace3b72a432e0cb3a60b1b75f7531968ef40890fb11da4df70858506fc8f290"
+size = 24205616
+
+[[maestro.members]]
+path = "2015/MIDI-Unprocessed_R1_D1-9-12_mid--AUDIO-from_mp3_11_R1_2015_wav--3.wav"
+sha256 = "7bba1611c2673432d0c72f2702f4beffa0ae4373b838c150f16194ba6c177c96"
+size = 26747432
+
+[[maestro.members]]
+path = "2015/MIDI-Unprocessed_R1_D1-1-8_mid--AUDIO-from_mp3_05_R1_2015_wav--4.wav"
+sha256 = "07f4940fcdc4ff769594e693233d05969c49548b02ac2c5f2b9d7cbdfcdae12e"
+size = 27559420
+
+[[maestro.members]]
+path = "2017/MIDI-Unprocessed_083_PIANO083_MID--AUDIO-split_07-09-17_Piano-e_2_-06_wav--1.wav"
+sha256 = "18c4370a07c615f54d611a714912f18b19f1407253c6c3a611cf45c015a84241"
+size = 46230676
+
+[[maestro.members]]
+path = "2017/MIDI-Unprocessed_065_PIANO065_MID--AUDIO-split_07-07-17_Piano-e_3-01_wav--3.wav"
+sha256 = "1a6c87c7bf4572301a03fa3f8e744ccdf9f0770727dc9f574a8326e3d7a79b30"
+size = 51545740
+
+[[maestro.members]]
+path = "2017/MIDI-Unprocessed_056_PIANO056_MID--AUDIO-split_07-07-17_Piano-e_1-05_wav--1.wav"
+sha256 = "639a767b754165e66a850516ff1cd9b5fee5c4ecd141d1affbf9bd1d5c951866"
+size = 51970556
+
+[[maestro.members]]
+path = "2017/MIDI-Unprocessed_046_PIANO046_MID--AUDIO-split_07-06-17_Piano-e_2-02_wav--2.wav"
+sha256 = "aa292835bf6537a60bdebaac504ee69ea103976abe997d4afee36a120473b4cc"
+size = 54229424
+
+[[maestro.members]]
+path = "2018/MIDI-Unprocessed_Recital9-11_MID--AUDIO_09_R1_2018_wav--2.wav"
+sha256 = "69b6203015061a7675ed8560a9a1972e70dd005b4fad565a4b6b77b518766675"
+size = 39736312
+
+[[maestro.members]]
+path = "2018/MIDI-Unprocessed_Recital9-11_MID--AUDIO_09_R1_2018_wav--5.wav"
+sha256 = "12e48c94f33e85fa391753f0b632e1d5c29591c4d10b1ce9a2f7b604bd2e25e1"
+size = 41585796
+
+[[maestro.members]]
+path = "2018/MIDI-Unprocessed_Recital17-19_MID--AUDIO_19_R1_2018_wav--3.wav"
+sha256 = "5084e203e8630c2b8ce0592e7f04d7077d9467a3e37da7e2175347bb6bbed73f"
+size = 45388612
+
+[[maestro.members]]
+path = "2018/MIDI-Unprocessed_Recital16_MID--AUDIO_16_R1_2018_wav--3.wav"
+sha256 = "f11bbc579d0110fbd38c9dd8a5c2889f226ffe502fe81866f30cefd6e8380651"
+size = 48322460

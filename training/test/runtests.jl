@@ -107,4 +107,5 @@ end
     include("referencepiano.jl")
     include("releasefit.jl")
     include("pianomodelfile.jl")
+    include("velocityfit.jl")
 end

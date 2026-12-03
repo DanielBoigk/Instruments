@@ -874,3 +874,39 @@ fn project_theme_loads_saves_and_survives_preset_loads() {
     state.load(&handle, &mut [3, 0, 0].as_slice()).unwrap();
     assert_eq!(saved_theme(), Theme::System);
 }
+
+/// T-048: the MAESTRO velocity preset (CC BY-NC-SA, outside the plugin) parses, names the
+/// compiled-in model, and loads from a file through `preset-load` with its value in range.
+#[test]
+fn maestro_velocity_preset_loads_from_file() {
+    use clack_extensions::preset_discovery::prelude::*;
+    use instruments_params::Snapshot;
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../presets/maestro/maestro-velocity.inpiano");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let (snapshot, _) = Snapshot::from_preset(&text).unwrap();
+    let (default, _) = Snapshot::from_preset(include_str!("../presets/default.inpiano")).unwrap();
+    assert_eq!(
+        snapshot.model, default.model,
+        "the preset names another model"
+    );
+    let &(_, curve) = snapshot.params.iter().find(|(id, _)| *id == 4).unwrap();
+    assert!(
+        (-100.0..=100.0).contains(&curve),
+        "Velocity curve {curve} out of range"
+    );
+
+    let (_entry, mut plugin) = load();
+    let handle = plugin.plugin_handle();
+    let params = handle.get_extension::<PluginParams>().unwrap();
+    let presets = handle.get_extension::<PluginPresetLoad>().unwrap();
+    let clap_path = std::ffi::CString::new(path.canonicalize().unwrap().to_str().unwrap()).unwrap();
+    presets
+        .load_from_location(&handle, Location::File { path: &clap_path }, None)
+        .unwrap();
+    assert_eq!(
+        params.get_value(&handle, ClapId::new(4)),
+        Some(f64::from(curve))
+    );
+}

@@ -1,0 +1,16 @@
+# Derived from MAESTRO v3.0.0 by Google Magenta (CC BY-NC-SA 4.0); Hawthorne et al., ICLR 2019.
+# This preset is licensed CC BY-NC-SA 4.0 (see LICENSE beside it; ADR-0007). T-048.
+format = "instruments-piano-preset"
+format_version = 1
+
+[preset]
+name = "MAESTRO velocity"
+creator = "Instruments"
+description = "Velocity curve fitted so that Disklavier (MAESTRO) MIDI velocities give the recorded change of loudness. CC BY-NC-SA 4.0."
+
+[model]
+name = "salamander-c5"
+version = "2026-12-02"
+
+[params]
+"4" = -25.6 # Velocity curve

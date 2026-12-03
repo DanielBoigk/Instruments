@@ -64,7 +64,7 @@ hex(data) = bytes2hex(sha256(data))
         @test Set(keys(srcs)) == Set(["salamander", "maps", "maestro"])
         @test srcs["salamander"]["license"] == "CC-BY-3.0"
         @test srcs["maps"]["method"] == "manual"
-        @test length(srcs["maestro"]["members"]) == 10
+        @test length(srcs["maestro"]["members"]) == 50          # T-014: 10, T-048 D3: five per year
         # the recorded archive must carry a checksum: that is the point of the task
         f = only(srcs["salamander"]["files"])
         @test occursin(r"^[0-9a-f]{64}$", f["sha256"]) && f["size"] == srcs["salamander"]["total_size"]

@@ -3,7 +3,7 @@ title: "Backlog — all tasks, dependencies, and the flow per item"
 ---
 # Backlog — all tasks, dependencies, and the flow per item
 
-One page per task in this folder, following the [[t-nnn|task template]], and one row per task below; the next free number is **T-050**.
+One page per task in this folder, following the [[t-nnn|task template]], and one row per task below; the next free number is **T-051**.
 
 **Session rule:** one task per session, the one [[status|Status]] names. If the next task has only a row and no page yet, the first step is to write its page (template: [[t-nnn|task template]]: *Read for that*, *What*, *Done when*) and stop for the maintainer's review if anything in it is a real decision.
 
@@ -57,5 +57,6 @@ The flow per task: **tests first** → implement until the gates are green (`car
 | T-045 | Resizable editor (CLAP `gui` resize through baseview and hosts) with Spec 003's responsive layouts | rust | T-044 | open |
 | T-046 | Keys from the editor: GUI note queue with ownership, Audition, note picker, select-without-sound in Edit (Spec 003) | rust | T-044, T-043 | open |
 | T-047 | Editor inspector, Instrument and Note scopes: override design (scoped metadata, per-key recompute, state keyed to model identity), note list, rows, reset, Apply; String scope after T-010 (Spec 003) | rust, piano | T-044, T-019 | open |
-| [[t-048-maestro-velocity-calibration\|T-048]] | Velocity curve calibrated on MAESTRO: Disklavier MIDI velocity → loudness per key, fitted to the model's layers; result as a CC BY-NC-SA user preset outside the plugin (ADR-0007) | julia | T-018 | in progress |
+| [[t-048-maestro-velocity-calibration\|T-048]] | Velocity curve calibrated on MAESTRO: Disklavier MIDI velocity → loudness per key, fitted to the model's layers; result as a CC BY-NC-SA user preset outside the plugin (ADR-0007) | julia | T-018 | done |
 | T-049 | MTS-ESP microtuning (ODDSound client, per-note retuning at any time) and Scala `.scl` import | rust | T-018 | open |
+| T-050 | Shaped velocity response: MAESTRO's measured curve is S-shaped, which one exponent cannot follow (T-048 *Outcome*); decide between a multi-point *Velocity curve* and refitting the model's level below its first layer (T-007's guessed 40 dB/decade) and above its last, then build it | julia, rust | T-048 | open |
