@@ -3,7 +3,7 @@ title: "Backlog — the open tasks, and the flow per task"
 ---
 # Backlog — the open tasks, and the flow per task
 
-The tasks still to do, by category. Read only your category's page (linked in each heading) for the full row; finished tasks are in [[done|Done]]. The next free number is **T-051**.
+The tasks still to do, by category. Read only your category's page (linked in each heading) for the full row; finished tasks are in [[done|Done]]. The next free number is **T-052**.
 
 **Session rule:** one task per session, the one [[status|Status]] names. If the task has no page yet, the first step is to write it (template: [[t-nnn|task template]]) in its category folder and stop for the maintainer's review if anything in it is a real decision.
 
@@ -29,11 +29,12 @@ The tasks still to do, by category. Read only your category's page (linked in ea
 - **T-024** Multithreading (only if one core is not enough) — after T-011, T-008
 - **T-029** Quality levels and cost settings — after T-008, T-025
 - **T-030** Settings export/import from the GUI — after T-019, T-020
-- **T-035** [[t-035-velocity-timbre|Velocity dependence of the timbre]] — after T-006 (*proposed*)
+- **T-035** [[t-035-velocity-timbre|Velocity dependence of the timbre]] — after T-006 (*in progress*)
 - **T-045** Resizable editor — after T-044
 - **T-046** Keys from the editor — after T-044, T-043
 - **T-047** Editor inspector — after T-044, T-019
 - **T-049** MTS-ESP and Scala import — after T-018
+- **T-051** [[t-051-soft-layers-refit-experiment|Experiment: v1 and v2 as excitation layers]] — after T-035
 
 ## [[backlog-electric-piano|Electric piano]]
 

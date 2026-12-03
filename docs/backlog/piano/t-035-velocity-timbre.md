@@ -3,7 +3,7 @@ title: "T-035 — Velocity dependence of the timbre: soft notes below the first 
 ---
 # T-035 — Velocity dependence of the timbre: soft notes below the first layer darker, as Salamander's v1–v3 are; the hammer felt and strike position as an analysis
 
-**Status:** proposed · **Implementation:** Claude · **Area:** julia, rust, piano · **Depends on:** T-006 (T-050 for the level law below the first layer)
+**Status:** in progress · **Implementation:** Claude · **Area:** julia, rust, piano · **Depends on:** T-006 (T-050 for the level law below the first layer)
 
 **Read for that:** [[t-050-shaped-velocity-response|T-050]] (*What the samples already say*, D1, *Outcome*), [[t-007-modal-reference-piano|T-007]] H3 (velocity between and below the layers), [[piano-model-file|Piano model file]] (*Excitation*, *Validation*), [[piano-05-the-hammer|Piano 05]], [[piano-12-fitting-to-recordings|Piano 12]] step 1 item 4; code: `training/src/ReferencePiano.jl` (`excitation_db`), `crates/dsp/src/piano/model.rs` (`velocity_weights`), `training/scripts/t050_layers.jl`; data: `training/results/salamander/partials.csv` (T-006: per-partial onset levels of all 16 layers, both mics).
 
@@ -38,7 +38,7 @@ So what is missing is below the first layer, and it is about as large as what T-
 3. **Refit T-048/T-050's curve** against the new model (`t048_velocity.jl model | fit`) only if the broadband level below 40 moved (D3 keeps it where it is, so expected: no change; checked, not assumed).
 4. **The hammer as an analysis** (D2): fit felt stiffness $p$ (and $K$ relative to it) per sampled key to the tilt over all 16 layers, and the strike position $x_0/L$ to the comb notches of the onset spectra; results and plots only, for the physical stage ([[piano-model-file|Piano model file]], *physical* tables) — not in the model.
 
-## Decisions (proposed)
+## Decisions (accepted by the maintainer, 2026-12-04; D1 (c) to be run later as an experiment, [[t-051-soft-layers-refit-experiment|T-051]])
 
 | | Question | Options | Proposal |
 | --- | --- | --- | --- |
