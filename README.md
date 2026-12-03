@@ -2,7 +2,7 @@
 
 Software instruments as **Rust audio plugins** (CLAP + VST3, standalone), with learned models (state-space models) **trained in Julia** and run in Rust on the audio thread.
 
-Documentation is the vault in [`docs/`](docs/index.md), published at <https://danielboigk.github.io/Instruments/>.
+Documentation is the vault in [`docs/`](docs/index.md), published at <https://mathstruct.github.io/Instruments/>.
 
 ## Getting started
 
