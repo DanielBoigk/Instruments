@@ -12,9 +12,9 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Next task
 
-**To be chosen by the maintainer.** Unblocked: T-047 (inspector; it can read T-046's selected note, `PianoShared::selected_note`, and reuse T-045's width classes), T-051 (experiment: v1 and v2 as excitation layers, compared with T-035's tilt), T-030 (export/import from the GUI; a file dialog could also open Scala files).
+**[[t-047-editor-inspector|T-047]] (editor inspector)**, chosen by the maintainer. Its page is written with decisions D1–D9 (six per-note fields as offsets on the fit, composed with the instrument value; three new *Voicing* parameters; edits through the coefficient worker; state section `NOTE` and a preset `[notes]` table, kept across a model change; note list beside the rows; no search, no Apply). **Wait for the maintainer's review of D1–D9** before writing code.
 
-- **Read for that:** the chosen task's page or row ([[backlog|Backlog]]; write its page first if it has none); for T-047 [[spec-003-piano-editor|Spec 003]] (*Edit*), [[t-046-keys-from-the-editor|T-046]] (*Outcome*), [[t-045-resizable-editor|T-045]] (*Outcome*), [[t-019-state-and-presets|T-019]]; for T-051 [[t-035-velocity-timbre|T-035]] (*Outcome*) and [[t-050-shaped-velocity-response|T-050]] D1; for T-030 [[t-019-state-and-presets|T-019]] and [[t-049-mts-esp-and-scala|T-049]] D6.
+- **Read for that:** [[t-047-editor-inspector|T-047]], [[spec-003-piano-editor|Spec 003]] (*Edit*), [[t-046-keys-from-the-editor|T-046]] (*Outcome*), [[t-045-resizable-editor|T-045]] (*Outcome*), [[t-019-state-and-presets|T-019]], [[t-016-parameter-changes-and-coefficient-swap|T-016]].
 
 ## Hints for the next session
 
