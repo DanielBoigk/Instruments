@@ -35,7 +35,7 @@ The editor serves two jobs: **playing** the instrument while watching its respon
 | Edit | Scope (Instrument → Note → String), parameter search, override marks, inspector |
 | Bottom dock | Pedal states above the A0–C8 keyboard, visible in both tabs |
 
-- At today's fixed **720 × 400** (T-020 D4) the core Play controls and the keyboard stay visible. A **resizable** window (T-045) adds: meters beside the controls when wide; stacked, with the middle region scrolling on its own, when narrow; a fit-to-window keyboard overview with octave zoom or horizontal scrolling for larger key targets; in Edit, note list and inspector side by side when wide, selector above inspector when compact.
+- At the default **720 × 400** (T-020 D4) the core Play controls and the keyboard stay visible. The window is **resizable** ([[t-045-resizable-editor|T-045]]: 480 × 360 to 2560 × 1600, kept per project): meters beside the controls and Microtuning on Play when wide; one column of controls, with the middle region scrolling on its own, when narrow; the keyboard fits the window's width. Still planned: octave zoom or horizontal scrolling of the keyboard for larger key targets (T-046); in Edit, note list and inspector side by side when wide, selector above inspector when compact (T-047).
 - Switching tabs keeps the selected note, string and scroll positions.
 - The model's name is in the header; version, source, fit provenance and licences (with the existing attribution) in a details popover or panel.
 
@@ -52,7 +52,7 @@ T-020 D5 made the keyboard display-only. When it plays: black keys win overlappi
 
 ## Edit
 
-**Microtuning** ([[t-049-mts-esp-and-scala|T-049]]) sits at the top of Edit, because the Play view is full at 720 × 400: the *MTS-ESP* switch with the connection status, and the Scala scale and mapping choosers. While a followed master or a Scala scale makes Play's tuning controls ineffective, those are greyed there.
+**Microtuning** ([[t-049-mts-esp-and-scala|T-049]]) sits at the top of Edit, because the Play view is full at 720 × 400 (a wide window shows it on Play too, T-045): the *MTS-ESP* switch with the connection status, and the Scala scale and mapping choosers. While a followed master or a Scala scale makes Play's tuning controls ineffective, those are greyed there.
 
 The inspector follows **Instrument → Note → String** and names its target explicitly (*C4 · MIDI 60*, later *· String 2 of 3*). Each parameter shows its scope.
 

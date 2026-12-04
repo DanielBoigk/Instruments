@@ -385,6 +385,7 @@ impl PluginStateImpl for PianoMainThread<'_> {
         };
         let mut snapshot = self.shared.params.store.snapshot(Some(model));
         snapshot.theme = self.shared.theme.load(Ordering::Relaxed).into();
+        snapshot.editor_size = self.shared.editor_size.kept();
         snapshot.tuning = self.shared.params.scala.files();
         let bytes = snapshot.to_state().ok_or(PluginError::Message(
             "Instruments Piano state exceeds the format limits",
@@ -408,6 +409,7 @@ impl PluginStateImpl for PianoMainThread<'_> {
         self.shared
             .theme
             .store(snapshot.theme as u8, Ordering::Relaxed);
+        self.shared.editor_size.restore(snapshot.editor_size);
         Ok(())
     }
 }

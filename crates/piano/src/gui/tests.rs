@@ -111,11 +111,15 @@ fn editor_accepts_typed_values_and_resets_the_clicked_parameter() {
         wordmark: None,
         attribution: crate::model::attribution(model),
         tunings: tunings::TuningsPanel::scan(None),
+        grip: Grip::new(Arc::default()),
     };
     let params = Arc::clone(&editor.params);
     let ctx = Context::default();
     EditorApp::configure(&ctx);
-    let screen = Rect::from_min_size(Pos2::ZERO, vec2(WIDTH as f32, HEIGHT as f32));
+    let screen = Rect::from_min_size(
+        Pos2::ZERO,
+        vec2(size::DEFAULT[0] as f32, size::DEFAULT[1] as f32),
+    );
     let mut time = 0.0;
     let mut frame = |delay, events| {
         time += delay;
@@ -340,10 +344,14 @@ fn edit_tab_shows_microtuning_and_a_master_greys_the_tuning_controls() {
         wordmark: None,
         attribution: crate::model::attribution(model),
         tunings: tunings::TuningsPanel::scan(None),
+        grip: Grip::new(Arc::default()),
     };
     let ctx = Context::default();
     EditorApp::configure(&ctx);
-    let screen = Rect::from_min_size(Pos2::ZERO, vec2(WIDTH as f32, HEIGHT as f32));
+    let screen = Rect::from_min_size(
+        Pos2::ZERO,
+        vec2(size::DEFAULT[0] as f32, size::DEFAULT[1] as f32),
+    );
     let texts = |editor: &mut EditorApp| {
         let mut output = ctx.run_ui(
             RawInput {
@@ -418,4 +426,170 @@ fn edit_tab_shows_microtuning_and_a_master_greys_the_tuning_controls() {
             .iter()
             .any(|(text, _)| text == "MTS-ESP: following the master — Test")
     );
+}
+
+/// The texts drawn by one frame of `editor` at a logical window size, with their clip rects.
+fn draw_at(
+    editor: &mut EditorApp,
+    ctx: &egui::Context,
+    size: [u32; 2],
+) -> Vec<(String, egui::Rect)> {
+    use egui::{Pos2, RawInput, Rect, vec2};
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(size[0] as f32, size[1] as f32));
+    let mut texts = Vec::new();
+    // Two frames: egui sizes panels from the previous frame.
+    for _ in 0..2 {
+        let mut output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| editor.draw(ui),
+        );
+        output.textures_delta.clear();
+        texts = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some((
+                    text.galley.text().to_owned(),
+                    text.visual_bounding_rect().intersect(clipped.clip_rect),
+                )),
+                _ => None,
+            })
+            .collect();
+    }
+    texts
+}
+
+fn test_editor(tab: Tab) -> EditorApp {
+    let model = crate::model::model().unwrap();
+    EditorApp {
+        host: Arc::new(Mutex::new(None)),
+        params: Arc::new(SharedParams::default()),
+        view: Arc::new(EngineView::new(model)),
+        meters: Default::default(),
+        theme: Arc::new(AtomicU8::new(Theme::System as u8)),
+        state_dirty: Arc::new(AtomicBool::new(false)),
+        system_theme: Arc::new(AtomicU8::new(Theme::Light as u8)),
+        tab,
+        details_open: false,
+        model_name: model.manifest().name.clone(),
+        wordmark: None,
+        attribution: crate::model::attribution(model),
+        tunings: tunings::TuningsPanel::scan(None),
+        grip: Grip::new(Arc::default()),
+    }
+}
+
+#[test]
+fn every_width_class_shows_each_play_control_once_and_microtuning_only_when_wide() {
+    let mut editor = test_editor(Tab::Play);
+    let ctx = egui::Context::default();
+    EditorApp::configure(&ctx);
+    let names: Vec<&str> = control_sections(editor.params.store.cells(), &GROUPS)
+        .flat_map(|(_, controls)| controls.map(|cell| cell.desc().name))
+        .collect();
+    // Tall windows, so nothing is scrolled out of view (the middle region scrolls on its own).
+    for (size, class) in [
+        ([480, 1600], WidthClass::Narrow),
+        ([720, 1600], WidthClass::Standard),
+        ([1100, 1600], WidthClass::Wide),
+    ] {
+        assert_eq!(WidthClass::of(size[0] as f32), class);
+        let texts = draw_at(&mut editor, &ctx, size);
+        let count = |label: &str| texts.iter().filter(|(text, _)| text == label).count();
+        for name in &names {
+            assert_eq!(count(name), 1, "{name} at {size:?}: {texts:?}");
+        }
+        for label in ["L", "R", "OUTPUT AFTER GAIN"] {
+            assert!(count(label) >= 1, "{label} at {size:?}");
+        }
+        let microtuning = usize::from(class == WidthClass::Wide);
+        assert_eq!(count("MICROTUNING"), microtuning, "at {size:?}");
+        assert_eq!(count("MTS-ESP"), microtuning, "at {size:?}");
+        assert_eq!(count("Scala scale"), microtuning, "at {size:?}");
+        // Nothing drawn outside the window.
+        let window =
+            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0] as f32, size[1] as f32));
+        for (text, rect) in &texts {
+            assert!(
+                !rect.is_positive() || window.contains_rect(*rect),
+                "{text:?} at {rect:?} leaves the {size:?} window"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_header_fits_at_every_size_and_drops_the_model_name_when_narrow() {
+    let mut editor = test_editor(Tab::Play);
+    let ctx = egui::Context::default();
+    EditorApp::configure(&ctx);
+    for size in [size::MIN, size::DEFAULT, [1100, 600], size::MAX] {
+        let texts = draw_at(&mut editor, &ctx, size);
+        for label in ["Play", "Edit", "Details"] {
+            let rect = texts
+                .iter()
+                .find(|(text, _)| text == label)
+                .map(|(_, rect)| *rect)
+                .unwrap_or_else(|| panic!("{label} missing at {size:?}"));
+            assert!(
+                rect.width() > 10.0 && rect.right() <= size[0] as f32,
+                "{label} clipped at {size:?}: {rect:?}"
+            );
+        }
+        let narrow = WidthClass::of(size[0] as f32) == WidthClass::Narrow;
+        assert_eq!(
+            texts.iter().any(|(text, _)| text.starts_with("PIANO · ")),
+            !narrow,
+            "model name in the header at {size:?}"
+        );
+    }
+}
+
+#[test]
+fn dragging_the_corner_grip_requests_the_new_size() {
+    use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
+
+    let mut editor = test_editor(Tab::Play);
+    let request = Arc::clone(&editor.grip.request);
+    let ctx = egui::Context::default();
+    EditorApp::configure(&ctx);
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(720.0, 400.0));
+    let mut time = 0.0;
+    let mut frame = |events: Vec<Event>| {
+        time += 0.02;
+        let mut output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(screen),
+                time: Some(time),
+                events,
+                ..Default::default()
+            },
+            |ui| editor.draw(ui),
+        );
+        output.textures_delta.clear();
+    };
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let grab = Pos2::new(714.0, 394.0);
+    frame(vec![]);
+    frame(vec![Event::PointerMoved(grab)]);
+    frame(vec![button(grab, true)]);
+    for step in 1..=4 {
+        let pos = grab + vec2(95.0, 50.0) * step as f32;
+        frame(vec![Event::PointerMoved(pos)]);
+    }
+    // The corner was 6 × 6 points beyond the pointer: 720 + 380, 400 + 200.
+    assert_eq!(request.take(), Some([1100, 600]));
+    frame(vec![Event::PointerMoved(Pos2::new(10.0, 10.0))]);
+    assert_eq!(request.take(), Some(size::MIN));
+    frame(vec![button(Pos2::new(10.0, 10.0), false)]);
+    frame(vec![Event::PointerMoved(Pos2::new(300.0, 200.0))]);
+    assert_eq!(request.take(), None, "no request after the drag");
 }

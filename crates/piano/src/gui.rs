@@ -5,6 +5,7 @@ mod keyboard;
 mod meter;
 mod outline;
 mod palette;
+mod size;
 mod slider;
 mod system_theme;
 mod tunings;
@@ -16,7 +17,10 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use clack_extensions::gui::{GuiApiType, GuiConfiguration, GuiSize, PluginGuiImpl, Window};
+use clack_extensions::gui::{
+    AspectRatioStrategy, GuiApiType, GuiConfiguration, GuiResizeHints, GuiSize, HostGui,
+    PluginGuiImpl, Window,
+};
 use clack_plugin::prelude::*;
 use egui_baseview::baseview::dpi::LogicalSize;
 use egui_baseview::{EguiWindow, EguiWindowSettings, RepaintNotifier};
@@ -25,15 +29,14 @@ use egui::{Color32, RichText, Ui};
 use instruments_params::{ParamCell, Scale, Theme};
 
 use self::palette::{PILL, Palette};
+pub(crate) use self::size::EditorSize;
+use self::size::WidthClass;
 use self::wordmark::Wordmark;
 
 use crate::params::{MTS, SharedParams, is_inactive};
 use crate::view::{EngineView, KeySnapshot};
 use crate::{PianoMainThread, request_parameter_flush};
 
-/// Logical size of the editor window.
-const WIDTH: u32 = 720;
-const HEIGHT: u32 = 400;
 const FRAME_INTERVAL: Duration = Duration::from_millis(33);
 const IDLE_INTERVAL: Duration = Duration::from_millis(250);
 const SLIDER_WIDTH: f32 = 125.0;
@@ -60,7 +63,7 @@ const GROUPS: [&str; 6] = [
     "Output",
 ];
 
-/// Groups on the Edit tab instead of Play (the Play view is full at 720 × 400).
+/// Groups on the Edit tab; Play shows them too when the window is wide (T-045 D5).
 const EDIT_GROUPS: [&str; 1] = ["Microtuning"];
 
 /// The controls of `groups`, in that order, each group with its parameters in table order.
@@ -78,27 +81,16 @@ fn control_sections<'a>(
     })
 }
 
-/// The size reported to the host: CLAP sizes are physical pixels on Windows/X11 and logical
-/// points on macOS.
-fn host_size(scale: f64) -> [u32; 2] {
-    let scale = if cfg!(target_os = "macos") {
-        1.0
-    } else {
-        scale
-    };
-    [WIDTH, HEIGHT].map(|logical| (logical as f64 * scale).round() as u32)
-}
-
-/// The size the window is created with. baseview 0.4.2 on X11 sizes a new window by `Xft.dpi`
-/// (or 1.0 when unset) and ignores the fallback scale it then draws with, so a host scale of 2
-/// gave a 720 × 400 window drawn at 1440 × 800. On X11 the window gets the physical size
-/// reported to the host instead.
-fn window_size(scale: f64) -> egui_baseview::baseview::dpi::Size {
+/// The size of the baseview window for a size in the host's units. baseview 0.4.2 on X11 sizes
+/// a window by `Xft.dpi` (or 1.0 when unset) and ignores the fallback scale it then draws with,
+/// so a host scale of 2 gave a 720 × 400 window drawn at 1440 × 800. On X11 the window gets the
+/// physical size the host knows instead.
+fn window_size(host: [u32; 2], scale: f64) -> egui_baseview::baseview::dpi::Size {
     if cfg!(any(target_os = "macos", target_os = "windows")) {
-        LogicalSize::new(WIDTH as f64, HEIGHT as f64).into()
+        let [width, height] = size::from_host(host, scale);
+        LogicalSize::new(f64::from(width), f64::from(height)).into()
     } else {
-        let [width, height] = host_size(scale);
-        egui_baseview::baseview::dpi::PhysicalSize::new(width, height).into()
+        egui_baseview::baseview::dpi::PhysicalSize::new(host[0], host[1]).into()
     }
 }
 
@@ -121,8 +113,11 @@ impl<'host> PianoGui<'host> {
         let repaint = RepaintNotifier::new();
         let settings = EguiWindowSettings::new()
             .with_title(crate::PLUGIN_NAME)
-            .with_size(window_size(scale))
-            .with_resizable(false)
+            .with_size(window_size(
+                size::to_host(shared.editor_size.get(), scale),
+                scale,
+            ))
+            .with_resizable(true)
             .with_parent(&parent)
             .with_fallback_scale_factor(scale)
             .with_repaint_notifier(repaint.clone())
@@ -143,6 +138,7 @@ impl<'host> PianoGui<'host> {
             model_name: shared.model.manifest().name.clone(),
             attribution: crate::model::attribution(shared.model),
             tunings: tunings::TuningsPanel::scan(crate::tuning::tunings_directory()),
+            grip: Grip::new(Arc::clone(&shared.grip_request)),
         };
         // The host only sees a generic error; print the cause for its log (main thread, not
         // the audio thread, so writing to stderr is fine here).
@@ -248,6 +244,82 @@ struct EditorApp {
     wordmark: Option<Wordmark>,
     attribution: String,
     tunings: tunings::TuningsPanel,
+    grip: Grip,
+}
+
+/// The corner grip (T-045 D1): a drag asks the main thread, through `request`, to have the
+/// host resize the window.
+struct Grip {
+    request: Arc<EditorSize>,
+    /// The window's corner minus the pointer when the drag began.
+    offset: Option<[f32; 2]>,
+    last: Option<[u32; 2]>,
+}
+
+impl Grip {
+    const SIZE: f32 = 14.0;
+
+    fn new(request: Arc<EditorSize>) -> Self {
+        Self {
+            request,
+            offset: None,
+            last: None,
+        }
+    }
+
+    fn show(
+        &mut self,
+        ui: &mut Ui,
+        host: &Mutex<Option<HostSharedHandle<'static>>>,
+        palette: Palette,
+    ) {
+        let window = ui.ctx().content_rect();
+        let rect =
+            egui::Rect::from_min_max(window.max - egui::vec2(Self::SIZE, Self::SIZE), window.max);
+        let response = ui
+            .interact(rect, ui.scope_id().with("resize_grip"), egui::Sense::drag())
+            .on_hover_cursor(egui::CursorIcon::ResizeNwSe);
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, true, "Resize the editor")
+        });
+        let pointer = ui.input(|input| input.pointer.interact_pos());
+        if response.drag_started()
+            && let Some(pointer) = pointer
+        {
+            self.offset = Some([window.max.x - pointer.x, window.max.y - pointer.y]);
+        }
+        if response.dragged()
+            && let (Some(offset), Some(pointer)) = (self.offset, pointer)
+        {
+            let size = size::grip_size([pointer.x, pointer.y], offset);
+            if self.last != Some(size) {
+                self.last = Some(size);
+                self.request.set(size);
+                if let Some(host) = host.lock().unwrap().as_ref() {
+                    host.request_callback();
+                }
+            }
+        }
+        if response.drag_stopped() {
+            self.offset = None;
+            self.last = None;
+        }
+        let colour = if response.hovered() || response.dragged() {
+            palette.ink
+        } else {
+            palette.strong
+        };
+        let painter = ui.painter_at(rect);
+        for step in [4.0, 8.0, 12.0] {
+            painter.line_segment(
+                [
+                    rect.max - egui::vec2(step, 2.0),
+                    rect.max - egui::vec2(2.0, step),
+                ],
+                egui::Stroke::new(1.0, colour),
+            );
+        }
+    }
 }
 
 impl egui_baseview::App for EditorApp {
@@ -326,6 +398,13 @@ impl EditorApp {
             .resizable(false)
             .frame(frame())
             .show(ui, |ui| keyboard::show(ui, &keys, palette));
+        let corner = ui.ctx().content_rect().max - egui::vec2(Grip::SIZE, Grip::SIZE);
+        let grip = &mut self.grip;
+        let host = &self.host;
+        egui::Area::new(egui::Id::unique("resize_grip"))
+            .fixed_pos(corner)
+            .order(egui::Order::Foreground)
+            .show(ui.ctx(), |ui| grip.show(ui, host, palette));
         egui::CentralPanel::default().frame(frame()).show(ui, |ui| {
             if self.details_open {
                 self.details(ui, palette);
@@ -343,8 +422,11 @@ impl EditorApp {
             ui.spacing_mut().item_spacing.x = 6.0;
             Wordmark::show(&mut self.wordmark, ui, 26.0, palette.ink);
             ui.add_space(12.0);
-            ui.label(eyebrow(&format!("Piano · {}", self.model_name), palette));
-            ui.add_space(12.0);
+            // Narrow windows leave the model's name to Details.
+            if WidthClass::of(ui.ctx().content_rect().width()) != WidthClass::Narrow {
+                ui.label(eyebrow(&format!("Piano · {}", self.model_name), palette));
+                ui.add_space(12.0);
+            }
             let old_tab = self.tab;
             let details_were_open = self.details_open;
             for (tab, label) in [(Tab::Play, "Play"), (Tab::Edit, "Edit")] {
@@ -381,13 +463,15 @@ impl EditorApp {
     }
 
     fn play(&mut self, ui: &mut Ui, palette: Palette) {
+        let class = WidthClass::of(ui.ctx().content_rect().width());
         egui::ScrollArea::vertical().id_salt("play").show(ui, |ui| {
-            let column_width = (ui.available_width() - 24.0) / 2.0;
             let cells = self.params.store.cells();
             let mut sections = control_sections(cells, &GROUPS).peekable();
             let host = &self.host;
             let meters = &mut self.meters;
             let params = &self.params;
+            let tunings = &mut self.tunings;
+            let state_dirty = &self.state_dirty;
             let mts_following = cells[MTS].value() >= 0.5
                 && params.recompute.external().is_some_and(|s| s.has_master());
             let has_mapping = params.scala.has_mapping();
@@ -400,44 +484,78 @@ impl EditorApp {
             };
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 24.0;
-                ui.vertical(|ui| {
-                    ui.set_width(column_width);
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    if sections
-                        .peek()
-                        .is_some_and(|(group, _)| *group == GROUPS[0])
-                        && let Some((group, controls)) = sections.next()
-                    {
-                        Self::control_section(ui, group, controls, host, palette, &enabled);
-                    }
-                });
-                ui.vertical(|ui| {
-                    ui.set_width(column_width);
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    for (group, controls) in sections {
-                        Self::control_section(ui, group, controls, host, palette, &enabled);
-                    }
-                });
-            });
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.label(eyebrow("Output after Gain", palette));
-                ui.label(
-                    RichText::new("dBFS")
-                        .monospace()
-                        .size(10.5)
-                        .color(palette.secondary),
-                );
-                ui.add_space(8.0);
-                let meter_width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
-                for (meter, channel) in meters.iter_mut().zip(["L", "R"]) {
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(meter_width, 28.0),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| meter.show(ui, channel, palette),
-                    );
+                let meters_beside = class == WidthClass::Wide;
+                let controls_width = ui.available_width()
+                    - if meters_beside {
+                        METER_COLUMN + 24.0
+                    } else {
+                        0.0
+                    };
+                if class == WidthClass::Narrow {
+                    ui.vertical(|ui| {
+                        ui.set_width(controls_width);
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        for (group, controls) in sections {
+                            Self::control_section(ui, group, controls, host, palette, &enabled);
+                        }
+                    });
+                } else {
+                    let column_width = (controls_width - 24.0) / 2.0;
+                    ui.vertical(|ui| {
+                        ui.set_width(column_width);
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        if sections
+                            .peek()
+                            .is_some_and(|(group, _)| *group == GROUPS[0])
+                            && let Some((group, controls)) = sections.next()
+                        {
+                            Self::control_section(ui, group, controls, host, palette, &enabled);
+                        }
+                        if class == WidthClass::Wide {
+                            for (group, controls) in control_sections(cells, &EDIT_GROUPS) {
+                                Self::control_section(ui, group, controls, host, palette, &|_| {
+                                    true
+                                });
+                            }
+                            tunings.show(ui, params, host, state_dirty, palette);
+                        }
+                    });
+                    ui.vertical(|ui| {
+                        ui.set_width(column_width);
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        for (group, controls) in sections {
+                            Self::control_section(ui, group, controls, host, palette, &enabled);
+                        }
+                    });
+                }
+                if meters_beside {
+                    ui.vertical(|ui| {
+                        ui.set_width(METER_COLUMN);
+                        ui.add_space(2.0);
+                        meter_caption(ui, palette);
+                        for (meter, channel) in meters.iter_mut().zip(["L", "R"]) {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(METER_COLUMN, 28.0),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| meter.show(ui, channel, palette),
+                            );
+                        }
+                    });
                 }
             });
+            if class != WidthClass::Wide {
+                ui.separator();
+                ui.horizontal(|ui| {
+                    meter_caption(ui, palette);
+                    if class == WidthClass::Standard {
+                        ui.add_space(8.0);
+                        show_meter_pair(ui, meters, palette);
+                    }
+                });
+                if class == WidthClass::Narrow {
+                    ui.horizontal(|ui| show_meter_pair(ui, meters, palette));
+                }
+            }
         });
     }
 
@@ -593,6 +711,34 @@ fn eyebrow(text: &str, palette: Palette) -> RichText {
         .color(palette.secondary)
 }
 
+/// Width of the meter column in the wide layout.
+const METER_COLUMN: f32 = 240.0;
+
+/// The meters' caption: what they measure and their unit.
+fn meter_caption(ui: &mut Ui, palette: Palette) {
+    ui.horizontal(|ui| {
+        ui.label(eyebrow("Output after Gain", palette));
+        ui.label(
+            RichText::new("dBFS")
+                .monospace()
+                .size(10.5)
+                .color(palette.secondary),
+        );
+    });
+}
+
+/// The two meters side by side in the rest of the row.
+fn show_meter_pair(ui: &mut Ui, meters: &mut [meter::Meter; 2], palette: Palette) {
+    let meter_width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
+    for (meter, channel) in meters.iter_mut().zip(["L", "R"]) {
+        ui.allocate_ui_with_layout(
+            egui::vec2(meter_width, 28.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| meter.show(ui, channel, palette),
+        );
+    }
+}
+
 /// A pill button; selected pills are solid ink with inverse text, like the website's primary button.
 fn pill(ui: &mut Ui, label: &str, selected: bool, palette: Palette) -> egui::Response {
     let (fill, text, stroke) = if selected {
@@ -721,17 +867,30 @@ impl PluginGuiImpl for PianoMainThread<'_> {
     }
 
     fn get_size(&self) -> Option<GuiSize> {
-        // CLAP sizes are physical pixels on Windows/X11 and logical points on macOS.
-        let [width, height] = host_size(self.gui_scale.get());
+        let [width, height] = size::to_host(self.shared.editor_size.get(), self.gui_scale.get());
         Some(GuiSize { width, height })
     }
 
     fn can_resize(&self) -> bool {
-        false
+        true
     }
 
-    fn set_size(&self, _size: GuiSize) -> Result<(), PluginError> {
-        Err(PluginError::Message("The editor has a fixed size"))
+    fn get_resize_hints(&self) -> Option<GuiResizeHints> {
+        Some(GuiResizeHints {
+            can_resize_horizontally: true,
+            can_resize_vertically: true,
+            strategy: AspectRatioStrategy::Disregard,
+        })
+    }
+
+    fn adjust_size(&self, size: GuiSize) -> Option<GuiSize> {
+        let [width, height] = size::adjust([size.width, size.height], self.gui_scale.get());
+        Some(GuiSize { width, height })
+    }
+
+    fn set_size(&self, size: GuiSize) -> Result<(), PluginError> {
+        self.resize_editor([size.width, size.height]);
+        Ok(())
     }
 
     fn set_parent(&self, window: Window) -> Result<(), PluginError> {
@@ -769,5 +928,50 @@ impl PluginGuiImpl for PianoMainThread<'_> {
         gui.window
             .hide()
             .map_err(|_| PluginError::Message("Could not hide the editor window"))
+    }
+}
+
+impl PianoMainThread<'_> {
+    /// Resizes the editor to a size in the host's units (within the limits), keeps it for the
+    /// project, and marks the state dirty if it changed.
+    fn resize_editor(&self, host_size: [u32; 2]) {
+        let scale = self.gui_scale.get();
+        let host_size = size::adjust(host_size, scale);
+        let logical = size::from_host(host_size, scale);
+        let changed = self.shared.editor_size.get() != size::clamp(logical);
+        self.shared.editor_size.set(logical);
+        if let Some(gui) = self.gui.borrow().as_ref()
+            && let Err(error) = gui.window.resize(window_size(host_size, scale))
+        {
+            eprintln!(
+                "{}: could not resize the editor: {error}",
+                crate::PLUGIN_NAME
+            );
+        }
+        if changed
+            && let Some(state) = self
+                .host
+                .get_extension::<clack_extensions::state::HostState>()
+        {
+            state.mark_dirty(&self.host);
+        }
+    }
+
+    /// Asks the host for the size the corner grip was dragged to; the window follows when the
+    /// host accepts (CLAP does not promise a `set_size` afterwards).
+    pub(crate) fn handle_grip_request(&self) {
+        let Some(logical) = self.shared.grip_request.take() else {
+            return;
+        };
+        let Some(gui) = self.host.get_extension::<HostGui>() else {
+            return;
+        };
+        let [width, height] = size::to_host(logical, self.gui_scale.get());
+        if gui
+            .request_resize(self.host.as_shared(), width, height)
+            .is_ok()
+        {
+            self.resize_editor([width, height]);
+        }
     }
 }

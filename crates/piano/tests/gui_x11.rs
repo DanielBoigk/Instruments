@@ -7,7 +7,8 @@
 //! `cargo test -p instruments-piano --test gui_x11 -- --ignored`.
 //! If `GUI_SMOKE_PPM` is set, the sounding chord is captured as a PPM image.
 //! Use `GUI_SMOKE_THEME=light|dark` to select the project theme, and optionally
-//! `GUI_SMOKE_SCALE=1|1.5|2` to set the CLAP scale (on Xvfb).
+//! `GUI_SMOKE_SCALE=1|1.5|2` to set the CLAP scale (on Xvfb). `GUI_SMOKE_SIZE=WxH` (logical
+//! points) resizes the open editor through `set_size` before the capture (T-045).
 
 #![cfg(target_os = "linux")]
 
@@ -40,7 +41,20 @@ fn editor_embeds_in_a_parent_window_and_draws() {
         Ok("2") => 2.0,
         _ => panic!("GUI_SMOKE_SCALE must be 1, 1.5 or 2"),
     };
-    let expected_size = ((720.0 * scale) as u16, (400.0 * scale) as u16);
+    let logical = match std::env::var("GUI_SMOKE_SIZE") {
+        Err(std::env::VarError::NotPresent) => None,
+        Ok(text) => {
+            let (width, height) = text.split_once('x').expect("GUI_SMOKE_SIZE must be WxH");
+            Some((
+                width.parse::<f64>().expect("width"),
+                height.parse::<f64>().expect("height"),
+            ))
+        }
+        Err(error) => panic!("GUI_SMOKE_SIZE: {error}"),
+    };
+    let physical = |(width, height): (f64, f64)| ((width * scale) as u16, (height * scale) as u16);
+    let initial_size = physical((720.0, 400.0));
+    let expected_size = logical.map_or(initial_size, physical);
     let (conn, screen_num) = x11rb::connect(None).expect("X server (DISPLAY)");
     let screen = &conn.setup().roots[screen_num];
     let parent = conn.generate_id().unwrap();
@@ -50,8 +64,8 @@ fn editor_embeds_in_a_parent_window_and_draws() {
         screen.root,
         0,
         0,
-        expected_size.0,
-        expected_size.1,
+        expected_size.0.max(initial_size.0),
+        expected_size.1.max(initial_size.1),
         0,
         WindowClass::INPUT_OUTPUT,
         0,
@@ -70,6 +84,7 @@ fn editor_embeds_in_a_parent_window_and_draws() {
         params: Vec::new(),
         model: None,
         theme,
+        editor_size: None,
         tuning: None,
     }
     .to_state()
@@ -95,9 +110,9 @@ fn editor_embeds_in_a_parent_window_and_draws() {
     let size = gui.get_size(&handle).expect("size");
     assert_eq!(
         (size.width, size.height),
-        (u32::from(expected_size.0), u32::from(expected_size.1))
+        (u32::from(initial_size.0), u32::from(initial_size.1))
     );
-    assert!(!gui.can_resize(&handle));
+    assert!(gui.can_resize(&handle));
 
     // SAFETY: `parent` is a live X11 window we created and keep alive until after `destroy`.
     unsafe { gui.set_parent(&handle, Window::from_x11_handle(parent as _)) }.expect("set_parent");
@@ -109,8 +124,56 @@ fn editor_embeds_in_a_parent_window_and_draws() {
     })
     .expect("the editor window must become a child of the host's window");
 
+    if expected_size != initial_size {
+        // Resize the open editor as a host does after the user dragged its frame.
+        let size = clack_extensions::gui::GuiSize {
+            width: u32::from(expected_size.0),
+            height: u32::from(expected_size.1),
+        };
+        let adjusted = gui.adjust_size(&handle, size).expect("adjust_size");
+        assert_eq!((adjusted.width, adjusted.height), (size.width, size.height));
+        gui.set_size(&handle, adjusted).expect("set_size");
+        let resized = wait_for(Duration::from_secs(5), || {
+            let geometry = conn.get_geometry(child).ok()?.reply().ok()?;
+            ((geometry.width, geometry.height) == expected_size).then_some(())
+        });
+        assert!(resized.is_some(), "set_size must resize the editor window");
+        let size = gui.get_size(&handle).expect("size");
+        assert_eq!(
+            (size.width, size.height),
+            (u32::from(expected_size.0), u32::from(expected_size.1))
+        );
+    }
+
     // Check that the editor is drawable while the host is processing a chord.
+    let resized_at = Instant::now();
     let processor = play_chord(&mut plugin);
+    // After a resize the first frame at the new size can come late (debug build, software
+    // OpenGL on Xvfb: ~0.5 s): wait until the right edge, outside the old size, is drawn.
+    let drawn = wait_for(Duration::from_secs(5), || {
+        let (width, height) = expected_size;
+        let pixel = conn
+            .get_image(
+                ImageFormat::Z_PIXMAP,
+                child,
+                width as i16 - 4,
+                height as i16 / 2,
+                1,
+                1,
+                !0,
+            )
+            .ok()?
+            .reply()
+            .ok()?;
+        (pixel.data[..3] != [0, 0, 0]).then_some(())
+    });
+    assert!(drawn.is_some(), "the editor must draw at its new size");
+    if expected_size != initial_size {
+        eprintln!(
+            "first frame at the new size within {:?}",
+            resized_at.elapsed()
+        );
+    }
     let geometry = conn.get_geometry(child).unwrap().reply().unwrap();
     assert_eq!((geometry.width, geometry.height), expected_size);
     let image = conn

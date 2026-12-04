@@ -8,8 +8,9 @@
 # Extra arguments go to the test binary. For themed captures:
 #   GUI_SMOKE_THEME=light GUI_SMOKE_PPM=/tmp/piano-light.ppm scripts/gui-smoke-test.sh
 #   GUI_SMOKE_THEME=dark GUI_SMOKE_PPM=/tmp/piano-dark.ppm scripts/gui-smoke-test.sh
-# Set GUI_SMOKE_SCALE=1.5 or 2 for a high-DPI capture.
+# Set GUI_SMOKE_SCALE=1.5 or 2 for a high-DPI capture, and GUI_SMOKE_SIZE=1100x600 (logical
+# points) to resize the open editor before the capture.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-exec xvfb-run -a -s "-screen 0 1600x1024x24 +extension GLX" \
+exec xvfb-run -a -s "-screen 0 2560x1600x24 +extension GLX" \
   cargo test -p instruments-piano --test gui_x11 -- --ignored --nocapture "$@"

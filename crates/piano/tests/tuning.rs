@@ -41,6 +41,7 @@ fn state(tuning: Option<TuningFiles>, params: Vec<(u32, f32)>) -> Vec<u8> {
         params,
         model: None,
         theme: Theme::System,
+        editor_size: None,
         tuning,
     }
     .to_state()
@@ -306,6 +307,7 @@ fn scala_tunings_round_trip_through_state_and_presets_and_bad_ones_are_refused()
             params: vec![(TUNING_ID, 2.0)],
             model: None,
             theme: Theme::System,
+            editor_size: None,
             tuning: Some(tuning),
         }
         .to_preset(&metadata, instruments_params::ParamTable::new(&[]))

@@ -93,6 +93,7 @@ impl Snapshot {
                 params,
                 model: file.model,
                 theme: Theme::System,
+                editor_size: None,
                 tuning: file.tuning,
             },
             file.preset,

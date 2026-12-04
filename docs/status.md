@@ -8,13 +8,13 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Last done
 
-**[[t-049-mts-esp-and-scala|T-049]] done**: the piano follows an **MTS-ESP** master while notes sound (own Rust port of ODDSound's client in the new `crates/tuning`, libMTS loaded at run time; the coefficient worker polls the master every 5 ms; filtered notes are not played) and plays **Scala** `.scl`/`.kbm` files from `…/Instruments/Tunings` (the text is kept in state section `SCAL` and in presets). Both move each key by one ratio. New parameter *MTS-ESP* (id 10, default On) and *Tuning → Scala*; the controls are on the editor's **Edit** tab (Play is full at 720 × 400). The default sound is unchanged (golden test; demos byte-identical, no refresh). Not tried: a real master (MTS-ESP Mini) in a DAW, and the macOS and Windows library paths.
+**[[t-045-resizable-editor|T-045]] done**: the editor is resizable, from the host's frame (CLAP `adjust_size`/`set_size`) or a corner grip (host `request_resize`), 480 × 360 to 2560 × 1600 logical points; the size is kept per project in `EDIT` v2 (v1 still written while never resized), not in presets. Play reflows in three width classes: narrow one column, standard as before, wide with meters at the right and **Microtuning on Play**. The keyboard spans the width. Not tried: resizing in a real DAW, macOS, Windows; on Xvfb's software OpenGL the first frame at a new size comes ~0.5 s late (see the page's *Outcome*).
 
 ## Next task
 
-**[[t-045-resizable-editor|T-045]] Resizable editor** (chosen by the maintainer, 2026-12-04). Its page is written with decisions D1–D6 proposed; implementation starts once the maintainer has accepted them.
+**To be chosen by the maintainer.** Unblocked: T-051 (experiment: v1 and v2 as excitation layers, compared with T-035's tilt), T-046 (keys from the editor; keyboard zoom/scroll belongs there), T-047 (inspector; reuse T-045's width classes for note list and inspector), T-030 (export/import from the GUI; a file dialog could also open Scala files).
 
-- **Read for that:** [[t-045-resizable-editor|T-045]] (its *Read for that* line), [[spec-003-piano-editor|Spec 003]] (*Window*), [[t-044-editor-play-shell|T-044]] (*Decisions*, *Outcome*).
+- **Read for that:** the chosen task's page or row ([[backlog|Backlog]]; write its page first if it has none); for T-051 [[t-035-velocity-timbre|T-035]] (*Outcome*) and [[t-050-shaped-velocity-response|T-050]] D1; for T-046/T-047 [[spec-003-piano-editor|Spec 003]], [[t-044-editor-play-shell|T-044]] and [[t-045-resizable-editor|T-045]] (*Outcome*); for T-030 [[t-019-state-and-presets|T-019]] and [[t-049-mts-esp-and-scala|T-049]] D6.
 
 ## Hints for the next session
 

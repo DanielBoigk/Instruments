@@ -619,6 +619,7 @@ fn mismatched_model_loads_parameters_and_logs_once() {
             version: "older-version".into(),
         }),
         theme: instruments_params::Theme::System,
+        editor_size: None,
         tuning: None,
     }
     .to_state()
@@ -848,6 +849,7 @@ fn new_parameters_round_trip_through_state_and_preset() {
         ],
         model: None,
         theme: instruments_params::Theme::System,
+        editor_size: None,
         tuning: None,
     };
     state
@@ -903,6 +905,7 @@ fn project_theme_loads_saves_and_survives_preset_loads() {
             params: vec![],
             model: None,
             theme,
+            editor_size: None,
             tuning: None,
         }
         .to_state()
@@ -917,6 +920,96 @@ fn project_theme_loads_saves_and_survives_preset_loads() {
 
     state.load(&handle, &mut [3, 0, 0].as_slice()).unwrap();
     assert_eq!(saved_theme(), Theme::System);
+}
+
+/// T-045: the editor is resizable within its limits, a size set before the window exists is
+/// kept, and the size lives in the project state but not in presets.
+#[test]
+fn editor_size_is_resizable_kept_in_the_project_and_not_in_presets() {
+    use clack_extensions::gui::{AspectRatioStrategy, GuiSize, PluginGui};
+    use clack_extensions::preset_discovery::prelude::*;
+    use instruments_params::Snapshot;
+
+    let (_entry, mut plugin) = load();
+    let handle = plugin.plugin_handle();
+    let gui = handle.get_extension::<PluginGui>().unwrap();
+    let state = handle.get_extension::<PluginState>().unwrap();
+    let preset = handle.get_extension::<PluginPresetLoad>().unwrap();
+    let saved_size = || {
+        let mut bytes = Vec::new();
+        state.save(&handle, &mut bytes).unwrap();
+        Snapshot::from_state(&bytes, &[]).unwrap().editor_size
+    };
+    let size = |width, height| GuiSize { width, height };
+    let get = || {
+        let size = gui.get_size(&handle).unwrap();
+        (size.width, size.height)
+    };
+
+    assert!(gui.can_resize(&handle));
+    let hints = gui.get_resize_hints(&handle).unwrap();
+    assert!(hints.can_resize_horizontally && hints.can_resize_vertically);
+    assert!(matches!(hints.strategy, AspectRatioStrategy::Disregard));
+    assert_eq!(get(), (720, 400));
+    assert_eq!(saved_size(), None);
+
+    let adjusted = gui.adjust_size(&handle, size(100, 100_000)).unwrap();
+    assert_eq!((adjusted.width, adjusted.height), (480, 1600));
+    let adjusted = gui.adjust_size(&handle, size(1100, 600)).unwrap();
+    assert_eq!((adjusted.width, adjusted.height), (1100, 600));
+
+    // Before `set_parent` there is no window; the size is kept for when it opens.
+    gui.set_size(&handle, size(1100, 600)).unwrap();
+    assert_eq!(get(), (1100, 600));
+    assert_eq!(saved_size(), Some([1100, 600]));
+    gui.set_size(&handle, size(10, 10)).unwrap();
+    assert_eq!(get(), (480, 360));
+
+    if !cfg!(target_os = "macos") {
+        // Host units are physical pixels: at scale 2 the logical size doubles.
+        gui.set_scale(&handle, 2.0).unwrap();
+        assert_eq!(get(), (960, 720));
+        gui.set_size(&handle, size(2000, 1000)).unwrap();
+        assert_eq!(saved_size(), Some([1000, 500]));
+        gui.set_scale(&handle, 1.0).unwrap();
+    }
+
+    gui.set_size(&handle, size(1100, 600)).unwrap();
+    preset
+        .load_from_location(&handle, Location::Plugin, Some(c"default"))
+        .unwrap();
+    assert_eq!(
+        saved_size(),
+        Some([1100, 600]),
+        "a preset keeps the editor size"
+    );
+
+    // Loading a project restores its size, or the default when it keeps none.
+    let project = |editor_size| {
+        Snapshot {
+            params: vec![],
+            model: None,
+            theme: instruments_params::Theme::System,
+            editor_size,
+            tuning: None,
+        }
+        .to_state()
+        .unwrap()
+    };
+    state
+        .load(&handle, &mut project(Some([900, 500])).as_slice())
+        .unwrap();
+    assert_eq!(get(), (900, 500));
+    state.load(&handle, &mut project(None).as_slice()).unwrap();
+    assert_eq!((get(), saved_size()), ((720, 400), None));
+    state
+        .load(&handle, &mut project(Some([1, 9000])).as_slice())
+        .unwrap();
+    assert_eq!(
+        get(),
+        (480, 1600),
+        "a size outside the limits loads clamped"
+    );
 }
 
 /// T-048: the MAESTRO velocity preset (CC BY-NC-SA, outside the plugin) parses, names the

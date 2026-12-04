@@ -405,6 +405,7 @@ fn snapshot() -> Snapshot {
             version: "2026-12-02".into(),
         }),
         theme: Theme::System,
+        editor_size: None,
         tuning: None,
     }
 }
@@ -441,6 +442,7 @@ fn editor_theme_round_trips_and_unknown_or_legacy_states_use_system() {
     {
         let expected = Snapshot {
             theme,
+            editor_size: None,
             ..snapshot()
         };
         let bytes = expected.to_state().unwrap();
@@ -466,6 +468,35 @@ fn editor_theme_round_trips_and_unknown_or_legacy_states_use_system() {
             Snapshot::from_state(&bytes, LEGACY).unwrap().theme,
             Theme::System
         );
+    }
+}
+
+#[test]
+fn editor_size_round_trips_in_edit_v2_and_v1_has_none() {
+    let expected = Snapshot {
+        theme: Theme::Dark,
+        editor_size: Some([1100, 600]),
+        ..snapshot()
+    };
+    let bytes = expected.to_state().unwrap();
+    assert_eq!(
+        &bytes[bytes.len() - 14..],
+        &[
+            b'E', b'D', b'I', b'T', 6, 0, 0, 0, 2, 2, 0x4c, 0x04, 0x58, 0x02
+        ]
+    );
+    assert_eq!(Snapshot::from_state(&bytes, LEGACY), Some(expected));
+
+    // Without a size the section stays v1, which older builds read.
+    let v1 = sectioned(&[(b"EDIT", &[1, 1]), (b"PARM", &[0, 0])]);
+    let loaded = Snapshot::from_state(&v1, LEGACY).unwrap();
+    assert_eq!((loaded.theme, loaded.editor_size), (Theme::Light, None));
+
+    // A malformed v2 section is ignored as a whole, like an unknown v1 payload.
+    for payload in [&[2, 1, 0, 4][..], &[2, 1, 0, 4, 0, 2, 0]] {
+        let bytes = sectioned(&[(b"EDIT", payload), (b"PARM", &[0, 0])]);
+        let loaded = Snapshot::from_state(&bytes, LEGACY).unwrap();
+        assert_eq!((loaded.theme, loaded.editor_size), (Theme::System, None));
     }
 }
 
@@ -604,6 +635,7 @@ fn stepped_parameters_round_on_every_write() {
         params: vec![(STEPPED.id, 0.6)],
         model: None,
         theme: Theme::System,
+        editor_size: None,
         tuning: None,
     };
     assert!(store.load_state(&snapshot.to_state().unwrap(), &[]));

@@ -33,7 +33,7 @@ use instruments_model_format::piano::PianoModelV4;
 use instruments_params::Theme;
 
 pub use audio::PianoAudioProcessor;
-use gui::PianoGui;
+use gui::{EditorSize, PianoGui};
 use params::SharedParams;
 use view::EngineView;
 
@@ -82,6 +82,8 @@ impl DefaultPluginFactory for PianoPlugin {
             model,
             view: Arc::new(EngineView::new(model)),
             theme: Arc::new(AtomicU8::new(Theme::System as u8)),
+            editor_size: Arc::default(),
+            grip_request: Arc::default(),
             state_dirty: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -105,6 +107,10 @@ pub struct PianoShared {
     params: Arc<SharedParams>,
     view: Arc<EngineView>,
     theme: Arc<AtomicU8>,
+    /// The editor's logical size, kept in the project (T-045).
+    editor_size: Arc<EditorSize>,
+    /// A size the editor's corner grip asks for, handled on the main thread.
+    grip_request: Arc<EditorSize>,
     state_dirty: Arc<AtomicBool>,
     /// The built-in model, parsed once per process.
     model: &'static PianoModelV4,
@@ -125,6 +131,7 @@ pub struct PianoMainThread<'a> {
 impl<'a> PluginMainThread<'a, PianoShared> for PianoMainThread<'a> {
     /// Deliver editor notifications and repaint after host automation.
     fn on_main_thread(&self) {
+        self.handle_grip_request();
         if self.shared.state_dirty.swap(false, Ordering::AcqRel)
             && let Some(state) = self.host.get_extension::<HostState>()
         {

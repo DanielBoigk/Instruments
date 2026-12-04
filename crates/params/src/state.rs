@@ -33,7 +33,11 @@ impl From<u8> for Theme {
     }
 }
 
-const EDIT_VERSION: u8 = 1;
+/// `EDIT` v1 is `[1, theme]`; v2 (T-045) adds the editor size, `[2, theme, width u16,
+/// height u16]` in logical points. v1 is still written while no size is kept, so older builds
+/// keep reading the theme.
+const EDIT_V1: u8 = 1;
+const EDIT_V2: u8 = 2;
 const SCAL_VERSION: u8 = 1;
 
 /// A loaded Scala tuning (T-049 D6): the files' names and their text, so that a project or a
@@ -70,6 +74,8 @@ pub struct Snapshot {
     pub params: Vec<(u32, f32)>,
     pub model: Option<ModelId>,
     pub theme: Theme,
+    /// The editor's last size in logical points (T-045), `None` for the default size.
+    pub editor_size: Option<[u16; 2]>,
     pub tuning: Option<TuningFiles>,
 }
 
@@ -115,8 +121,18 @@ impl Snapshot {
             }
         }
         bytes.extend(b"EDIT");
-        bytes.extend(2u32.to_le_bytes());
-        bytes.extend([EDIT_VERSION, self.theme as u8]);
+        match self.editor_size {
+            None => {
+                bytes.extend(2u32.to_le_bytes());
+                bytes.extend([EDIT_V1, self.theme as u8]);
+            }
+            Some([width, height]) => {
+                bytes.extend(6u32.to_le_bytes());
+                bytes.extend([EDIT_V2, self.theme as u8]);
+                bytes.extend(width.to_le_bytes());
+                bytes.extend(height.to_le_bytes());
+            }
+        }
         (bytes.len() <= MAX_STATE_BYTES).then_some(bytes)
     }
 
@@ -146,6 +162,7 @@ impl Snapshot {
             params,
             model: None,
             theme: Theme::System,
+            editor_size: None,
             tuning: None,
         })
     }
@@ -156,6 +173,7 @@ impl Snapshot {
         let mut params = None;
         let mut model = None;
         let mut theme = Theme::System;
+        let mut editor_size = None;
         let mut tuning = None;
         for _ in 0..u16::from_le_bytes(*count) {
             let (tag, rest) = sections.split_first_chunk::<4>()?;
@@ -179,11 +197,17 @@ impl Snapshot {
                         version: version.into(),
                     });
                 }
-                b"EDIT" => {
-                    if let [EDIT_VERSION, value] = section {
+                b"EDIT" => match section {
+                    [EDIT_V1, value] => theme = Theme::from(*value),
+                    [EDIT_V2, value, w0, w1, h0, h1] => {
                         theme = Theme::from(*value);
+                        editor_size = Some([
+                            u16::from_le_bytes([*w0, *w1]),
+                            u16::from_le_bytes([*h0, *h1]),
+                        ]);
                     }
-                }
+                    _ => {}
+                },
                 b"SCAL" => tuning = Some(decode_tuning(section)?),
                 _ => {}
             }
@@ -195,6 +219,7 @@ impl Snapshot {
             params: params?,
             model,
             theme,
+            editor_size,
             tuning,
         })
     }
@@ -260,6 +285,7 @@ impl ParamStore {
                 .collect(),
             model,
             theme: Theme::System,
+            editor_size: None,
             tuning: None,
         }
     }
