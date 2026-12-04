@@ -3,7 +3,7 @@ title: "T-018 — Velocity curve and tuning: stretch from B, historical temperam
 ---
 # T-018 — Velocity curve and tuning: stretch from B, historical temperaments, a stepped parameter kind
 
-**Status:** in progress (implementation complete, maintainer CLAP and GUI gates pending) · **Implementation:** Codex · **Area:** rust · **Depends on:** T-008, T-016, T-025
+**Status:** done (maintainer checked the plugin in a DAW, 2026-12-04) · **Implementation:** Codex · **Area:** rust · **Depends on:** T-008, T-016, T-025
 
 **Read for that:** [[piano-13-real-time-implementation|Piano 13]] (*Velocity and tuning*, the parameter classes), [[piano-04-stiffness-and-inharmonicity|Piano 04]] (partials $f_n = n f_0\sqrt{1+Bn^2}$), [[piano-model-file|Model file]] (`partial.freq_hz`, `curve.cents_et`, `curve.log10_B`, `velocity.layers`), [[t-016-parameter-changes-and-coefficient-swap|T-016]] (the recompute path), [[t-025-crates-params|T-025]] (*Outcome*), `crates/dsp/src/piano/{coeffs,exchange,engine}.rs`, `crates/params/src/lib.rs`, `crates/piano/src/{params,audio,gui}.rs`.
 
