@@ -12,9 +12,9 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Next task
 
-**To be chosen by the maintainer.** Unblocked: T-051 (experiment: v1 and v2 as excitation layers, compared with T-035's tilt), T-045 (resizable editor; Play could then show the microtuning row), T-046 (keys from the editor), T-047 (inspector, below Edit's microtuning section), T-030 (export/import from the GUI; a file dialog could also open Scala files).
+**[[t-045-resizable-editor|T-045]] Resizable editor** (chosen by the maintainer, 2026-12-04). Its page is written with decisions D1–D6 proposed; implementation starts once the maintainer has accepted them.
 
-- **Read for that:** the chosen task's page or row ([[backlog|Backlog]]; write its page first if it has none); for T-051 [[t-035-velocity-timbre|T-035]] (*Outcome*) and [[t-050-shaped-velocity-response|T-050]] D1; for T-045–T-047 [[spec-003-piano-editor|Spec 003]] and [[t-044-editor-play-shell|T-044]] (*Decisions*, *Outcome*); for T-030 [[t-019-state-and-presets|T-019]] and [[t-049-mts-esp-and-scala|T-049]] D6.
+- **Read for that:** [[t-045-resizable-editor|T-045]] (its *Read for that* line), [[spec-003-piano-editor|Spec 003]] (*Window*), [[t-044-editor-play-shell|T-044]] (*Decisions*, *Outcome*).
 
 ## Hints for the next session
 

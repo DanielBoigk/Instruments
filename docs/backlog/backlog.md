@@ -29,7 +29,7 @@ The tasks still to do, by category. Read only your category's page (linked in ea
 - **T-024** Multithreading (only if one core is not enough) — after T-011, T-008
 - **T-029** Quality levels and cost settings — after T-008, T-025
 - **T-030** Settings export/import from the GUI — after T-019, T-020
-- **T-045** Resizable editor — after T-044
+- **T-045** [[t-045-resizable-editor|Resizable editor]] — after T-044 (*page written, decisions proposed*)
 - **T-046** Keys from the editor — after T-044, T-043
 - **T-047** Editor inspector — after T-044, T-019
 - **T-051** [[t-051-soft-layers-refit-experiment|Experiment: v1 and v2 as excitation layers]] — after T-035
