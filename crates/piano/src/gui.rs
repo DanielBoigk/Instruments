@@ -84,16 +84,13 @@ fn control_sections<'a>(
     })
 }
 
-/// The size of the baseview window for a size in the host's units. baseview 0.4.2 on X11 sizes
-/// a window by `Xft.dpi` (or 1.0 when unset) and ignores the fallback scale it then draws with,
-/// so a host scale of 2 gave a 720 × 400 window drawn at 1440 × 800. On X11 the window gets the
-/// physical size the host knows instead.
-fn window_size(host: [u32; 2], scale: f64) -> egui_baseview::baseview::dpi::Size {
-    if cfg!(any(target_os = "macos", target_os = "windows")) {
-        let [width, height] = size::from_host(host, scale);
+/// CLAP and baseview both accept physical dimensions on Windows and X11. macOS uses
+/// logical points for the host's size.
+fn window_size([width, height]: [u32; 2]) -> egui_baseview::baseview::dpi::Size {
+    if cfg!(target_os = "macos") {
         LogicalSize::new(f64::from(width), f64::from(height)).into()
     } else {
-        egui_baseview::baseview::dpi::PhysicalSize::new(host[0], host[1]).into()
+        egui_baseview::baseview::dpi::PhysicalSize::new(width, height).into()
     }
 }
 
@@ -111,16 +108,14 @@ impl<'host> PianoGui<'host> {
     fn open(
         parent: Window<'_, '_>,
         shared: &crate::PianoShared,
+        host_size: [u32; 2],
         scale: f64,
         host: HostSharedHandle<'host>,
     ) -> Result<Self, PluginError> {
         let repaint = RepaintNotifier::new();
         let settings = EguiWindowSettings::new()
             .with_title(crate::PLUGIN_NAME)
-            .with_size(window_size(
-                size::to_host(shared.editor_size.get(), scale),
-                scale,
-            ))
+            .with_size(window_size(host_size))
             .with_resizable(true)
             .with_parent(&parent)
             .with_fallback_scale_factor(scale)
@@ -890,15 +885,21 @@ impl PluginGuiImpl for PianoMainThread<'_> {
 
     fn destroy(&self) {
         drop(self.gui.take());
+        self.gui_host_size.set(None);
     }
 
     fn set_scale(&self, scale: f64) -> Result<(), PluginError> {
-        self.gui_scale.set(scale);
+        let old_scale = self.gui_scale.replace(scale);
+        if self.gui.borrow().is_none()
+            && size::host_units_per_point(scale) != size::host_units_per_point(old_scale)
+        {
+            self.gui_host_size.set(None);
+        }
         Ok(())
     }
 
     fn get_size(&self) -> Option<GuiSize> {
-        let [width, height] = size::to_host(self.shared.editor_size.get(), self.gui_scale.get());
+        let [width, height] = self.editor_host_size();
         Some(GuiSize { width, height })
     }
 
@@ -920,17 +921,19 @@ impl PluginGuiImpl for PianoMainThread<'_> {
     }
 
     fn set_size(&self, size: GuiSize) -> Result<(), PluginError> {
-        self.resize_editor([size.width, size.height]);
-        Ok(())
+        self.resize_editor([size.width, size.height])
     }
 
     fn set_parent(&self, window: Window) -> Result<(), PluginError> {
+        let host_size = self.editor_host_size();
         let gui = PianoGui::open(
             window,
             self.shared,
+            host_size,
             self.gui_scale.get(),
             self.host.shared(),
         )?;
+        self.gui_host_size.set(Some(host_size));
         self.gui.replace(Some(gui));
         Ok(())
     }
@@ -967,22 +970,30 @@ impl PluginGuiImpl for PianoMainThread<'_> {
 }
 
 impl PianoMainThread<'_> {
+    fn editor_host_size(&self) -> [u32; 2] {
+        self.gui_host_size
+            .get()
+            .unwrap_or_else(|| size::to_host(self.shared.editor_size.get(), self.gui_scale.get()))
+    }
+
     /// Resizes the editor to a size in the host's units (within the limits), keeps it for the
     /// project, and marks the state dirty if it changed.
-    fn resize_editor(&self, host_size: [u32; 2]) {
+    fn resize_editor(&self, host_size: [u32; 2]) -> Result<(), PluginError> {
         let scale = self.gui_scale.get();
         let host_size = size::adjust(host_size, scale);
-        let logical = size::from_host(host_size, scale);
-        let changed = self.shared.editor_size.get() != size::clamp(logical);
-        self.shared.editor_size.set(logical);
         if let Some(gui) = self.gui.borrow().as_ref()
-            && let Err(error) = gui.window.resize(window_size(host_size, scale))
+            && let Err(error) = gui.window.resize(window_size(host_size))
         {
             eprintln!(
                 "{}: could not resize the editor: {error}",
                 crate::PLUGIN_NAME
             );
+            return Err(PluginError::Message("Could not resize the editor window"));
         }
+        let logical = size::from_host(host_size, scale);
+        let changed = self.shared.editor_size.get() != size::clamp(logical);
+        self.shared.editor_size.set(logical);
+        self.gui_host_size.set(Some(host_size));
         if changed
             && let Some(state) = self
                 .host
@@ -990,6 +1001,7 @@ impl PianoMainThread<'_> {
         {
             state.mark_dirty(&self.host);
         }
+        Ok(())
     }
 
     /// Asks the host for the size the corner grip was dragged to; the window follows when the
@@ -1006,7 +1018,7 @@ impl PianoMainThread<'_> {
             .request_resize(self.host.as_shared(), width, height)
             .is_ok()
         {
-            self.resize_editor([width, height]);
+            let _ = self.resize_editor([width, height]);
         }
     }
 }
