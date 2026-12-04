@@ -42,6 +42,8 @@ fn process_without_allocating(master: Option<&Master>) {
     };
     let processor = plugin.activate(|_, _| HostAudio, config).unwrap();
     let mut processor = processor.start_processing().unwrap();
+    // T-046: notes from the editor, struck and released between blocks.
+    let editor = instruments_piano::testing::EditorKeys::of_last_instance();
 
     let mut events = EventBuffer::with_capacity(16);
     events.push(&MidiEvent::new(0, 0, [0xB0, 64, 127]));
@@ -108,6 +110,20 @@ fn process_without_allocating(master: Option<&Master>) {
             1 => &pedal_up,
             _ => &empty,
         };
+        match b {
+            0 => editor.press(60, 100), // also held by the host
+            2 => {
+                editor.press(50, 80);
+                editor.press(62, 90); // filtered by the master, if any
+            }
+            3 => editor.release(60),
+            4 => {
+                editor.press(55, 70);
+                editor.release(55); // a tap within one block
+            }
+            6 => editor.release(50),
+            _ => {}
+        }
         let input = input.as_input();
         let mut output = output_events.as_output();
         assert_no_alloc(|| {

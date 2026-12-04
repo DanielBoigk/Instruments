@@ -8,14 +8,13 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Last done
 
-**[[t-045-resizable-editor|T-045]] done**: the editor is resizable, from the host's frame (CLAP `adjust_size`/`set_size`) or a corner grip (host `request_resize`), 480 × 360 to 2560 × 1600 logical points; the size is kept per project in `EDIT` v2 (v1 still written while never resized), not in presets. Play reflows in three width classes: narrow one column, standard as before, wide with meters at the right and **Microtuning on Play**. The keyboard spans the width. Resizing checked by the maintainer in Reaper on Linux (2026-12-04); not tried: macOS, Windows; on Xvfb's software OpenGL the first frame at a new size comes ~0.5 s late (see the page's *Outcome*).
+**[[t-046-keys-from-the-editor|T-046]] done**: the editor's keyboard plays. In Play a press strikes the key under the pointer (velocity from where it is hit, MIDI 40 at the back to 120 at the front), a drag glides across keys. In Edit a click selects (outlined) and **Audition** plays it while pressed. A note picker (`C#4` or `61`, Enter) and zoom steps 88 / 4 oct / 2 oct sit on the legend row. Editor notes reach the audio thread through per-key atomics (`crates/piano/src/notes.rs`) and own a slot beside the host's addresses: host note-offs never end them, they never end host notes. The X11 smoke test now clicks a drawn key and hears it. Not checked: a real DAW, the host's wake-up call itself, macOS and Windows.
 
 ## Next task
 
-**[[t-046-keys-from-the-editor|T-046]] Keys from the editor** (chosen by the maintainer, 2026-12-04). Its page is written with decisions D1–D7 (per-key atomics from editor to audio thread, editor notes as their own source in the address table, release rules, hit test, velocity from hit position, selection and Audition, keyboard zoom); **waiting for the maintainer's review** before implementation.
+**To be chosen by the maintainer.** Unblocked: T-047 (inspector; it can read T-046's selected note, `PianoShared::selected_note`, and reuse T-045's width classes), T-051 (experiment: v1 and v2 as excitation layers, compared with T-035's tilt), T-030 (export/import from the GUI; a file dialog could also open Scala files).
 
-- **Read for that:** [[t-046-keys-from-the-editor|T-046]] (all of it), [[spec-003-piano-editor|Spec 003]] (*Keys played from the editor*, *Window*), [[t-043-piano-gain-and-note-ownership|T-043]] (*Implementation*), [[t-045-resizable-editor|T-045]] (*Outcome*).
-- Other unblocked tasks: T-051, T-047 (after T-046 it can use the selected note), T-030.
+- **Read for that:** the chosen task's page or row ([[backlog|Backlog]]; write its page first if it has none); for T-047 [[spec-003-piano-editor|Spec 003]] (*Edit*), [[t-046-keys-from-the-editor|T-046]] (*Outcome*), [[t-045-resizable-editor|T-045]] (*Outcome*), [[t-019-state-and-presets|T-019]]; for T-051 [[t-035-velocity-timbre|T-035]] (*Outcome*) and [[t-050-shaped-velocity-response|T-050]] D1; for T-030 [[t-019-state-and-presets|T-019]] and [[t-049-mts-esp-and-scala|T-049]] D6.
 
 ## Hints for the next session
 

@@ -37,6 +37,9 @@ use crate::params::{MTS, SharedParams, is_inactive};
 use crate::view::{EngineView, KeySnapshot};
 use crate::{PianoMainThread, request_parameter_flush};
 
+/// The note selected until the user picks one: C4 (T-046 D6).
+pub(crate) const DEFAULT_SELECTED_NOTE: u8 = 60;
+
 const FRAME_INTERVAL: Duration = Duration::from_millis(33);
 const IDLE_INTERVAL: Duration = Duration::from_millis(250);
 const SLIDER_WIDTH: f32 = 125.0;
@@ -101,6 +104,7 @@ pub struct PianoGui<'host> {
     params: Arc<SharedParams>,
     host: EditorHost<'host>,
     theme_detection: Option<JoinHandle<()>>,
+    editor_notes: Arc<crate::notes::EditorNotes>,
 }
 
 impl<'host> PianoGui<'host> {
@@ -123,8 +127,9 @@ impl<'host> PianoGui<'host> {
             .with_repaint_notifier(repaint.clone())
             .with_repaint_poll_interval(FRAME_INTERVAL);
         let host = EditorHost::new(host);
+        let (start_on_edit, start_zoom) = crate::testing::editor_start();
         let system_theme = Arc::new(AtomicU8::new(Theme::Light as u8));
-        let app = EditorApp {
+        let mut app = EditorApp {
             host: Arc::clone(&host.handle),
             params: Arc::clone(&shared.params),
             view: Arc::clone(&shared.view),
@@ -132,14 +137,20 @@ impl<'host> PianoGui<'host> {
             theme: Arc::clone(&shared.theme),
             state_dirty: Arc::clone(&shared.state_dirty),
             system_theme: Arc::clone(&system_theme),
-            tab: Tab::Play,
+            tab: if start_on_edit { Tab::Edit } else { Tab::Play },
             details_open: false,
             wordmark: None,
             model_name: shared.model.manifest().name.clone(),
             attribution: crate::model::attribution(shared.model),
             tunings: tunings::TuningsPanel::scan(crate::tuning::tunings_directory()),
             grip: Grip::new(Arc::clone(&shared.grip_request)),
+            dock: keyboard::Dock::new(
+                keyboard::Player::new(Arc::clone(&shared.editor_notes), Arc::clone(&host.handle)),
+                Arc::clone(&shared.selected_note),
+            ),
         };
+        app.dock
+            .set_zoom(keyboard::Zoom::ALL[usize::from(start_zoom).min(2)]);
         // The host only sees a generic error; print the cause for its log (main thread, not
         // the audio thread, so writing to stderr is fine here).
         let window = EguiWindow::create(settings, app).map_err(|e| {
@@ -164,6 +175,7 @@ impl<'host> PianoGui<'host> {
             repaint,
             host,
             params: Arc::clone(&shared.params),
+            editor_notes: Arc::clone(&shared.editor_notes),
         })
     }
 
@@ -176,6 +188,12 @@ impl<'host> PianoGui<'host> {
 impl Drop for PianoGui<'_> {
     fn drop(&mut self) {
         finish_gestures(&self.params, &self.host.handle);
+        // Closing the editor lets go of its notes (T-046 D3).
+        if self.editor_notes.release_all()
+            && let Some(host) = self.host.handle.lock().unwrap().as_ref()
+        {
+            host.request_process();
+        }
         // Keep plugin code loaded until the one-shot query returns (bounded by its deadline).
         if let Some(worker) = self.theme_detection.take() {
             let _ = worker.join();
@@ -223,7 +241,7 @@ fn finish_gestures(params: &SharedParams, host: &Mutex<Option<HostSharedHandle<'
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tab {
     Play,
     Edit,
@@ -245,6 +263,8 @@ struct EditorApp {
     attribution: String,
     tunings: tunings::TuningsPanel,
     grip: Grip,
+    /// Keyboard, note picker, Audition and the editor's notes (T-046).
+    dock: keyboard::Dock,
 }
 
 /// The corner grip (T-045 D1): a drag asks the main thread, through `request`, to have the
@@ -361,6 +381,10 @@ impl EditorApp {
             meter.update(peak, now);
         }
         let keys = self.view.keys();
+        // Losing the window's focus lets go of the editor's notes (T-046 D3).
+        if !ui.input(|input| input.focused) {
+            self.dock.player.release_all();
+        }
         let pointer_over = ui.input(|input| {
             input
                 .pointer
@@ -396,8 +420,14 @@ impl EditorApp {
             .show(ui, |ui| self.header(ui, palette, theme));
         egui::Panel::bottom("editor_dock")
             .resizable(false)
+            // The dock's height as drawn, so the first frame (before egui knows the panel's
+            // size) already shows the whole keyboard.
+            .min_size(keyboard::DOCK_HEIGHT)
             .frame(frame())
-            .show(ui, |ui| keyboard::show(ui, &keys, palette));
+            .show(ui, |ui| {
+                let narrow = WidthClass::of(ui.ctx().content_rect().width()) == WidthClass::Narrow;
+                self.dock.show(ui, &keys, palette, self.tab, narrow);
+            });
         let corner = ui.ctx().content_rect().max - egui::vec2(Grip::SIZE, Grip::SIZE);
         let grip = &mut self.grip;
         let host = &self.host;
@@ -458,6 +488,7 @@ impl EditorApp {
             });
             if old_tab != self.tab || details_were_open != self.details_open {
                 finish_gestures(&self.params, &self.host);
+                self.dock.player.release_all();
             }
         });
     }
@@ -921,6 +952,10 @@ impl PluginGuiImpl for PianoMainThread<'_> {
     }
 
     fn hide(&self) -> Result<(), PluginError> {
+        // A hidden editor lets go of its notes (T-046 D3).
+        if self.shared.editor_notes.release_all() {
+            self.host.shared().request_process();
+        }
         let gui = self.gui.borrow();
         let gui = gui
             .as_ref()

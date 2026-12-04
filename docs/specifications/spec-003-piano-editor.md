@@ -35,7 +35,7 @@ The editor serves two jobs: **playing** the instrument while watching its respon
 | Edit | Scope (Instrument → Note → String), parameter search, override marks, inspector |
 | Bottom dock | Pedal states above the A0–C8 keyboard, visible in both tabs |
 
-- At the default **720 × 400** (T-020 D4) the core Play controls and the keyboard stay visible. The window is **resizable** ([[t-045-resizable-editor|T-045]]: 480 × 360 to 2560 × 1600, kept per project): meters beside the controls and Microtuning on Play when wide; one column of controls, with the middle region scrolling on its own, when narrow; the keyboard fits the window's width. Still planned: octave zoom or horizontal scrolling of the keyboard for larger key targets (T-046); in Edit, note list and inspector side by side when wide, selector above inspector when compact (T-047).
+- At the default **720 × 400** (T-020 D4) the core Play controls and the keyboard stay visible. The window is **resizable** ([[t-045-resizable-editor|T-045]]: 480 × 360 to 2560 × 1600, kept per project): meters beside the controls and Microtuning on Play when wide; one column of controls, with the middle region scrolling on its own, when narrow; the keyboard fits the window's width. The keyboard zooms to four or two octaves and then scrolls ([[t-046-keys-from-the-editor|T-046]]). Still planned: in Edit, note list and inspector side by side when wide, selector above inspector when compact (T-047).
 - Switching tabs keeps the selected note, string and scroll positions.
 - The model's name is in the header; version, source, fit provenance and licences (with the existing attribution) in a details popover or panel.
 
@@ -47,6 +47,9 @@ The editor serves two jobs: **playing** the instrument while watching its respon
 - **Keyboard:** held = fill or inset, sounding = dot or intensity mark, undamped = thin bottom bar; the marks coexist on a key and come from distinct runtime states the engine reports ([[t-020-piano-editor|T-020]] D1). A compact legend. In Edit, the selected note has its own outline.
 
 ### Keys played from the editor (T-046)
+
+Implemented in [[t-046-keys-from-the-editor#Outcome|T-046]].
+
 
 T-020 D5 made the keyboard display-only. When it plays: black keys win overlapping hit tests; notes owned by the editor are released when a gesture ends outside the dock, focus is lost or the view changes; external MIDI stays independent (ownership rules of [[t-043-piano-gain-and-note-ownership|T-043]]). In Edit a click **selects** a note without sound, and a separate **Audition** action plays it. A note picker (name or MIDI number) works without the painted keyboard. External MIDI plays in both tabs.
 

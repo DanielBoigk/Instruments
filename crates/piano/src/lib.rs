@@ -9,6 +9,7 @@
 mod audio;
 mod gui;
 pub mod model;
+mod notes;
 mod params;
 mod presets;
 mod tuning;
@@ -34,6 +35,7 @@ use instruments_params::Theme;
 
 pub use audio::PianoAudioProcessor;
 use gui::{EditorSize, PianoGui};
+use notes::EditorNotes;
 use params::SharedParams;
 use view::EngineView;
 
@@ -75,6 +77,8 @@ impl DefaultPluginFactory for PianoPlugin {
     fn new_shared(_host: HostSharedHandle<'_>) -> Result<Self::Shared<'_>, PluginError> {
         let model = model::model()?;
         let params = SharedParams::default();
+        let editor_notes = Arc::new(EditorNotes::default());
+        testing::created(&editor_notes);
         // One MTS-ESP client per instance (T-049 D2); without libMTS it never has a master.
         params.recompute.set_external(testing::external_tuning());
         Ok(PianoShared {
@@ -85,6 +89,8 @@ impl DefaultPluginFactory for PianoPlugin {
             editor_size: Arc::default(),
             grip_request: Arc::default(),
             state_dirty: Arc::new(AtomicBool::new(false)),
+            editor_notes,
+            selected_note: Arc::new(AtomicU8::new(gui::DEFAULT_SELECTED_NOTE)),
         })
     }
 
@@ -112,6 +118,10 @@ pub struct PianoShared {
     /// A size the editor's corner grip asks for, handled on the main thread.
     grip_request: Arc<EditorSize>,
     state_dirty: Arc<AtomicBool>,
+    /// The keys the editor holds, read by the audio thread (T-046).
+    editor_notes: Arc<EditorNotes>,
+    /// The note selected in the editor (MIDI), for this instance's lifetime (T-046 D6).
+    selected_note: Arc<AtomicU8>,
     /// The built-in model, parsed once per process.
     model: &'static PianoModelV4,
 }
@@ -217,15 +227,65 @@ clack_export_entry!(PianoEntry);
 /// this process, so that tests can play a master.
 #[doc(hidden)]
 pub mod testing {
+    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
     use std::sync::{Arc, Mutex, PoisonError};
 
     use instruments_dsp::piano::ExternalTuning;
     use instruments_tuning::MtsClient;
 
+    use crate::notes::EditorNotes;
+
     static EXTERNAL: Mutex<Option<Arc<dyn ExternalTuning>>> = Mutex::new(None);
 
     pub fn use_external_tuning(source: Arc<dyn ExternalTuning>) {
         *EXTERNAL.lock().unwrap_or_else(PoisonError::into_inner) = Some(source);
+    }
+
+    static EDITOR: Mutex<Option<Arc<EditorNotes>>> = Mutex::new(None);
+    static OPEN_ON_EDIT: AtomicBool = AtomicBool::new(false);
+    static OPEN_ZOOMED: AtomicU8 = AtomicU8::new(0);
+
+    /// Editors opened afterwards in this process start on the Edit tab (if `edit`) with the
+    /// keyboard zoomed to `zoom` steps (0 = all keys, 1 = four octaves, 2 = two), for captures.
+    pub fn open_editor_on(edit: bool, zoom: u8) {
+        OPEN_ON_EDIT.store(edit, Ordering::Relaxed);
+        OPEN_ZOOMED.store(zoom, Ordering::Relaxed);
+    }
+
+    pub(crate) fn editor_start() -> (bool, u8) {
+        (
+            OPEN_ON_EDIT.load(Ordering::Relaxed),
+            OPEN_ZOOMED.load(Ordering::Relaxed),
+        )
+    }
+
+    pub(crate) fn created(notes: &Arc<EditorNotes>) {
+        *EDITOR.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(notes));
+    }
+
+    /// The editor's note path of the plugin instance created last in this process: tests play
+    /// keys as the editor does (T-046), without a window.
+    pub struct EditorKeys(Arc<EditorNotes>);
+
+    impl EditorKeys {
+        pub fn of_last_instance() -> Self {
+            Self(
+                EDITOR
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone()
+                    .expect("a plugin instance"),
+            )
+        }
+
+        /// Strikes MIDI `key` with a MIDI velocity.
+        pub fn press(&self, key: u8, velocity: u8) {
+            self.0.press(key, velocity);
+        }
+
+        pub fn release(&self, key: u8) {
+            let _ = self.0.release(key);
+        }
     }
 
     pub(crate) fn external_tuning() -> Arc<dyn ExternalTuning> {

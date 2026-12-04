@@ -3,7 +3,7 @@ title: "T-046 — Keys from the editor: the keyboard plays in Play and selects i
 ---
 # T-046 — Keys from the editor: the keyboard plays in Play and selects in Edit, Audition, a note picker, keyboard zoom
 
-**Status:** open (page written; decisions D1–D7 for the maintainer) · **Area:** rust · **Depends on:** T-044, T-043
+**Status:** done (the maintainer's check in a DAW pending) · **Area:** rust · **Depends on:** T-044, T-043
 
 **Read for that:** [[spec-003-piano-editor|Spec 003]] (*Keys played from the editor*, *Window*, *egui and audio*), [[t-043-piano-gain-and-note-ownership|T-043]] (*Implementation*: addresses per key), [[t-020-piano-editor|T-020]] (D1 key marks, D5), [[t-045-resizable-editor|T-045]] (*Outcome*: width classes, D6), `crates/piano/src/{audio.rs,view.rs,gui.rs,gui/keyboard.rs,gui/tests.rs,lib.rs}`, `crates/piano/tests/{host.rs,no_alloc.rs,note_capacity.rs}`; the real APIs: `clack-plugin-0.2.0/src/host.rs` (`request_process`, `request_callback`), `clack-common-0.2.0/src/events/pckn.rs` (`Pckn`, `Match`).
 
@@ -21,7 +21,7 @@ title: "T-046 — Keys from the editor: the keyboard plays in Play and selects i
 
 Out of scope: playing from the computer keyboard (QWERTY), pedals from the editor (the dock's pedal slots stay display only), note output to the host (the plugin has no note output port), MPE or per-note expression from the GUI, the inspector itself (T-047).
 
-## Decisions (for the maintainer)
+## Decisions (accepted by the maintainer, 2026-12-04)
 
 | | Question | Options | Proposal |
 | --- | --- | --- | --- |
@@ -46,3 +46,29 @@ Out of scope: playing from the computer keyboard (QWERTY), pedals from the edito
 - Smoke test: a click on a key in Play produces sound in the rendered output (or, if the X11 test cannot render audio, the key shows *held* in the capture); screenshots in light and dark with a selected note in Edit and a zoomed keyboard, attached to the outcome.
 - The default sound is unchanged (golden test); host note handling is unchanged (existing host and `note_capacity` tests pass as they are).
 - The maintainer has played the keyboard in a DAW.
+
+## Outcome
+
+- **Ownership** (`crates/piano/src/notes.rs`, new): `NoteTable` is T-043's per-key address table moved out of `PianoAudioProcessor` into a pure type, plus one editor slot per key (D2): host note-offs and chokes, wildcard ones included, never end an editor note; a key is released when its last holder lets go; `clear` (CC 120/123, `stop_processing`, `reset`) ends both. The host's 32 addresses per key are unchanged (`note_capacity` passes as it was).
+- **Editor → audio** (D1): `EditorNotes` holds per key an `AtomicU32` `[strike count u16, velocity u8, held bit]` and a 128-bit dirty set. `press` is a compare-exchange update (any non-audio thread may call it), `release` a `fetch_and`; the audio thread swaps the dirty words to zero at the start of each block and applies only the changed keys (`drain`), before the host's events at offset 0. A new cursor on `activate` treats everything as released. Editor strikes go through *Velocity curve*, *Hardest touch* and the MTS-ESP/Scala note filters like host notes. Every change asks the host for `request_process`.
+- **Release rules** (D3): pointer up, the pointer leaving the keyboard, the window losing focus (the pointer then plays nothing until focus returns), a tab change or Details, `hide` (main thread, `PianoMainThread::hide`) and closing the editor (`PianoGui::drop`).
+- **Dock** (`gui/keyboard.rs`, rewritten): one `Geometry` paints the keys and hit-tests them (black keys first, D4); `velocity(depth)` maps the back of a key to MIDI 40 and the front edge to 120 (D5); a `Player` tracks which editor source (pointer, Audition, picker) holds which key; `Dock` keeps the zoom, the picker text and the selected note (an `AtomicU8` in `PianoShared`, default C4, D6). The legend row carries the zoom pills (*88*, *4 oct*, *2 oct*), the picker field (*Note*, `C4`; names with `#`/`b` or MIDI 21–108, Enter; *Not a key:* on bad input) and, on Edit, **Audition** (held while pressed, or Space/Enter while focused). Edit outlines the selected key (ink frame with a white inner line, readable on white and black keys in both themes) and adds *Selected* to the legend. A zoomed keyboard scrolls horizontally and centres the selected note on a zoom change or a picker Enter. Octave labels: every C where an octave is at least 26 points wide, A0 only where it does not crowd C1, end labels kept inside the keyboard.
+- **Fixed on the way:** at 480 points the pedal row was wider than the window (visible in T-045's narrow capture), which widened the dock and the keyboard; the pedal state words are now 12 pt like the legend and the keyboard takes the window's width, not the panel's. The dock panel has a minimum height (`DOCK_HEIGHT`, 146 points): a bottom panel sizes itself from its last frame, so the keyboard's scroll area would otherwise start collapsed.
+- **Tests:** `notes::tests` (ownership with host and editor on one key, wildcard note-off and choke, clear, 32 + editor capacity, strike/release/tap/re-strike through the dirty set, cursor on activate, velocity range, count wrap); `tests/editor_notes.rs` through clack-host and the `testing::EditorKeys` hook (an editor note equals a host note struck and released at offset 0, sample for sample; a wildcard host note-off leaves it held; the editor releasing a key the host holds changes nothing; a strike after the processor asked to sleep sounds; a key the master filters stays silent, an unfiltered one sounds); `no_alloc` with editor strikes, releases and a tap in flight; egui frame tests for the hit test at three zoom steps and three widths, velocity, the picker's parser, Play (strike, glide, same-key move, leaving the keyboard, pointer up, tab switch, focus loss), Edit (select without sound, Audition, picker in Edit and Play with its 400 ms strike) and the keyboard's fit at 480 × 360 up to 2560 × 1600 with the selection in view when zoomed.
+- **Smoke test** (`tests/gui_x11.rs`): after the chord, a real X11 pointer press on a white key of the drawn keyboard (found in the capture) makes the plugin sound with no host notes, and the release damps it (peak 0.37, tail 0.0013 after 1 s); with `GUI_SMOKE_TAB=edit` the same click stays silent. `GUI_SMOKE_TAB` and `GUI_SMOKE_ZOOM` set the starting view through `testing::open_editor_on`; the test waits until the keys are drawn and, when capturing, one more second (software OpenGL at scale 2 draws a frame in a few hundred ms).
+- **Gates (2026-12-04):** fmt, clippy, nextest (221 passed, 2 skipped), Julia `Pkg.test()`, `cargo xtask bundle piano --release`, `clap-validator validate` (38 passed, 0 failed, 6 skipped), the smoke test in light and dark, Play and Edit, zoom 88 / 4 oct / 2 oct, 480 × 360, 720 × 400, 1100 × 600, scale 1, 1.5 and 2. The default sound is unchanged (golden test; no DSP change).
+- **Not checked:** the host's `request_process` wake-up (the in-process test host ignores it; the tests show that a strike after a *Sleep* status is picked up by the next `process`); Shift + wheel for horizontal scrolling (egui's default handling, not tested); a real DAW, macOS, Windows.
+
+Captures from the X11 smoke test (pedalled chord, then the editor click): Play at 720 × 400; Edit with the selected C4 at four and two octaves (light, dark); narrow Play; wide Edit in dark; Play at scale 2 with four octaves.
+
+![[t-046-play-light.png]]
+
+![[t-046-edit-light-4oct.png]]
+
+![[t-046-edit-dark-2oct.png]]
+
+![[t-046-narrow-light.png]]
+
+![[t-046-wide-edit-dark.png]]
+
+![[t-046-play-light-2x.png]]

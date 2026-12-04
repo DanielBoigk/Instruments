@@ -8,17 +8,9 @@ use instruments_dsp::{Event, PianoEngine, Processor, db_to_gain};
 
 use instruments_dsp::piano::Settings;
 
+use crate::notes::{EditorChange, EditorCursor, End, NoteTable};
 use crate::params::{GAIN, HARDEST_TOUCH, MTS, PARAM_COUNT, TUNING, VELOCITY_CURVE, param_index};
 use crate::{PianoMainThread, PianoShared};
-
-/// Bounded storage for distinct note addresses sharing a physical key.
-const ADDRESSES_PER_KEY: usize = 32;
-
-#[derive(Clone, Copy)]
-struct NoteAddress {
-    address: Pckn,
-    held: bool,
-}
 
 /// The audio processor of one plugin instance. Lives on the audio thread between `activate` and
 /// `deactivate`; everything it needs (the piano engine with its coefficients for the host's
@@ -29,8 +21,10 @@ pub struct PianoAudioProcessor<'a> {
     engine: PianoEngine,
     /// The gain the processor currently uses, in dB (to detect changes from other threads).
     gain_db: f32,
-    /// Retain released addresses for chokes while their shared resonator may still be ringing.
-    notes: [[Option<NoteAddress>; ADDRESSES_PER_KEY]; 128],
+    /// Who holds which key: host addresses and the editor (T-043, T-046).
+    notes: Box<NoteTable>,
+    /// The editor's strikes applied so far (T-046 D1).
+    editor: EditorCursor,
 }
 
 impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAudioProcessor<'a> {
@@ -63,7 +57,8 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
             shared,
             engine,
             gain_db,
-            notes: [[None; ADDRESSES_PER_KEY]; 128],
+            notes: Box::default(),
+            editor: shared.editor_notes.cursor(),
         })
     }
 
@@ -89,6 +84,14 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
 
         self.engine.begin_block();
         let epochs = self.sync_params(events.output);
+
+        // The editor's notes start the block (T-046 D1).
+        let shared = self.shared;
+        let mut cursor = std::mem::take(&mut self.editor);
+        shared
+            .editor_notes
+            .drain(&mut cursor, |change| self.apply_editor(change));
+        self.editor = cursor;
 
         let mut changes = ParamChanges::default();
         for batch in events.input.batch() {
@@ -128,13 +131,13 @@ impl<'a> PluginAudioProcessor<'a, PianoShared, PianoMainThread<'a>> for PianoAud
 
     fn stop_processing(&mut self) {
         self.engine.event(Event::AllNotesOff);
-        self.notes.fill([None; ADDRESSES_PER_KEY]);
+        self.notes.clear();
         self.shared.view.publish_keys(&self.engine);
     }
 
     fn reset(&mut self) {
         self.engine.reset();
-        self.notes.fill([None; ADDRESSES_PER_KEY]);
+        self.notes.clear();
         self.shared.view.publish_keys(&self.engine);
     }
 }
@@ -187,65 +190,42 @@ impl PianoAudioProcessor<'_> {
     }
 
     fn strike(&mut self, key: u8, velocity: f32, address: Pckn) {
-        if self.is_filtered(key) {
+        if self.is_filtered(key) || !self.notes.strike_host(key, address) {
             return;
         }
-        let notes = &mut self.notes[usize::from(key)];
-        let slot = notes
-            .iter()
-            .position(|note| note.is_some_and(|note| note.address == address))
-            .or_else(|| notes.iter().position(Option::is_none))
-            .or_else(|| {
-                notes
-                    .iter()
-                    .position(|note| note.is_some_and(|note| !note.held))
-            });
-        if let Some(slot) = slot {
-            notes[slot] = Some(NoteAddress {
-                address,
-                held: true,
-            });
-            let cells = self.shared.params.store.cells();
-            let curve = cells[VELOCITY_CURVE].applied_value();
-            let hardest = cells[HARDEST_TOUCH].applied_value();
-            let velocity = shape_velocity(velocity.max(f32::MIN_POSITIVE), curve, hardest)
-                .max(f32::MIN_POSITIVE); // a shaped positive strike can underflow
-            self.engine.event(Event::NoteOn { key, velocity });
+        self.strike_engine(key, velocity);
+    }
+
+    fn strike_engine(&mut self, key: u8, velocity: f32) {
+        let cells = self.shared.params.store.cells();
+        let curve = cells[VELOCITY_CURVE].applied_value();
+        let hardest = cells[HARDEST_TOUCH].applied_value();
+        let velocity =
+            shape_velocity(velocity.max(f32::MIN_POSITIVE), curve, hardest).max(f32::MIN_POSITIVE); // a shaped positive strike can underflow
+        self.engine.event(Event::NoteOn { key, velocity });
+    }
+
+    /// A strike and/or release from the editor (T-046): its own holder of the key, shaped
+    /// and filtered like host notes.
+    fn apply_editor(&mut self, change: EditorChange) {
+        let EditorChange { key, strike, held } = change;
+        if let Some(velocity) = strike
+            && !self.is_filtered(key)
+        {
+            self.notes.strike_editor(key);
+            self.strike_engine(key, f32::from(velocity) / 127.0);
+        }
+        if !held && self.notes.release_editor(key) {
+            self.engine.event(Event::NoteOff { key });
         }
     }
 
     fn end_notes(&mut self, target: Pckn, choke: bool) {
-        let keys = match target.key {
-            Match::Specific(key @ 0..=127) => usize::from(key)..usize::from(key) + 1,
-            Match::Specific(_) => return,
-            Match::All => 0..self.notes.len(),
-        };
-        for key in keys {
-            let notes = &mut self.notes[key];
-            let mut matched = false;
-            for slot in notes.iter_mut() {
-                if let Some(note) = slot
-                    && (note.held || choke)
-                    && target.matches(&note.address)
-                    && (target.note_id.is_all() || target.note_id == note.address.note_id)
-                {
-                    matched = true;
-                    if choke {
-                        *slot = None;
-                    } else {
-                        note.held = false;
-                    }
-                }
-            }
-            if matched && !notes.iter().flatten().any(|note| note.held) {
-                if choke {
-                    self.engine.choke(key as u8);
-                    notes.fill(None);
-                } else {
-                    self.engine.event(Event::NoteOff { key: key as u8 });
-                }
-            }
-        }
+        let engine = &mut self.engine;
+        self.notes.end_host(target, choke, |key, end| match end {
+            End::Choke => engine.choke(key),
+            End::Release => engine.event(Event::NoteOff { key }),
+        });
     }
 
     fn handle_event(
@@ -276,7 +256,7 @@ impl PianoAudioProcessor<'_> {
                     // all sound off, all notes off
                     0xB0 if data1 == 120 || data1 == 123 => {
                         self.engine.event(Event::AllNotesOff);
-                        self.notes.fill([None; ADDRESSES_PER_KEY]);
+                        self.notes.clear();
                     }
                     _ => {}
                 }

@@ -19,6 +19,5 @@ Done tasks: [[done|Done]]. The rules: [[backlog|Backlog]].
 | T-024 | Multithreading through CLAP's thread-pool extension — only if T-011 shows one core is not enough | rust | T-011, T-008 | open |
 | T-029 | Quality levels and cost settings in the engine (culling, separate low partials, $f_\text{max}$, sympathetic multirate, engine rate cap, adaptive quality, offline Ultra via CLAP `render`) ([[piano-14-computational-cost\|Piano 14]]) | rust, piano | T-008, T-025 | open |
 | T-030 | Piano settings export/import: write all user settings to a file and load them back (versioned, validated on load, file I/O off the audio thread), from the GUI | rust, piano | T-019, T-020 | open |
-| [[t-046-keys-from-the-editor\|T-046]] | Keys from the editor: GUI note queue with ownership, Audition, note picker, select-without-sound in Edit (Spec 003) | rust | T-044, T-043 | open (decisions for the maintainer) |
 | T-047 | Editor inspector, Instrument and Note scopes: override design (scoped metadata, per-key recompute, state keyed to model identity), note list, rows, reset, Apply; String scope after T-010 (Spec 003) | rust, piano | T-044, T-019 | open |
 | [[t-051-soft-layers-refit-experiment\|T-051]] | Experiment: Salamander's v1 and v2 as excitation layers of their own (refit, T-050 D1 c / T-035 D1 c), compared with T-035's tilt law | julia, piano | T-035 | open |

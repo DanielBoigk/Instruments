@@ -9,6 +9,10 @@
 //! Use `GUI_SMOKE_THEME=light|dark` to select the project theme, and optionally
 //! `GUI_SMOKE_SCALE=1|1.5|2` to set the CLAP scale (on Xvfb). `GUI_SMOKE_SIZE=WxH` (logical
 //! points) resizes the open editor through `set_size` before the capture (T-045).
+//! After the capture, a pointer press on a white key of the editor's keyboard must make the
+//! plugin sound with no host notes, and the release must let it go (T-046).
+//! `GUI_SMOKE_TAB=edit` opens the editor on Edit (the click then only selects: silence), and
+//! `GUI_SMOKE_ZOOM=0|1|2` zooms its keyboard (all keys, four octaves, two).
 
 #![cfg(target_os = "linux")]
 
@@ -24,7 +28,10 @@ use clack_host::process::StartedPluginAudioProcessor;
 use common::{Host, HostAudio, load};
 use instruments_params::{Snapshot, Theme};
 use x11rb::connection::Connection;
-use x11rb::protocol::xproto::{ConnectionExt, CreateWindowAux, ImageFormat, MapState, WindowClass};
+use x11rb::protocol::xproto::{
+    ButtonPressEvent, ButtonReleaseEvent, ConnectionExt, CreateWindowAux, EventMask, ImageFormat,
+    KeyButMask, MapState, MotionNotifyEvent, WindowClass,
+};
 
 #[test]
 #[ignore = "needs an X server with OpenGL; run scripts/gui-smoke-test.sh"]
@@ -75,6 +82,18 @@ fn editor_embeds_in_a_parent_window_and_draws() {
     conn.map_window(parent).unwrap();
     conn.flush().unwrap();
 
+    let edit = match std::env::var("GUI_SMOKE_TAB").as_deref() {
+        Err(_) | Ok("play") => false,
+        Ok("edit") => true,
+        _ => panic!("GUI_SMOKE_TAB must be play or edit"),
+    };
+    let zoom = std::env::var("GUI_SMOKE_ZOOM").map_or(0, |zoom| {
+        zoom.parse::<u8>()
+            .ok()
+            .filter(|zoom| *zoom <= 2)
+            .expect("GUI_SMOKE_ZOOM must be 0, 1 or 2")
+    });
+    instruments_piano::testing::open_editor_on(edit, zoom);
     let (_entry, mut plugin) = load();
     let handle = plugin.plugin_handle();
     let state = handle
@@ -168,6 +187,35 @@ fn editor_embeds_in_a_parent_window_and_draws() {
         (pixel.data[..3] != [0, 0, 0]).then_some(())
     });
     assert!(drawn.is_some(), "the editor must draw at its new size");
+    // The keyboard's white keys must be drawn (software OpenGL at scale 2 draws a frame in a
+    // few hundred milliseconds): a pure white pixel low in the window, near the middle.
+    let keys_drawn = wait_for(Duration::from_secs(5), || {
+        let (width, height) = expected_size;
+        let row = conn
+            .get_image(
+                ImageFormat::Z_PIXMAP,
+                child,
+                0,
+                height as i16 - (60.0 * scale) as i16,
+                width,
+                1,
+                !0,
+            )
+            .ok()?
+            .reply()
+            .ok()?;
+        row.data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[..3] == [0xff; 3])
+            .then_some(())
+    });
+    assert!(keys_drawn.is_some(), "the keyboard is drawn");
+    if std::env::var_os("GUI_SMOKE_PPM").is_some() {
+        // Let later frames (meters, marks, a zoomed keyboard's scroll) reach the capture.
+        std::thread::sleep(Duration::from_secs(1));
+    }
     if expected_size != initial_size {
         eprintln!(
             "first frame at the new size within {:?}",
@@ -222,6 +270,45 @@ fn editor_embeds_in_a_parent_window_and_draws() {
     );
 
     plugin.deactivate(processor.stop_processing());
+
+    // T-046: press a white key of the editor's keyboard: the lowest run of pure white pixels in
+    // a column, at least 40 points tall (the keys are 66), searching outward from the middle.
+    let (width, height) = (geometry.width as usize, geometry.height as usize);
+    let run = |column: usize| {
+        let white = |y: usize| pixels[y * width + column] == [0xff; 3];
+        let bottom = (0..height).rev().find(|&y| white(y))?;
+        let top = (0..=bottom).rev().find(|&y| !white(y)).map_or(0, |y| y + 1);
+        ((bottom - top) as f64 >= 40.0 * scale).then_some((column, top, bottom))
+    };
+    let (column, top, bottom) = (width / 2..width - 8)
+        .chain((8..width / 2).rev())
+        .find_map(run)
+        .expect("a white key of the editor's keyboard");
+    let at = (column as i16, (bottom - (bottom - top) / 4) as i16);
+    let mut processor = plugin
+        .activate(|_, _| HostAudio, chord_config())
+        .unwrap()
+        .start_processing()
+        .unwrap();
+    assert_eq!(process(&mut processor, 10), 0.0, "silent before the click");
+    pointer(&conn, child, at, Some(true));
+    let sounding = process(&mut processor, 30);
+    pointer(&conn, child, at, Some(false));
+    process(&mut processor, 30);
+    let released = process(&mut processor, 100);
+    let tail = process(&mut processor, 10);
+    eprintln!("editor click: peak {sounding}, after release {released}, tail {tail}");
+    if edit {
+        assert_eq!(sounding, 0.0, "in Edit a click selects without sound");
+    } else {
+        assert!(sounding > 0.001, "a click on a key sounds");
+        assert!(
+            tail < 0.1 * sounding,
+            "the release damps the note (peak {sounding}, tail {tail})"
+        );
+    }
+    plugin.deactivate(processor.stop_processing());
+
     let handle = plugin.plugin_handle();
     gui.hide(&handle).expect("hide");
     let visibility = |state| {
@@ -248,15 +335,118 @@ fn editor_embeds_in_a_parent_window_and_draws() {
     assert!(gone.is_some(), "destroy must remove the editor window");
 }
 
-fn play_chord(plugin: &mut PluginInstance<Host>) -> StartedPluginAudioProcessor<Host> {
-    const BLOCK: usize = 480;
-    let config = PluginAudioConfiguration {
+const BLOCK: usize = 480;
+
+fn chord_config() -> PluginAudioConfiguration {
+    PluginAudioConfiguration {
         sample_rate: 48_000.0,
         min_frames_count: 1,
         max_frames_count: BLOCK as u32,
-    };
+    }
+}
+
+/// Sends a pointer move to `at` and, with `press`, a press or release of the first button to
+/// the editor's window (as the X server would, through `SendEvent`).
+fn pointer(conn: &impl Connection, window: u32, at: (i16, i16), press: Option<bool>) {
+    let (x, y) = at;
+    conn.send_event(
+        false,
+        window,
+        EventMask::POINTER_MOTION,
+        MotionNotifyEvent {
+            response_type: x11rb::protocol::xproto::MOTION_NOTIFY_EVENT,
+            detail: x11rb::protocol::xproto::Motion::NORMAL,
+            sequence: 0,
+            time: 0,
+            root: 0,
+            event: window,
+            child: 0,
+            root_x: x,
+            root_y: y,
+            event_x: x,
+            event_y: y,
+            state: KeyButMask::default(),
+            same_screen: true,
+        },
+    )
+    .unwrap();
+    conn.flush().unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    if let Some(pressed) = press {
+        let event = ButtonPressEvent {
+            response_type: if pressed {
+                x11rb::protocol::xproto::BUTTON_PRESS_EVENT
+            } else {
+                x11rb::protocol::xproto::BUTTON_RELEASE_EVENT
+            },
+            detail: 1,
+            sequence: 0,
+            time: 0,
+            root: 0,
+            event: window,
+            child: 0,
+            root_x: x,
+            root_y: y,
+            event_x: x,
+            event_y: y,
+            state: if pressed {
+                KeyButMask::default()
+            } else {
+                KeyButMask::BUTTON1
+            },
+            same_screen: true,
+        };
+        if pressed {
+            conn.send_event(false, window, EventMask::BUTTON_PRESS, event)
+        } else {
+            conn.send_event(
+                false,
+                window,
+                EventMask::BUTTON_RELEASE,
+                ButtonReleaseEvent::from(event),
+            )
+        }
+        .unwrap();
+        conn.flush().unwrap();
+    }
+}
+
+/// Processes `blocks` empty blocks in real time (10 ms each); returns the peak of both channels.
+fn process(processor: &mut StartedPluginAudioProcessor<Host>, blocks: u64) -> f32 {
+    let mut out = [[0.0f32; BLOCK]; 2];
+    let mut ports = AudioPorts::with_capacity(2, 1);
+    let mut output_events = EventBuffer::with_capacity(8);
+    let inputs = InputAudioBuffers::empty();
+    let empty = EventBuffer::new();
+    let start = Instant::now();
+    let mut peak = 0.0f32;
+    for block in 0..blocks {
+        let mut outputs = ports.with_output_buffers([AudioPortBuffer {
+            channels: AudioPortBufferType::f32_output_only(
+                out.iter_mut().map(|b| b.as_mut_slice()),
+            ),
+            latency: 0,
+        }]);
+        processor
+            .process(
+                &inputs,
+                &mut outputs,
+                &empty.as_input(),
+                &mut output_events.as_output(),
+                None,
+                None,
+            )
+            .unwrap();
+        peak = out.iter().flatten().fold(peak, |peak, s| peak.max(s.abs()));
+        let next = start + Duration::from_millis((block + 1) * 10);
+        std::thread::sleep(next.saturating_duration_since(Instant::now()));
+    }
+    peak
+}
+
+fn play_chord(plugin: &mut PluginInstance<Host>) -> StartedPluginAudioProcessor<Host> {
     let mut processor = plugin
-        .activate(|_, _| HostAudio, config)
+        .activate(|_, _| HostAudio, chord_config())
         .unwrap()
         .start_processing()
         .unwrap();

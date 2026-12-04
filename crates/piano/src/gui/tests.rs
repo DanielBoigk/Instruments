@@ -112,6 +112,7 @@ fn editor_accepts_typed_values_and_resets_the_clicked_parameter() {
         attribution: crate::model::attribution(model),
         tunings: tunings::TuningsPanel::scan(None),
         grip: Grip::new(Arc::default()),
+        dock: test_dock(),
     };
     let params = Arc::clone(&editor.params);
     let ctx = Context::default();
@@ -345,6 +346,7 @@ fn edit_tab_shows_microtuning_and_a_master_greys_the_tuning_controls() {
         attribution: crate::model::attribution(model),
         tunings: tunings::TuningsPanel::scan(None),
         grip: Grip::new(Arc::default()),
+        dock: test_dock(),
     };
     let ctx = Context::default();
     EditorApp::configure(&ctx);
@@ -479,7 +481,15 @@ fn test_editor(tab: Tab) -> EditorApp {
         attribution: crate::model::attribution(model),
         tunings: tunings::TuningsPanel::scan(None),
         grip: Grip::new(Arc::default()),
+        dock: test_dock(),
     }
+}
+
+fn test_dock() -> keyboard::Dock {
+    keyboard::Dock::new(
+        keyboard::Player::new(Arc::default(), Arc::new(Mutex::new(None))),
+        Arc::new(AtomicU8::new(DEFAULT_SELECTED_NOTE)),
+    )
 }
 
 #[test]
@@ -592,4 +602,374 @@ fn dragging_the_corner_grip_requests_the_new_size() {
     frame(vec![button(Pos2::new(10.0, 10.0), false)]);
     frame(vec![Event::PointerMoved(Pos2::new(300.0, 200.0))]);
     assert_eq!(request.take(), None, "no request after the drag");
+}
+
+/// T-046 D4: black keys win where they overlap; white keys own their gap; the same geometry
+/// at every zoom step and width.
+#[test]
+fn the_keyboard_hit_test_prefers_black_keys_at_every_zoom_and_width() {
+    use egui::{Pos2, vec2};
+    use keyboard::{Geometry, Zoom, is_black};
+
+    assert_eq!((0..88).filter(|&i| !is_black(i)).count(), 52);
+    for width in [448.0, 688.0, 2528.0] {
+        for zoom in Zoom::ALL {
+            let geometry = Geometry::new(Pos2::new(16.0, 300.0), width, zoom);
+            assert!((geometry.width() - width * 52.0 / zoom.white_keys()).abs() < 1e-3);
+            for index in 0..88 {
+                let rect = geometry.rect(index);
+                // Near the back of each key's own middle, the key itself is hit.
+                let probe = Pos2::new(rect.center().x, rect.top() + 2.0);
+                assert_eq!(geometry.hit(probe).map(|(i, _)| i), Some(index));
+                if is_black(index) {
+                    // Inside the black key at its left edge: black, though over a white key.
+                    let edge = Pos2::new(rect.left() + 0.5, rect.top() + 2.0);
+                    assert_eq!(geometry.hit(edge).map(|(i, _)| i), Some(index));
+                    // Just below it: the white key underneath.
+                    let below = Pos2::new(rect.center().x, rect.bottom() + 2.0);
+                    let (under, _) = geometry.hit(below).unwrap();
+                    assert!(!is_black(under) && under.abs_diff(index) == 1);
+                }
+            }
+            let first = geometry.rect(0);
+            assert_eq!(geometry.hit(first.left_top() - vec2(0.5, 0.0)), None);
+            let last = geometry.rect(87);
+            assert_eq!(geometry.hit(last.right_top() + vec2(1.5, 2.0)), None);
+            assert_eq!(geometry.hit(first.left_bottom() + vec2(1.0, 0.5)), None);
+            // Depth runs from the back (0) to the front edge (1).
+            let (_, back) = geometry.hit(first.center_top() + vec2(0.0, 0.1)).unwrap();
+            let (_, front) = geometry
+                .hit(first.center_bottom() - vec2(0.0, 0.1))
+                .unwrap();
+            assert!(back < 0.01 && front > 0.99);
+        }
+    }
+}
+
+/// T-046 D5: soft at the back of the key, loud at the front edge, monotonic.
+#[test]
+fn editor_velocity_runs_from_soft_at_the_back_to_loud_at_the_front() {
+    assert_eq!(keyboard::velocity(0.0), 40);
+    assert_eq!(keyboard::velocity(1.0), 120);
+    assert_eq!(keyboard::velocity(-1.0), 40);
+    assert_eq!(keyboard::velocity(2.0), 120);
+    let mut last = 0;
+    for step in 0..=100 {
+        let v = keyboard::velocity(step as f32 / 100.0);
+        assert!(v >= last);
+        last = v;
+    }
+}
+
+#[test]
+fn the_note_picker_reads_names_and_midi_numbers_of_the_88_keys() {
+    use keyboard::{note_name, parse_note};
+    for (text, note) in [
+        ("C4", 60),
+        ("c4", 60),
+        (" C#4 ", 61),
+        ("Db4", 61),
+        ("A0", 21),
+        ("C8", 108),
+        ("Bb0", 22),
+        ("B#3", 60),
+        ("Cb4", 59),
+        ("60", 60),
+        ("21", 21),
+        ("108", 108),
+    ] {
+        assert_eq!(parse_note(text), Some(note), "{text}");
+    }
+    for text in [
+        "", "H4", "C", "#4", "C##4", "Ab0", "C#8", "20", "109", "-1", "C-1", "C4x", "60.5", "C 4",
+        "♯4",
+    ] {
+        assert_eq!(parse_note(text), None, "{text}");
+    }
+    for note in 21..=108 {
+        assert_eq!(parse_note(&note_name(note)), Some(note));
+        assert!(note_name(note).is_ascii());
+    }
+    assert_eq!(note_name(61), "C#4");
+    assert_eq!(note_name(70), "Bb4");
+}
+
+/// An editor with its own note path, a frame runner and pointer events.
+struct KeyboardHarness {
+    editor: EditorApp,
+    notes: Arc<crate::notes::EditorNotes>,
+    cursor: crate::notes::EditorCursor,
+    ctx: egui::Context,
+    time: f64,
+    focused: bool,
+    size: egui::Vec2,
+}
+
+impl KeyboardHarness {
+    fn new(tab: Tab) -> Self {
+        let mut editor = test_editor(tab);
+        let notes = Arc::new(crate::notes::EditorNotes::default());
+        editor.dock = keyboard::Dock::new(
+            keyboard::Player::new(Arc::clone(&notes), Arc::new(Mutex::new(None))),
+            Arc::new(AtomicU8::new(DEFAULT_SELECTED_NOTE)),
+        );
+        let cursor = notes.cursor();
+        let ctx = egui::Context::default();
+        EditorApp::configure(&ctx);
+        let mut harness = Self {
+            editor,
+            notes,
+            cursor,
+            ctx,
+            time: 0.0,
+            focused: true,
+            size: egui::vec2(720.0, 400.0),
+        };
+        harness.frame(vec![]);
+        harness.frame(vec![]);
+        harness
+    }
+
+    fn frame(&mut self, events: Vec<egui::Event>) {
+        self.time += 0.02;
+        let editor = &mut self.editor;
+        let mut output = self.ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
+                time: Some(self.time),
+                focused: self.focused,
+                events,
+                ..Default::default()
+            },
+            |ui| editor.draw(ui),
+        );
+        output.textures_delta.clear();
+    }
+
+    fn button(&mut self, pos: egui::Pos2, pressed: bool) {
+        self.frame(vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+    }
+
+    fn move_to(&mut self, pos: egui::Pos2) {
+        self.frame(vec![egui::Event::PointerMoved(pos)]);
+    }
+
+    /// A point on key `note` (MIDI), `depth` down the key.
+    fn key(&self, note: u8, depth: f32) -> egui::Pos2 {
+        let rect = self
+            .editor
+            .dock
+            .geometry
+            .unwrap()
+            .rect(usize::from(note - 21));
+        egui::pos2(rect.center().x, rect.top() + depth * rect.height())
+    }
+
+    fn changes(&mut self) -> Vec<crate::notes::EditorChange> {
+        let mut out = Vec::new();
+        self.notes
+            .drain(&mut self.cursor, |change| out.push(change));
+        out
+    }
+}
+
+fn change(key: u8, strike: Option<u8>, held: bool) -> crate::notes::EditorChange {
+    crate::notes::EditorChange { key, strike, held }
+}
+
+/// T-046: in Play a press strikes the key under the pointer (velocity from depth), a drag moves
+/// the note across keys, and leaving the keyboard, a tab switch or losing focus let go.
+#[test]
+fn play_keyboard_strikes_glides_and_lets_go() {
+    let mut h = KeyboardHarness::new(Tab::Play);
+    assert!(h.changes().is_empty(), "drawing alone plays nothing");
+
+    let c4 = h.key(60, 0.95);
+    h.move_to(c4);
+    h.button(c4, true);
+    let strike = h.changes();
+    assert_eq!(strike.len(), 1);
+    assert_eq!((strike[0].key, strike[0].held), (60, true));
+    assert!(strike[0].strike.unwrap() > 110, "near the front: loud");
+
+    // A black key, near the back: soft, and the white key is released.
+    let cs4 = h.key(61, 0.05);
+    h.move_to(cs4);
+    let glide = h.changes();
+    assert_eq!(glide.len(), 2);
+    assert_eq!(glide[0], change(60, None, false));
+    assert_eq!((glide[1].key, glide[1].held), (61, true));
+    assert!(glide[1].strike.unwrap() < 50, "near the back: soft");
+
+    // Moving on the same key does not strike again.
+    h.move_to(h.key(61, 0.3));
+    assert!(h.changes().is_empty());
+
+    // Leaving the keyboard while pressed lets go; pointer up anywhere is quiet then.
+    h.move_to(egui::pos2(360.0, 150.0));
+    assert_eq!(h.changes(), [change(61, None, false)]);
+    h.button(egui::pos2(360.0, 150.0), false);
+    assert!(h.changes().is_empty());
+
+    // Press and release on a key.
+    let e4 = h.key(64, 0.5);
+    h.move_to(e4);
+    h.button(e4, true);
+    assert_eq!(h.changes().len(), 1);
+    h.button(e4, false);
+    assert_eq!(h.changes(), [change(64, None, false)]);
+
+    // Switching to Edit while holding a key lets go.
+    h.button(e4, true);
+    assert_eq!(h.changes().len(), 1);
+    h.editor.tab = Tab::Edit;
+    h.frame(vec![]);
+    assert_eq!(h.changes(), [change(64, None, false)]);
+    h.button(e4, false);
+    h.editor.tab = Tab::Play;
+    h.frame(vec![]);
+
+    // Losing the window's focus lets go.
+    h.move_to(e4);
+    h.button(e4, true);
+    assert_eq!(h.changes().len(), 1);
+    h.focused = false;
+    h.frame(vec![]);
+    assert_eq!(h.changes(), [change(64, None, false)]);
+}
+
+/// T-046 D6: in Edit a click selects without sound, Audition plays the selected note while
+/// pressed, and the note picker selects (and in Play also strikes).
+#[test]
+fn edit_keyboard_selects_and_audition_plays_while_pressed() {
+    use egui::{Event, Key, Modifiers};
+
+    let mut h = KeyboardHarness::new(Tab::Edit);
+    assert_eq!(h.editor.dock.selected(), 60);
+    let g5 = h.key(79, 0.5);
+    h.move_to(g5);
+    h.button(g5, true);
+    h.button(g5, false);
+    assert!(h.changes().is_empty(), "selecting makes no sound");
+    assert_eq!(h.editor.dock.selected(), 79);
+
+    // Audition: find the button by its text and hold it.
+    let audition = button_rect(&mut h, "Audition");
+    h.move_to(audition.center());
+    h.button(audition.center(), true);
+    let held = h.changes();
+    assert_eq!(held, [change(79, Some(keyboard::FIXED_VELOCITY), true)]);
+    h.frame(vec![]);
+    assert!(h.changes().is_empty(), "held while pressed");
+    h.button(audition.center(), false);
+    assert_eq!(h.changes(), [change(79, None, false)]);
+
+    // The picker: type a name, Enter selects it (Edit: no sound).
+    let picker = button_rect(&mut h, "G5");
+    h.move_to(picker.center());
+    h.button(picker.center(), true);
+    h.button(picker.center(), false);
+    let key = |key, pressed| Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let select_all = Event::Key {
+        key: Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    };
+    h.frame(vec![select_all.clone(), Event::Text("Db3".into())]);
+    h.frame(vec![key(Key::Enter, true), key(Key::Enter, false)]);
+    assert_eq!(h.editor.dock.selected(), 49);
+    assert!(h.changes().is_empty());
+
+    // In Play, Enter in the picker selects and strikes for a moment.
+    h.editor.tab = Tab::Play;
+    h.frame(vec![]);
+    let picker = button_rect(&mut h, "C#3");
+    h.move_to(picker.center());
+    h.button(picker.center(), true);
+    h.button(picker.center(), false);
+    h.frame(vec![select_all, Event::Text("a0".into())]);
+    h.frame(vec![key(Key::Enter, true), key(Key::Enter, false)]);
+    assert_eq!(h.editor.dock.selected(), 21);
+    assert_eq!(
+        h.changes(),
+        [change(21, Some(keyboard::FIXED_VELOCITY), true)]
+    );
+    std::thread::sleep(keyboard::PICKER_HOLD);
+    h.frame(vec![]);
+    assert_eq!(h.changes(), [change(21, None, false)]);
+}
+
+/// The rectangle of the text `label` drawn in the last frame.
+fn button_rect(h: &mut KeyboardHarness, label: &str) -> egui::Rect {
+    let mut found = None;
+    let editor = &mut h.editor;
+    let mut output = h.ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, h.size)),
+            time: Some(h.time + 0.01),
+            focused: h.focused,
+            ..Default::default()
+        },
+        |ui| editor.draw(ui),
+    );
+    h.time += 0.01;
+    output.textures_delta.clear();
+    for clipped in &output.shapes {
+        if let egui::Shape::Text(text) = &clipped.shape
+            && text.galley.text() == label
+        {
+            found = Some(text.visual_bounding_rect());
+        }
+    }
+    found.unwrap_or_else(|| panic!("{label} is drawn"))
+}
+
+/// The keyboard stays inside the window at every size and zoom step, spans its width, and a
+/// zoomed keyboard scrolls to the selected note (T-046 D7).
+#[test]
+fn the_keyboard_fits_the_window_at_every_size_and_follows_the_selection_when_zoomed() {
+    for size in [
+        [480.0, 360.0],
+        [720.0, 400.0],
+        [1100.0, 600.0],
+        [2560.0, 1600.0],
+    ] {
+        for zoom in keyboard::Zoom::ALL {
+            let mut h = KeyboardHarness::new(Tab::Edit);
+            h.size = egui::vec2(size[0], size[1]);
+            h.editor.dock.selected.store(96, Ordering::Relaxed); // C7
+            h.editor.dock.set_zoom(zoom);
+            for _ in 0..4 {
+                h.frame(vec![]);
+            }
+            let geometry = h.editor.dock.geometry.unwrap();
+            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, h.size);
+            let selected = geometry.rect(96 - 21);
+            assert!(
+                window.contains_rect(selected),
+                "{size:?} {zoom:?}: the selected key {selected:?} is in view"
+            );
+            let all = geometry.rect(0).union(geometry.rect(87));
+            assert!(all.bottom() < size[1] - 12.0, "{size:?} {zoom:?}: {all:?}");
+            let expected = 52.0 / zoom.white_keys() * (size[0] - 32.0);
+            assert!(
+                (all.width() + 1.0 - expected).abs() < 2.0,
+                "{size:?} {zoom:?}: width {} vs {expected}",
+                all.width()
+            );
+        }
+    }
 }
