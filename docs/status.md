@@ -12,9 +12,10 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Next task
 
-**To be chosen by the maintainer.** Unblocked: T-051 (experiment: v1 and v2 as excitation layers, compared with T-035's tilt), T-046 (keys from the editor; keyboard zoom/scroll belongs there), T-047 (inspector; reuse T-045's width classes for note list and inspector), T-030 (export/import from the GUI; a file dialog could also open Scala files).
+**[[t-046-keys-from-the-editor|T-046]] Keys from the editor** (chosen by the maintainer, 2026-12-04). Its page is written with decisions D1–D7 (per-key atomics from editor to audio thread, editor notes as their own source in the address table, release rules, hit test, velocity from hit position, selection and Audition, keyboard zoom); **waiting for the maintainer's review** before implementation.
 
-- **Read for that:** the chosen task's page or row ([[backlog|Backlog]]; write its page first if it has none); for T-051 [[t-035-velocity-timbre|T-035]] (*Outcome*) and [[t-050-shaped-velocity-response|T-050]] D1; for T-046/T-047 [[spec-003-piano-editor|Spec 003]], [[t-044-editor-play-shell|T-044]] and [[t-045-resizable-editor|T-045]] (*Outcome*); for T-030 [[t-019-state-and-presets|T-019]] and [[t-049-mts-esp-and-scala|T-049]] D6.
+- **Read for that:** [[t-046-keys-from-the-editor|T-046]] (all of it), [[spec-003-piano-editor|Spec 003]] (*Keys played from the editor*, *Window*), [[t-043-piano-gain-and-note-ownership|T-043]] (*Implementation*), [[t-045-resizable-editor|T-045]] (*Outcome*).
+- Other unblocked tasks: T-051, T-047 (after T-046 it can use the selected note), T-030.
 
 ## Hints for the next session
 
