@@ -3,7 +3,7 @@ title: "T-014 — Download scripts for the datasets, with checksums, into data/"
 ---
 # T-014 — Download scripts for the datasets, with checksums, into data/
 
-**Status:** done (MAPS checksums pending: needs the maintainer's registration) · **Area:** julia · **Depends on:** T-004
+**Status:** done (MAPS checksums pending: maintainer registered 2026-12-04, waiting for access) · **Area:** julia · **Depends on:** T-004
 
 **Read for that:** [[adr-0007-licences-of-data-and-fitted-parameters|ADR-0007]], [[piano-12-fitting-to-recordings|Piano 12]] (datasets table).
 

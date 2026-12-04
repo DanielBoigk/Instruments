@@ -51,5 +51,5 @@ The tasks still to do, by category. Read only your category's page (linked in ea
 
 ## Left over from done tasks
 
-- Maintainer: registration for the MAPS checksums ([[t-014-dataset-download-scripts|T-014]]).
+- Maintainer: MAPS checksums ([[t-014-dataset-download-scripts|T-014]]): registered 2026-12-04, waiting for the access mail; then download ENSTDkCl + ENSTDkAm (ISOL) into `data/maps/`, `download.jl record maps`, paste into `data-sources.toml`.
 - Raspberry Pi 5 run of the [[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]] benchmark.
