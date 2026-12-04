@@ -59,3 +59,5 @@ Captures from the X11 smoke test (pedalled chord): wide in light and dark, narro
 ![[t-045-narrow-dark.png]]
 
 ![[t-045-wide-light-2x.png]]
+
+[[t-054-clap-exact-editor-size|T-054]] preserved exact host dimensions during CLAP resize negotiation.
