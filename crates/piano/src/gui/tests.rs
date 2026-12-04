@@ -973,3 +973,36 @@ fn the_keyboard_fits_the_window_at_every_size_and_follows_the_selection_when_zoo
         }
     }
 }
+
+/// The pedal slots keep their places when Sustain's state word changes (Up ↔ Down).
+#[test]
+fn pedal_slots_stay_put_when_the_sustain_state_changes() {
+    use instruments_dsp::{Event, Processor};
+
+    let model = crate::model::model().unwrap();
+    let mut engine = instruments_dsp::PianoEngine::new(model).unwrap();
+    let mut positions = Vec::new();
+    for down in [false, true, false] {
+        let mut editor = test_editor(Tab::Play);
+        engine.event(Event::Sustain(down));
+        editor.view.publish_keys(&engine);
+        let ctx = egui::Context::default();
+        EditorApp::configure(&ctx);
+        let texts = draw_at(&mut editor, &ctx, [720, 400]);
+        let left = |label: &str| {
+            texts
+                .iter()
+                .find(|(text, _)| text == label)
+                .map(|(_, rect)| rect.left())
+                .unwrap_or_else(|| panic!("{label} is drawn"))
+        };
+        assert!(
+            texts
+                .iter()
+                .any(|(text, _)| text == if down { "Down" } else { "Up" })
+        );
+        positions.push([left("Sostenuto"), left("Soft")]);
+    }
+    assert_eq!(positions[0], positions[1]);
+    assert_eq!(positions[1], positions[2]);
+}

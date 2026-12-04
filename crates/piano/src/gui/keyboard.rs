@@ -76,7 +76,30 @@ fn show_pedals(ui: &mut Ui, keys: &KeySnapshot, palette: Palette) {
                 }
             }
             ui.label(name);
-            ui.label(RichText::new(text).size(12.0).color(palette.secondary));
+            // The state word sits in a box as wide as the widest word this pedal can show, so
+            // Up ↔ Down does not move the slots after it.
+            let words: &[&str] = match state {
+                Pedal::Unsupported => &["unsupported"],
+                Pedal::Up | Pedal::Down => &["Up", "Down"],
+            };
+            let font = FontId::proportional(12.0);
+            let width = words
+                .iter()
+                .map(|word| {
+                    ui.painter()
+                        .layout_no_wrap((*word).to_owned(), font.clone(), palette.secondary)
+                        .size()
+                        .x
+                })
+                .fold(0.0, f32::max);
+            ui.allocate_ui_with_layout(
+                vec2(width, 14.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_min_width(width);
+                    ui.label(RichText::new(text).font(font).color(palette.secondary));
+                },
+            );
             ui.add_space(8.0);
         }
     });
