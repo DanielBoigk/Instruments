@@ -8,7 +8,7 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Last done
 
-**[[t-045-resizable-editor|T-045]] done**: the editor is resizable, from the host's frame (CLAP `adjust_size`/`set_size`) or a corner grip (host `request_resize`), 480 × 360 to 2560 × 1600 logical points; the size is kept per project in `EDIT` v2 (v1 still written while never resized), not in presets. Play reflows in three width classes: narrow one column, standard as before, wide with meters at the right and **Microtuning on Play**. The keyboard spans the width. Not tried: resizing in a real DAW, macOS, Windows; on Xvfb's software OpenGL the first frame at a new size comes ~0.5 s late (see the page's *Outcome*).
+**[[t-045-resizable-editor|T-045]] done**: the editor is resizable, from the host's frame (CLAP `adjust_size`/`set_size`) or a corner grip (host `request_resize`), 480 × 360 to 2560 × 1600 logical points; the size is kept per project in `EDIT` v2 (v1 still written while never resized), not in presets. Play reflows in three width classes: narrow one column, standard as before, wide with meters at the right and **Microtuning on Play**. The keyboard spans the width. Resizing checked by the maintainer in Reaper on Linux (2026-12-04); not tried: macOS, Windows; on Xvfb's software OpenGL the first frame at a new size comes ~0.5 s late (see the page's *Outcome*).
 
 ## Next task
 

@@ -3,7 +3,7 @@ title: "T-044 — The editor's Play shell: light and dark theme kept in state, t
 ---
 # T-044 — The editor's Play shell: light and dark theme kept in state, the MathStruct wordmark, monochrome marks, Play/Edit tabs, a pedal dock, model details with font notices, idle repaint
 
-**Status:** done (the maintainer's look at the screenshots pending) · **Area:** rust · **Depends on:** T-020
+**Status:** done (maintainer looked at the screenshots and the editor in Reaper, 2026-12-04) · **Area:** rust · **Depends on:** T-020
 
 **Read for that:** [[spec-003-piano-editor|Spec 003]] (all of it except *Edit* and *Keys played from the editor*), [[t-020-piano-editor|T-020]] (*Decisions*, *Outcome*), [[t-019-state-and-presets|T-019]] (D1: v4 sections), `crates/piano/src/{gui.rs,gui/*,view.rs,params.rs,lib.rs}`, `crates/params/src/state.rs`, `scripts/gui-smoke-test.sh`.
 

@@ -51,6 +51,5 @@ The tasks still to do, by category. Read only your category's page (linked in ea
 
 ## Left over from done tasks
 
-- Maintainer: a look at the screenshots of [[t-020-piano-editor|T-020]], [[t-044-editor-play-shell|T-044]] and [[t-045-resizable-editor|T-045]]; resizing T-045's editor in a DAW (frame and corner grip).
 - Maintainer: registration for the MAPS checksums ([[t-014-dataset-download-scripts|T-014]]).
 - Raspberry Pi 5 run of the [[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]] benchmark.

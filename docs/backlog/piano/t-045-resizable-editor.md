@@ -3,7 +3,7 @@ title: "T-045 — Resizable editor: host and corner-grip resizing, the size kept
 ---
 # T-045 — Resizable editor: host and corner-grip resizing, the size kept in the project, layouts that reflow with the width
 
-**Status:** done (the maintainer's look at the screenshots and a DAW check pending) · **Area:** rust · **Depends on:** T-044
+**Status:** done (maintainer looked at the screenshots and resized the editor in Reaper on Linux, 2026-12-04) · **Area:** rust · **Depends on:** T-044
 
 **Read for that:** [[spec-003-piano-editor|Spec 003]] (*Window*, *Verification*), [[t-044-editor-play-shell|T-044]] (*Decisions*, *Outcome*), [[t-019-state-and-presets|T-019]] (D1: v4 sections), [[t-049-mts-esp-and-scala|T-049]] (the Microtuning group on Edit), `crates/piano/src/{gui.rs,gui/keyboard.rs,gui/tunings.rs,lib.rs}`, `crates/params/src/state.rs` (`EDIT`), `scripts/gui-smoke-test.sh`; the real APIs: `clack-extensions-0.2.0/src/gui/{plugin,host}.rs` (`can_resize`, `get_resize_hints`, `adjust_size`, `set_size`; host `request_resize`), `baseview-0.4.2/src/window.rs` (`Window::resize`) and `platform/x11/sizing.rs`, `egui-baseview-0.9.0/src/window.rs` (`resized`).
 
@@ -46,7 +46,7 @@ Out of scope: Edit's note list beside or above the inspector (Spec 003; it comes
 - **Tests:** `gui::size::tests` (width classes, `adjust` at scales 1, 1.5, 2, host units, the kept size, the grip), `every_width_class_shows_each_play_control_once_and_microtuning_only_when_wide`, `the_header_fits_at_every_size_and_drops_the_model_name_when_narrow`, `dragging_the_corner_grip_requests_the_new_size` (egui frames with pointer events), `editor_size_round_trips_in_edit_v2_and_v1_has_none` (params), and the host test `editor_size_is_resizable_kept_in_the_project_and_not_in_presets` (clack-host: hints, `adjust_size`, `set_size` before `set_parent`, scale 2, presets, project loads, clamping).
 - **Smoke test:** `GUI_SMOKE_SIZE=WxH` resizes the open editor through `adjust_size`/`set_size` and checks the child window's geometry; Xvfb's screen is now 2560 × 1600. On Xvfb's software OpenGL in a debug build the first frame at a new size came ~0.4–0.6 s after the resize (at scale 1.5 and 2; the earlier frame is drawn into the old buffer, partly black), so the test waits until the right edge is drawn. Not seen yet on a real GPU or a release build.
 - **Gates (2026-12-04):** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo nextest run` (201 passed, 2 skipped), Julia `Pkg.test()`, `cargo xtask bundle piano --release`, `clap-validator validate` (38 passed, 0 failed, 6 skipped), the GUI smoke test at 720 × 400, 1100 × 600, 480 × 360 in both themes and 1100 × 600 at scale 2. The default sound is unchanged (golden test; no DSP change).
-- **Not tried:** resizing in a real DAW (host frame and grip), macOS and Windows.
+- **Resizing in a DAW:** done by the maintainer in Reaper on Linux, 2026-12-04 (editor looks and resizes as intended). **Not tried:** macOS and Windows.
 
 Captures from the X11 smoke test (pedalled chord): wide in light and dark, narrow in light and dark, wide at scale 2. The 720 × 400 view is unchanged from [[t-044-editor-play-shell#Outcome|T-044]].
 

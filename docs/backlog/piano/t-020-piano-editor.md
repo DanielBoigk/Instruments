@@ -3,7 +3,7 @@ title: "T-020 — The piano's editor: every parameter as a control, a keyboard w
 ---
 # T-020 — The piano's editor: every parameter as a control, a keyboard with key and damper state, output meters, the model and its licence
 
-**Status:** done (the maintainer's look at the screenshot pending) · **Area:** rust · **Depends on:** T-009, T-025
+**Status:** done (maintainer looked at the screenshot and the editor in Reaper, 2026-12-04) · **Area:** rust · **Depends on:** T-009, T-025
 
 **Read for that:** [[spec-001-physical-piano|Spec 001]] (*GUI (draft)*), [[t-025-crates-params|T-025]] (the description and store the editor reads), [[adr-0006-gui-with-egui|ADR-0006]], [[plugin-formats|Plugin formats]] (audio-thread rules), [[t-009-piano-clap-plugin|T-009]] (D4: attribution), `crates/piano/src/{gui,audio}.rs`, `crates/dsp/src/piano/{engine,key}.rs`, `scripts/gui-smoke-test.sh`.
 
