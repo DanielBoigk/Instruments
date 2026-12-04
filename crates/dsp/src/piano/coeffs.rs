@@ -3,7 +3,7 @@
 
 use super::model::PianoModel;
 use super::resonator::{Bank, PAD, Span, delta_coeff};
-use super::tuning::{key_cents, recorded_cents};
+use super::tuning::{KeyTargets, key_cents, recorded_cents, recorded_hz};
 
 /// Controls that require rebuilding the coefficients.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -20,6 +20,8 @@ pub struct Settings {
     pub temperament: usize,
     /// Pitch class of the temperament root, with C at zero.
     pub root: usize,
+    /// Follow an MTS-ESP master when one is connected (T-049 D4).
+    pub mts: bool,
 }
 
 impl Settings {
@@ -31,8 +33,10 @@ impl Settings {
     pub const A4_DEFAULT: f32 = 440.0;
     pub const TUNING_RECORDED: usize = 0;
     pub const TUNING_STRETCHED: usize = 1;
+    /// The loaded Scala scale (T-049 D5); *Recorded* while none is loaded.
+    pub const TUNING_SCALA: usize = 2;
     pub const TUNING_MIN: usize = Self::TUNING_RECORDED;
-    pub const TUNING_MAX: usize = Self::TUNING_STRETCHED;
+    pub const TUNING_MAX: usize = Self::TUNING_SCALA;
     pub const TUNING_DEFAULT: usize = Self::TUNING_RECORDED;
     pub const STRETCH_MIN: f32 = 0.0;
     pub const STRETCH_MAX: f32 = 200.0;
@@ -43,6 +47,7 @@ impl Settings {
     pub const ROOT_MIN: usize = 0;
     pub const ROOT_MAX: usize = 11;
     pub const ROOT_DEFAULT: usize = 0;
+    pub const MTS_DEFAULT: bool = true;
 }
 
 impl Default for Settings {
@@ -54,6 +59,7 @@ impl Default for Settings {
             stretch: Self::STRETCH_DEFAULT,
             temperament: Self::TEMPERAMENT_DEFAULT,
             root: Self::ROOT_DEFAULT,
+            mts: Self::MTS_DEFAULT,
         }
     }
 }
@@ -103,7 +109,19 @@ impl Clone for CoeffSet {
 impl CoeffSet {
     /// Builds for `fs` and `settings`. Untuned frequencies determine the layout, as in the Julia
     /// reference. Tuning can mute modes in that layout. Allocates.
+    #[cfg(test)]
     pub fn new(model: &PianoModel, fs: f64, settings: &Settings) -> Self {
+        Self::with_targets(model, fs, settings, None)
+    }
+
+    /// As [`Self::new`], with each key that has a target in `targets` moved there (T-049): its
+    /// first partial to the target, all its other modes by the same ratio. Allocates.
+    pub fn with_targets(
+        model: &PianoModel,
+        fs: f64,
+        settings: &Settings,
+        targets: Option<&KeyTargets>,
+    ) -> Self {
         let tuning = f64::from(settings.a4_hz) / f64::from(Settings::A4_DEFAULT);
         let target = key_cents(model, settings);
         let sustain = f64::from(settings.sustain);
@@ -136,8 +154,11 @@ impl CoeffSet {
         let mut muted = vec![false; total];
         for (k, ((key, kk), sp)) in model.keys.iter().zip(&kept).zip(&spans).enumerate() {
             let shift = target[k] - recorded_cents(model, k);
-            // Retain the legacy A4 multiplier when there is no per-key adjustment.
-            let tuning = if shift == 0.0 {
+            let external = targets.and_then(|t| t.key_hz(k, f64::from(settings.a4_hz)));
+            let tuning = if let Some(hz) = external {
+                hz / recorded_hz(model, k)
+            } else if shift == 0.0 {
+                // Retain the legacy A4 multiplier when there is no per-key adjustment.
                 tuning
             } else {
                 (shift / 1200.0).exp2() * tuning

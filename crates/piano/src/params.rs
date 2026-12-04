@@ -16,21 +16,23 @@ use clack_plugin::prelude::*;
 use clack_plugin::stream::{InputStream, OutputStream};
 use instruments_dsp::piano::{Settings, SettingsRequests};
 use instruments_params::{
-    Class, GuiEvent, ModelId, ParamDesc, ParamStore, ParamTable, Scale, Snapshot,
+    Class, GuiEvent, ModelId, ParamCell, ParamDesc, ParamStore, ParamTable, Scale, Snapshot,
 };
 
 use crate::PianoMainThread;
+use crate::tuning::{self, ScalaSlot};
 
 pub const GAIN: usize = 0;
 const SUSTAIN: usize = 1;
 const A4: usize = 2;
 pub const VELOCITY_CURVE: usize = 3;
-const TUNING: usize = 4;
+pub const TUNING: usize = 4;
 const STRETCH: usize = 5;
 const TEMPERAMENT: usize = 6;
 const ROOT: usize = 7;
 pub const HARDEST_TOUCH: usize = 8;
-pub const PARAM_COUNT: usize = 9;
+pub const MTS: usize = 9;
+pub const PARAM_COUNT: usize = 10;
 
 // IDs are stable forever. Hosts store automation and state by id.
 const GAIN_ID: u32 = 1;
@@ -42,6 +44,7 @@ const STRETCH_ID: u32 = 6;
 const TEMPERAMENT_ID: u32 = 7;
 const ROOT_ID: u32 = 8;
 const HARDEST_TOUCH_ID: u32 = 9;
+const MTS_ID: u32 = 10;
 const LEGACY_STATE: &[&[u32]] = &[&[GAIN_ID], &[GAIN_ID, SUSTAIN_ID, A4_ID]];
 
 const GAIN_MIN_DB: f32 = -60.0;
@@ -110,7 +113,8 @@ const DESCRIPTIONS: [ParamDesc; PARAM_COUNT] = [
         name: "Tuning",
         group: "Tuning",
         unit: "",
-        labels: &["Recorded", "Stretched from B"],
+        // T-049 D4: *Scala* appended, so saved indices keep their meaning.
+        labels: &["Recorded", "Stretched from B", "Scala"],
         min: Settings::TUNING_MIN as f32,
         max: Settings::TUNING_MAX as f32,
         default: Settings::TUNING_DEFAULT as f32,
@@ -188,8 +192,41 @@ const DESCRIPTIONS: [ParamDesc; PARAM_COUNT] = [
         decimals: 0,
         automatable: true,
     },
+    // T-049 D4: follow an MTS-ESP master when one is connected; it then overrides the other
+    // tuning controls. Appended (index = id − 1); the editor shows it on the Edit tab.
+    ParamDesc {
+        id: MTS_ID,
+        name: "MTS-ESP",
+        group: "Microtuning",
+        unit: "",
+        labels: &["Off", "On"],
+        min: 0.0,
+        max: 1.0,
+        default: 1.0,
+        scale: Scale::Linear,
+        class: Class::Recompute,
+        decimals: 0,
+        automatable: true,
+    },
 ];
 pub const PARAMETERS: ParamTable = ParamTable::new(&DESCRIPTIONS);
+
+/// Whether a tuning control has no effect at the moment (T-049 D4, D5); the editor greys it.
+/// `mts_following`: *MTS-ESP* is on and a master is connected.
+pub fn is_inactive(
+    index: usize,
+    cells: &[ParamCell],
+    mts_following: bool,
+    scala_has_mapping: bool,
+) -> bool {
+    let scala = cells[TUNING].value() as usize == Settings::TUNING_SCALA;
+    match index {
+        A4 => mts_following || (scala && scala_has_mapping),
+        TUNING => mts_following,
+        STRETCH | TEMPERAMENT | ROOT => mts_following || scala,
+        _ => false,
+    }
+}
 
 pub fn param_index(id: ClapId) -> Option<usize> {
     PARAMETERS.index(id.get())
@@ -198,6 +235,8 @@ pub fn param_index(id: ClapId) -> Option<usize> {
 pub struct SharedParams {
     pub store: ParamStore,
     pub recompute: Arc<SettingsRequests>,
+    /// The loaded Scala tuning (T-049).
+    pub scala: ScalaSlot,
 }
 
 impl Default for SharedParams {
@@ -205,6 +244,7 @@ impl Default for SharedParams {
         Self {
             store: ParamStore::new(PARAMETERS),
             recompute: Arc::new(SettingsRequests::default()),
+            scala: ScalaSlot::default(),
         }
     }
 }
@@ -221,6 +261,7 @@ impl SharedParams {
             stretch: cells[STRETCH].applied_value(),
             temperament: cells[TEMPERAMENT].applied_value() as usize,
             root: cells[ROOT].applied_value() as usize,
+            mts: cells[MTS].applied_value() >= 0.5,
         };
         if self.recompute.settings() != settings {
             self.recompute.request(settings);
@@ -236,6 +277,7 @@ impl SharedParams {
             STRETCH => self.recompute.set_stretch(value),
             TEMPERAMENT => self.recompute.set_temperament(value as usize),
             ROOT => self.recompute.set_root(value as usize),
+            MTS => self.recompute.set_mts(value >= 0.5),
             _ => {}
         }
     }
@@ -343,6 +385,7 @@ impl PluginStateImpl for PianoMainThread<'_> {
         };
         let mut snapshot = self.shared.params.store.snapshot(Some(model));
         snapshot.theme = self.shared.theme.load(Ordering::Relaxed).into();
+        snapshot.tuning = self.shared.params.scala.files();
         let bytes = snapshot.to_state().ok_or(PluginError::Message(
             "Instruments Piano state exceeds the format limits",
         ))?;
@@ -358,10 +401,13 @@ impl PluginStateImpl for PianoMainThread<'_> {
         let snapshot = Snapshot::from_state(&bytes, LEGACY_STATE).ok_or(PluginError::Message(
             "Unknown or corrupt Instruments Piano state",
         ))?;
+        self.apply_snapshot(&snapshot).map_err(|error| {
+            eprintln!("{}: state not loaded: {error}", crate::PLUGIN_NAME);
+            PluginError::Message("Invalid Scala tuning in the Instruments Piano state")
+        })?;
         self.shared
             .theme
             .store(snapshot.theme as u8, Ordering::Relaxed);
-        self.apply_snapshot(&snapshot);
         Ok(())
     }
 }
@@ -385,8 +431,16 @@ impl PianoMainThread<'_> {
     }
 
     /// Apply either project state or a preset, with the same worker and host notifications.
-    pub(crate) fn apply_snapshot(&self, snapshot: &Snapshot) {
+    /// A Scala tuning that does not parse refuses the whole snapshot, before anything changes.
+    pub(crate) fn apply_snapshot(&self, snapshot: &Snapshot) -> Result<(), String> {
+        if let Some(files) = &snapshot.tuning {
+            tuning::parse(files)?;
+        }
         let params = &self.shared.params;
+        params
+            .scala
+            .install(&params.recompute, snapshot.tuning.clone())
+            .expect("parsed above");
         params.store.apply_snapshot(snapshot);
         params.sync_recompute();
         self.warn_if_stretch_unavailable();
@@ -409,6 +463,7 @@ impl PianoMainThread<'_> {
         if let Some(gui) = self.gui.borrow().as_ref() {
             gui.request_repaint();
         }
+        Ok(())
     }
 }
 
@@ -509,5 +564,30 @@ mod tests {
         params.emit_gui_changes(&mut OutputEvents::from_buffer(&mut output), |_| {});
         assert_eq!(params.store.cells()[A4].applied_value(), 435.0);
         assert_eq!(params.recompute.settings().a4_hz, 435.0);
+    }
+
+    /// T-049 D4, D5: what a followed master, a Scala scale and its mapping leave without effect.
+    #[test]
+    fn inactive_tuning_controls_follow_the_active_source() {
+        let params = SharedParams::default();
+        let cells = params.store.cells();
+        let inactive = |mts, mapping| {
+            (0..PARAM_COUNT)
+                .filter(|&index| is_inactive(index, cells, mts, mapping))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(inactive(false, false), [] as [usize; 0]);
+        assert_eq!(inactive(false, true), [] as [usize; 0]);
+        assert_eq!(
+            inactive(true, false),
+            [A4, TUNING, STRETCH, TEMPERAMENT, ROOT]
+        );
+        cells[TUNING].set_from_gui(Settings::TUNING_SCALA as f32);
+        assert_eq!(inactive(false, false), [STRETCH, TEMPERAMENT, ROOT]);
+        assert_eq!(inactive(false, true), [A4, STRETCH, TEMPERAMENT, ROOT]);
+        assert_eq!(
+            inactive(true, true),
+            [A4, TUNING, STRETCH, TEMPERAMENT, ROOT]
+        );
     }
 }

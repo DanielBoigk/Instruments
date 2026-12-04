@@ -70,6 +70,7 @@ fn editor_embeds_in_a_parent_window_and_draws() {
         params: Vec::new(),
         model: None,
         theme,
+        tuning: None,
     }
     .to_state()
     .unwrap();

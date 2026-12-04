@@ -11,6 +11,7 @@ mod gui;
 pub mod model;
 mod params;
 mod presets;
+mod tuning;
 mod view;
 
 use std::cell::{Cell, RefCell};
@@ -73,12 +74,15 @@ impl DefaultPluginFactory for PianoPlugin {
 
     fn new_shared(_host: HostSharedHandle<'_>) -> Result<Self::Shared<'_>, PluginError> {
         let model = model::model()?;
+        let params = SharedParams::default();
+        // One MTS-ESP client per instance (T-049 D2); without libMTS it never has a master.
+        params.recompute.set_external(testing::external_tuning());
         Ok(PianoShared {
-            params: Arc::new(SharedParams::default()),
+            params: Arc::new(params),
             model,
             view: Arc::new(EngineView::new(model)),
             theme: Arc::new(AtomicU8::new(Theme::System as u8)),
-            theme_dirty: Arc::new(AtomicBool::new(false)),
+            state_dirty: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -101,7 +105,7 @@ pub struct PianoShared {
     params: Arc<SharedParams>,
     view: Arc<EngineView>,
     theme: Arc<AtomicU8>,
-    theme_dirty: Arc<AtomicBool>,
+    state_dirty: Arc<AtomicBool>,
     /// The built-in model, parsed once per process.
     model: &'static PianoModelV4,
 }
@@ -121,7 +125,7 @@ pub struct PianoMainThread<'a> {
 impl<'a> PluginMainThread<'a, PianoShared> for PianoMainThread<'a> {
     /// Deliver editor notifications and repaint after host automation.
     fn on_main_thread(&self) {
-        if self.shared.theme_dirty.swap(false, Ordering::AcqRel)
+        if self.shared.state_dirty.swap(false, Ordering::AcqRel)
             && let Some(state) = self.host.get_extension::<HostState>()
         {
             state.mark_dirty(&self.host);
@@ -201,3 +205,27 @@ impl Entry for PianoEntry {
 }
 
 clack_export_entry!(PianoEntry);
+
+/// Test support: replaces the MTS-ESP client of every plugin instance created afterwards in
+/// this process, so that tests can play a master.
+#[doc(hidden)]
+pub mod testing {
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    use instruments_dsp::piano::ExternalTuning;
+    use instruments_tuning::MtsClient;
+
+    static EXTERNAL: Mutex<Option<Arc<dyn ExternalTuning>>> = Mutex::new(None);
+
+    pub fn use_external_tuning(source: Arc<dyn ExternalTuning>) {
+        *EXTERNAL.lock().unwrap_or_else(PoisonError::into_inner) = Some(source);
+    }
+
+    pub(crate) fn external_tuning() -> Arc<dyn ExternalTuning> {
+        EXTERNAL
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .unwrap_or_else(|| Arc::new(MtsClient::new()))
+    }
+}

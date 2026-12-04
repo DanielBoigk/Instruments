@@ -267,7 +267,7 @@ fn recompute_parameters_have_stable_host_metadata() {
     let (_entry, mut plugin) = load();
     let handle = plugin.plugin_handle();
     let params = handle.get_extension::<PluginParams>().unwrap();
-    assert_eq!(params.count(&handle), 9);
+    assert_eq!(params.count(&handle), 10);
     let mut info = ParamInfoBuffer::new();
     for (index, id, name, min, max, default) in [
         (1, 2, b"String sustain".as_slice(), 0.25, 4.0, 1.0),
@@ -619,6 +619,7 @@ fn mismatched_model_loads_parameters_and_logs_once() {
             version: "older-version".into(),
         }),
         theme: instruments_params::Theme::System,
+        tuning: None,
     }
     .to_state()
     .unwrap();
@@ -789,10 +790,11 @@ fn stepped_clap_metadata_labels_and_inactive_host_rounding() {
     let params = handle.get_extension::<PluginParams>().unwrap();
     let mut info = ParamInfoBuffer::new();
     let mut text = [0; 64];
-    for (id, max, label) in [
-        (5, 1.0, c"Stretched from B"),
-        (7, 6.0, c"Young (1799)"),
-        (8, 11.0, c"B"),
+    for (id, max, default, label) in [
+        (5, 2.0, 0.0, c"Scala"), // T-049 D4
+        (7, 6.0, 0.0, c"Young (1799)"),
+        (8, 11.0, 0.0, c"B"),
+        (10, 1.0, 1.0, c"On"), // MTS-ESP, T-049 D4
     ] {
         let info = params.get_info(&handle, id - 1, &mut info).unwrap();
         assert_eq!(info.id, ClapId::new(id));
@@ -802,7 +804,7 @@ fn stepped_clap_metadata_labels_and_inactive_host_rounding() {
         );
         assert_eq!(
             (info.min_value, info.max_value, info.default_value),
-            (0.0, max, 0.0)
+            (0.0, max, default)
         );
         let id = ClapId::new(id);
         assert_eq!(
@@ -846,6 +848,7 @@ fn new_parameters_round_trip_through_state_and_preset() {
         ],
         model: None,
         theme: instruments_params::Theme::System,
+        tuning: None,
     };
     state
         .load(&handle, &mut snapshot.to_state().unwrap().as_slice())
@@ -900,6 +903,7 @@ fn project_theme_loads_saves_and_survives_preset_loads() {
             params: vec![],
             model: None,
             theme,
+            tuning: None,
         }
         .to_state()
         .unwrap();

@@ -32,7 +32,6 @@ The tasks still to do, by category. Read only your category's page (linked in ea
 - **T-045** Resizable editor — after T-044
 - **T-046** Keys from the editor — after T-044, T-043
 - **T-047** Editor inspector — after T-044, T-019
-- **T-049** [[t-049-mts-esp-and-scala|MTS-ESP and Scala import]] — after T-018 (*decisions proposed*)
 - **T-051** [[t-051-soft-layers-refit-experiment|Experiment: v1 and v2 as excitation layers]] — after T-035
 
 ## [[backlog-electric-piano|Electric piano]]

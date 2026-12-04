@@ -19,5 +19,6 @@ mod tuning;
 
 pub use coeffs::Settings;
 pub use engine::{ACTIVITY_THRESHOLD, PianoEngine, PianoKeyState};
-pub use exchange::SettingsRequests;
+pub use exchange::{ExternalTuning, SettingsRequests};
 pub use model::ModelError;
+pub use tuning::KeyTargets;

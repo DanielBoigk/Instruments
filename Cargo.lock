@@ -1134,6 +1134,7 @@ version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
  "instruments-model-format",
+ "instruments-tuning",
  "pulp",
  "rtrb",
 ]
@@ -1170,7 +1171,15 @@ dependencies = [
  "instruments-dsp",
  "instruments-model-format",
  "instruments-params",
+ "instruments-tuning",
  "x11rb",
+]
+
+[[package]]
+name = "instruments-tuning"
+version = "0.1.0"
+dependencies = [
+ "libloading",
 ]
 
 [[package]]

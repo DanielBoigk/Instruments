@@ -10,6 +10,7 @@ use super::exchange::{AudioExchange, SettingsRequests, Worker};
 use super::key::KeyState;
 use super::model::{ModelError, PianoModel};
 use super::resonator::{self, MAX_BLOCK, ModeState, Span};
+use super::tuning::KeyTargets;
 use crate::ftz::DenormalGuard;
 use crate::{Event, Processor};
 
@@ -121,13 +122,15 @@ impl PianoEngine {
         self.stop_worker();
         let generation = requests.generation();
         let settings = requests.settings();
-        self.prepare_settings(sample_rate, settings);
+        let targets = requests.targets(&settings);
+        self.prepare_settings(sample_rate, settings, targets.as_ref());
         let (worker, exchange) = Worker::start(
             Arc::clone(&self.model),
             sample_rate,
             requests,
             generation,
             settings,
+            targets,
         )?;
         self.worker = Some(worker);
         self.exchange = Some(exchange);
@@ -169,9 +172,14 @@ impl PianoEngine {
         }
     }
 
-    fn prepare_settings(&mut self, sample_rate: f64, settings: Settings) {
+    fn prepare_settings(
+        &mut self,
+        sample_rate: f64,
+        settings: Settings,
+        targets: Option<&KeyTargets>,
+    ) {
         self.sample_rate = sample_rate;
-        *self.set = CoeffSet::new(&self.model, sample_rate, &settings);
+        *self.set = CoeffSet::with_targets(&self.model, sample_rate, &settings, targets);
         self.state = ModeState::zeros(self.set.bank.len());
         self.gain_coef = (1.0 - (-1.0 / (GAIN_SMOOTH_S * sample_rate)).exp()) as f32;
         self.reset();
@@ -349,7 +357,7 @@ impl PianoEngine {
 impl Processor for PianoEngine {
     fn prepare(&mut self, sample_rate: f64, _max_block: usize) {
         self.stop_worker();
-        self.prepare_settings(sample_rate, Settings::default());
+        self.prepare_settings(sample_rate, Settings::default(), None);
     }
 
     fn reset(&mut self) {

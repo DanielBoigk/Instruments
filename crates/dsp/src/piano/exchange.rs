@@ -1,9 +1,10 @@
 //! Coefficient requests and exchange between the piano engine and its worker.
 
+use std::fmt::Debug;
 use std::io;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -11,8 +12,44 @@ use rtrb::{Consumer, Producer, RingBuffer};
 
 use super::coeffs::{CoeffSet, Settings};
 use super::model::PianoModel;
+use super::tuning::KeyTargets;
+use instruments_tuning::MtsClient;
+use instruments_tuning::mts::NOTES;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(5);
+/// A key whose external target moved by less than this keeps its coefficients (T-049 D3).
+const RETUNE_CENTS: f64 = 0.01;
+
+/// A tuning that can change at any moment, such as an MTS-ESP master (T-049). The worker reads
+/// it at every poll; the audio thread asks it only whether a note is to be played.
+pub trait ExternalTuning: Send + Sync + Debug {
+    /// Writes the frequency of every MIDI note; `false` while the source is inactive.
+    fn note_frequencies(&self, out: &mut [f64; NOTES]) -> bool;
+    /// Whether a note is unmapped and must not sound. Real-time safe.
+    fn should_filter_note(&self, note: u8) -> bool;
+    /// Whether the source is active (an MTS-ESP master is connected). Real-time safe.
+    fn has_master(&self) -> bool;
+    /// The active tuning's name, for display. Allocates.
+    fn scale_name(&self) -> Option<String>;
+}
+
+impl ExternalTuning for MtsClient {
+    fn note_frequencies(&self, out: &mut [f64; NOTES]) -> bool {
+        MtsClient::note_frequencies(self, out)
+    }
+
+    fn should_filter_note(&self, note: u8) -> bool {
+        MtsClient::should_filter_note(self, note)
+    }
+
+    fn has_master(&self) -> bool {
+        MtsClient::has_master(self)
+    }
+
+    fn scale_name(&self) -> Option<String> {
+        MtsClient::scale_name(self)
+    }
+}
 
 /// A shared mailbox for recompute requests. Each control can be written independently by any
 /// thread. The worker samples the latest values when the generation advances.
@@ -24,7 +61,12 @@ pub struct SettingsRequests {
     stretch: AtomicU32,
     temperament: AtomicUsize,
     root: AtomicUsize,
+    mts: AtomicBool,
     generation: AtomicUsize,
+    /// Set once, by the plugin, before activation.
+    external: OnceLock<Arc<dyn ExternalTuning>>,
+    /// The loaded Scala tuning. Main thread and worker only.
+    scala: Mutex<Option<KeyTargets>>,
 }
 
 impl Default for SettingsRequests {
@@ -37,7 +79,10 @@ impl Default for SettingsRequests {
             stretch: AtomicU32::new(settings.stretch.to_bits()),
             temperament: AtomicUsize::new(settings.temperament),
             root: AtomicUsize::new(settings.root),
+            mts: AtomicBool::new(settings.mts),
             generation: AtomicUsize::new(0),
+            external: OnceLock::new(),
+            scala: Mutex::new(None),
         }
     }
 }
@@ -52,6 +97,7 @@ impl SettingsRequests {
             stretch: f32::from_bits(self.stretch.load(Ordering::Relaxed)),
             temperament: self.temperament.load(Ordering::Relaxed),
             root: self.root.load(Ordering::Relaxed),
+            mts: self.mts.load(Ordering::Relaxed),
         }
     }
 
@@ -68,6 +114,7 @@ impl SettingsRequests {
         );
         self.root
             .store(settings.root.min(Settings::ROOT_MAX), Ordering::Relaxed);
+        self.mts.store(settings.mts, Ordering::Relaxed);
         self.publish();
     }
 
@@ -106,6 +153,49 @@ impl SettingsRequests {
         self.root
             .store(root.min(Settings::ROOT_MAX), Ordering::Relaxed);
         self.publish();
+    }
+
+    pub fn set_mts(&self, mts: bool) {
+        self.mts.store(mts, Ordering::Relaxed);
+        self.publish();
+    }
+
+    /// Installs the external tuning (once; later calls are ignored and return `false`).
+    pub fn set_external(&self, source: Arc<dyn ExternalTuning>) -> bool {
+        self.external.set(source).is_ok()
+    }
+
+    pub fn external(&self) -> Option<&Arc<dyn ExternalTuning>> {
+        self.external.get()
+    }
+
+    /// Requests a Scala tuning (`None`: none loaded). Call off the audio thread.
+    pub fn set_scala(&self, targets: Option<KeyTargets>) {
+        *self.scala.lock().unwrap_or_else(PoisonError::into_inner) = targets;
+        self.publish();
+    }
+
+    /// The targets `settings` select: the external source's while it is active and `mts` is
+    /// on, else the Scala tuning under [`Settings::TUNING_SCALA`] (T-049 D4). Off the audio
+    /// thread.
+    pub(super) fn targets(&self, settings: &Settings) -> Option<KeyTargets> {
+        if settings.mts
+            && let Some(source) = self.external.get()
+        {
+            let mut notes = [0.0; NOTES];
+            if source.note_frequencies(&mut notes) {
+                return Some(KeyTargets::from_notes(&notes));
+            }
+        }
+        if settings.tuning == Settings::TUNING_SCALA {
+            return *self.scala.lock().unwrap_or_else(PoisonError::into_inner);
+        }
+        None
+    }
+
+    /// Whether the worker has to read the external source at every poll.
+    fn polls_external(&self) -> bool {
+        self.mts.load(Ordering::Relaxed) && self.external.get().is_some()
     }
 
     fn store_stretch(&self, stretch: f32) {
@@ -195,6 +285,7 @@ impl Worker {
         requests: Arc<SettingsRequests>,
         mut seen: usize,
         mut applied: Settings,
+        mut applied_targets: Option<KeyTargets>,
     ) -> io::Result<(Self, AudioExchange)> {
         let (exchange, mut incoming, mut retired) = AudioExchange::new();
         let (shutdown, quit) = mpsc::channel::<Shutdown>();
@@ -227,15 +318,26 @@ impl Worker {
                         drop(old);
                     }
                     let generation = requests.generation();
-                    if generation == seen || incoming.is_full() {
+                    if incoming.is_full() || (generation == seen && !requests.polls_external()) {
                         continue;
                     }
                     seen = generation;
                     let latest = requests.settings();
-                    if latest == applied {
+                    let targets = requests.targets(&latest);
+                    let moved = match (&targets, &applied_targets) {
+                        (Some(a), Some(b)) => a.differs(b, RETUNE_CENTS),
+                        (None, None) => false,
+                        _ => true,
+                    };
+                    if latest == applied && !moved {
                         continue;
                     }
-                    let next = Box::new(CoeffSet::new(&model, rate, &latest));
+                    let next = Box::new(CoeffSet::with_targets(
+                        &model,
+                        rate,
+                        &latest,
+                        targets.as_ref(),
+                    ));
                     #[cfg(test)]
                     let next = {
                         let mut next = next;
@@ -248,6 +350,7 @@ impl Worker {
                     };
                     incoming.push(next).expect("new coefficient slot reserved");
                     applied = latest;
+                    applied_targets = targets;
                 }
             })?;
         Ok((

@@ -2,6 +2,7 @@ use super::*;
 use crate::piano::coeffs::CoeffSet;
 use crate::piano::resonator::delta_coeff;
 use instruments_model_format::piano::PianoModelV4;
+use instruments_tuning::NoteTuning;
 use std::path::Path;
 
 fn salamander() -> PianoModel {
@@ -184,4 +185,133 @@ fn stretched_coefficients_scale_a4_and_mute_modes_crossing_nyquist() {
     assert_eq!(coeffs.bank.ci[index], ci as f32);
     assert!(coeffs.muted[index + 1]);
     assert_eq!(coeffs.gain_abs[index + 1], 0.0);
+}
+
+/// T-049: the frequencies a coefficient set gives each mode, back from its delta-form pole.
+fn mode_hz(coeffs: &CoeffSet, index: usize, rate: f64) -> f64 {
+    let (re, im) = (
+        1.0 + f64::from(coeffs.bank.cr[index]),
+        f64::from(coeffs.bank.ci[index]),
+    );
+    im.atan2(re) * rate / std::f64::consts::TAU
+}
+
+#[test]
+fn targets_equal_to_the_recorded_tuning_keep_the_coefficients_bit_for_bit() {
+    let model = salamander();
+    let rate = 48_000.0;
+    let settings = Settings::default();
+    let targets = KeyTargets {
+        hz: std::array::from_fn(|key| recorded_hz(&model, key)),
+        follows_a4: false,
+    };
+    let plain = CoeffSet::new(&model, rate, &settings);
+    let targeted = CoeffSet::with_targets(&model, rate, &settings, Some(&targets));
+    let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    for (a, b) in [
+        (&plain.bank.cr, &targeted.bank.cr),
+        (&plain.bank.ci, &targeted.bank.ci),
+        (&plain.bank.dr, &targeted.bank.dr),
+        (&plain.bank.di, &targeted.bank.di),
+    ] {
+        assert_eq!(bits(a), bits(b));
+    }
+    assert_eq!(plain.muted, targeted.muted);
+}
+
+#[test]
+fn targets_move_each_first_partial_and_scale_the_rest_of_its_key() {
+    let model = salamander();
+    let rate = 48_000.0;
+    // A 19-EDO keyboard around A4 = 440, absolute; every fifth key keeps its own tuning.
+    let mut targets = KeyTargets {
+        hz: std::array::from_fn(|key| 440.0 * ((key as f64 - 48.0) / 19.0).exp2()),
+        follows_a4: false,
+    };
+    for key in (0..KEYS).step_by(5) {
+        targets.hz[key] = [f64::NAN, 0.0, -1.0, f64::INFINITY][key % 4];
+    }
+    for a4_hz in [440.0, 415.0] {
+        let settings = Settings {
+            a4_hz,
+            temperament: 3,
+            ..Settings::default()
+        };
+        let own = CoeffSet::new(&model, rate, &settings);
+        let coeffs = CoeffSet::with_targets(&model, rate, &settings, Some(&targets));
+        for key in 0..KEYS {
+            let start = coeffs.spans[key].start;
+            if key % 5 == 0 {
+                let span = start..start + coeffs.spans[key].len;
+                assert_eq!(coeffs.bank.cr[span.clone()], own.bank.cr[span.clone()]);
+                assert_eq!(coeffs.bank.ci[span.clone()], own.bank.ci[span]);
+                continue;
+            }
+            let first = mode_hz(&coeffs, start, rate);
+            let error = 1200.0 * (first / targets.hz[key]).log2();
+            assert!(error.abs() < 0.01, "key {key}: {error} cents");
+            let ratio = targets.hz[key] / model.keys[key].modes[0].freq;
+            for j in 1..coeffs.modes[key] {
+                if coeffs.muted[start + j] {
+                    continue;
+                }
+                let expected = model.keys[key].modes[j].freq * ratio;
+                let cents = 1200.0 * (mode_hz(&coeffs, start + j, rate) / expected).log2();
+                assert!(cents.abs() < 0.01, "key {key} mode {j}: {cents} cents");
+            }
+        }
+    }
+
+    // Scala without a mapping: the targets are for A4 = 440 and follow A4.
+    let follows = KeyTargets {
+        follows_a4: true,
+        ..targets
+    };
+    let settings = Settings {
+        a4_hz: 466.0,
+        ..Settings::default()
+    };
+    let coeffs = CoeffSet::with_targets(&model, rate, &settings, Some(&follows));
+    let first = mode_hz(&coeffs, coeffs.spans[48].start, rate);
+    assert!((1200.0 * (first / 466.0).log2()).abs() < 0.01);
+}
+
+#[test]
+fn scala_without_a_target_plays_as_recorded_without_the_temperament() {
+    let model = salamander();
+    let scala = Settings {
+        tuning: Settings::TUNING_SCALA,
+        temperament: 3,
+        root: 2,
+        ..Settings::default()
+    };
+    let recorded: [f64; KEYS] = std::array::from_fn(|key| recorded_cents(&model, key));
+    assert_eq!(key_cents(&model, &scala), recorded);
+}
+
+#[test]
+fn targets_from_mts_and_scala_tables_and_their_tolerance() {
+    let notes: [f64; NOTES] = std::array::from_fn(|n| n as f64 + 1.0);
+    let mts = KeyTargets::from_notes(&notes);
+    assert_eq!(mts.hz[0], 22.0); // A0 = MIDI 21
+    assert_eq!(mts.hz[KEYS - 1], 109.0); // C8 = MIDI 108
+    assert!(!mts.follows_a4);
+
+    let mut scala = [NoteTuning::Hz(100.0); NOTES];
+    scala[21] = NoteTuning::Unmapped;
+    scala[22] = NoteTuning::Untuned;
+    let targets = KeyTargets::from_scala(&scala, true);
+    assert!(targets.hz[0].is_nan() && targets.hz[1].is_nan());
+    assert_eq!(targets.hz[2], 100.0);
+    assert!(targets.follows_a4);
+
+    let mut moved = mts;
+    moved.hz[40] *= (0.009_f64 / 1200.0).exp2();
+    assert!(!moved.differs(&mts, 0.01));
+    moved.hz[40] *= (0.002_f64 / 1200.0).exp2();
+    assert!(moved.differs(&mts, 0.01));
+    let mut lost = mts;
+    lost.hz[3] = f64::NAN;
+    assert!(lost.differs(&mts, 0.01));
+    assert!(!lost.differs(&lost, 0.01));
 }

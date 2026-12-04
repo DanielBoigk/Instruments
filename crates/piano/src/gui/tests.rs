@@ -5,14 +5,24 @@ use crate::params::SharedParams;
 fn layout_has_one_control_per_parameter_in_spec_order() {
     let params = SharedParams::default();
     let cells = params.store.cells();
-    let sections = control_sections(cells).collect::<Vec<_>>();
+    let sections = control_sections(cells, &GROUPS).collect::<Vec<_>>();
     assert_eq!(
         sections.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
         ["Tuning", "Hammer", "Strings", "Output"]
     );
 
+    assert_eq!(
+        control_sections(cells, &EDIT_GROUPS)
+            .map(|(name, _)| name)
+            .collect::<Vec<_>>(),
+        ["Microtuning"]
+    );
+
     let mut ids = Vec::new();
-    for (group, controls) in sections {
+    for (group, controls) in sections
+        .into_iter()
+        .chain(control_sections(cells, &EDIT_GROUPS))
+    {
         for control in controls {
             assert_eq!(control.desc().group, group);
             ids.push(control.desc().id);
@@ -67,7 +77,7 @@ fn layout_orders_all_six_groups_even_if_table_order_is_reversed() {
     ]);
     let store = ParamStore::new(TABLE);
     assert_eq!(
-        control_sections(store.cells())
+        control_sections(store.cells(), &GROUPS)
             .map(|(group, controls)| (group, controls.count()))
             .collect::<Vec<_>>(),
         [
@@ -93,13 +103,14 @@ fn editor_accepts_typed_values_and_resets_the_clicked_parameter() {
         view: Arc::new(EngineView::new(model)),
         meters: Default::default(),
         theme: Arc::new(AtomicU8::new(Theme::System as u8)),
-        theme_dirty: Arc::new(AtomicBool::new(false)),
+        state_dirty: Arc::new(AtomicBool::new(false)),
         system_theme: Arc::new(AtomicU8::new(Theme::Light as u8)),
         tab: Tab::Play,
         details_open: false,
         model_name: model.manifest().name.clone(),
         wordmark: None,
         attribution: crate::model::attribution(model),
+        tunings: tunings::TuningsPanel::scan(None),
     };
     let params = Arc::clone(&editor.params);
     let ctx = Context::default();
@@ -305,4 +316,106 @@ fn pedal_slots_follow_the_view_and_identify_unsupported_pedals() {
             ]
         );
     }
+}
+
+/// T-049: the Edit tab shows the MTS-ESP switch and status and the Scala choosers, and a
+/// followed master greys the Play tab's tuning controls.
+#[test]
+fn edit_tab_shows_microtuning_and_a_master_greys_the_tuning_controls() {
+    use egui::{Context, Pos2, RawInput, Rect, vec2};
+
+    let model = crate::model::model().unwrap();
+    let params = Arc::new(SharedParams::default());
+    let mut editor = EditorApp {
+        host: Arc::new(Mutex::new(None)),
+        params: Arc::clone(&params),
+        view: Arc::new(EngineView::new(model)),
+        meters: Default::default(),
+        theme: Arc::new(AtomicU8::new(Theme::System as u8)),
+        state_dirty: Arc::new(AtomicBool::new(false)),
+        system_theme: Arc::new(AtomicU8::new(Theme::Light as u8)),
+        tab: Tab::Edit,
+        details_open: false,
+        model_name: model.manifest().name.clone(),
+        wordmark: None,
+        attribution: crate::model::attribution(model),
+        tunings: tunings::TuningsPanel::scan(None),
+    };
+    let ctx = Context::default();
+    EditorApp::configure(&ctx);
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(WIDTH as f32, HEIGHT as f32));
+    let texts = |editor: &mut EditorApp| {
+        let mut output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| editor.draw(ui),
+        );
+        output.textures_delta.clear();
+        output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => {
+                    Some((text.galley.text().to_owned(), text.fallback_color))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let shown = texts(&mut editor);
+    for label in [
+        "MICROTUNING",
+        "MTS-ESP",
+        "On",
+        "MTS-ESP: no master",
+        "Scala scale",
+        "None",
+        "Scala mapping",
+        "Default",
+        "Rescan",
+        "No user data directory for Scala files",
+    ] {
+        assert!(
+            shown.iter().any(|(text, _)| text == label),
+            "{label:?} missing from {shown:?}"
+        );
+    }
+
+    // A followed master: Play shows Temperament greyed (its colour changes), Gain not.
+    editor.tab = Tab::Play;
+    let colour = |shown: &[(String, egui::Color32)], label: &str| {
+        shown.iter().find(|(text, _)| text == label).unwrap().1
+    };
+    let before = texts(&mut editor);
+    #[derive(Debug)]
+    struct Connected;
+    impl instruments_dsp::piano::ExternalTuning for Connected {
+        fn note_frequencies(&self, _: &mut [f64; 128]) -> bool {
+            false
+        }
+        fn should_filter_note(&self, _: u8) -> bool {
+            false
+        }
+        fn has_master(&self) -> bool {
+            true
+        }
+        fn scale_name(&self) -> Option<String> {
+            Some("Test".into())
+        }
+    }
+    params.recompute.set_external(Arc::new(Connected));
+    let after = texts(&mut editor);
+    assert_ne!(
+        colour(&before, "Temperament"),
+        colour(&after, "Temperament")
+    );
+    assert_eq!(colour(&before, "Gain"), colour(&after, "Gain"));
+    editor.tab = Tab::Edit;
+    assert!(
+        texts(&mut editor)
+            .iter()
+            .any(|(text, _)| text == "MTS-ESP: following the master — Test")
+    );
 }

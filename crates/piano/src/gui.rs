@@ -7,6 +7,7 @@ mod outline;
 mod palette;
 mod slider;
 mod system_theme;
+mod tunings;
 mod wordmark;
 
 use std::marker::PhantomData;
@@ -26,7 +27,7 @@ use instruments_params::{ParamCell, Scale, Theme};
 use self::palette::{PILL, Palette};
 use self::wordmark::Wordmark;
 
-use crate::params::SharedParams;
+use crate::params::{MTS, SharedParams, is_inactive};
 use crate::view::{EngineView, KeySnapshot};
 use crate::{PianoMainThread, request_parameter_flush};
 
@@ -59,10 +60,15 @@ const GROUPS: [&str; 6] = [
     "Output",
 ];
 
-fn control_sections(
-    cells: &[ParamCell],
-) -> impl Iterator<Item = (&'static str, impl Iterator<Item = &ParamCell>)> {
-    GROUPS.into_iter().filter_map(|group| {
+/// Groups on the Edit tab instead of Play (the Play view is full at 720 × 400).
+const EDIT_GROUPS: [&str; 1] = ["Microtuning"];
+
+/// The controls of `groups`, in that order, each group with its parameters in table order.
+fn control_sections<'a>(
+    cells: &'a [ParamCell],
+    groups: &'static [&'static str],
+) -> impl Iterator<Item = (&'static str, impl Iterator<Item = &'a ParamCell>)> {
+    groups.iter().copied().filter_map(|group| {
         let mut controls = cells
             .iter()
             .filter(move |cell| cell.desc().group == group)
@@ -129,13 +135,14 @@ impl<'host> PianoGui<'host> {
             view: Arc::clone(&shared.view),
             meters: Default::default(),
             theme: Arc::clone(&shared.theme),
-            theme_dirty: Arc::clone(&shared.theme_dirty),
+            state_dirty: Arc::clone(&shared.state_dirty),
             system_theme: Arc::clone(&system_theme),
             tab: Tab::Play,
             details_open: false,
             wordmark: None,
             model_name: shared.model.manifest().name.clone(),
             attribution: crate::model::attribution(shared.model),
+            tunings: tunings::TuningsPanel::scan(crate::tuning::tunings_directory()),
         };
         // The host only sees a generic error; print the cause for its log (main thread, not
         // the audio thread, so writing to stderr is fine here).
@@ -233,13 +240,14 @@ struct EditorApp {
     view: Arc<EngineView>,
     meters: [meter::Meter; 2],
     theme: Arc<AtomicU8>,
-    theme_dirty: Arc<AtomicBool>,
+    state_dirty: Arc<AtomicBool>,
     system_theme: Arc<AtomicU8>,
     tab: Tab,
     details_open: bool,
     model_name: String,
     wordmark: Option<Wordmark>,
     attribution: String,
+    tunings: tunings::TuningsPanel,
 }
 
 impl egui_baseview::App for EditorApp {
@@ -324,11 +332,7 @@ impl EditorApp {
             } else {
                 match self.tab {
                     Tab::Play => self.play(ui, palette),
-                    Tab::Edit => {
-                        egui::ScrollArea::vertical().id_salt("edit").show(ui, |ui| {
-                            ui.label("The model inspector is planned for T-047.");
-                        });
-                    }
+                    Tab::Edit => self.edit(ui, palette),
                 }
             }
         });
@@ -362,7 +366,7 @@ impl EditorApp {
                         Theme::Dark
                     };
                     self.theme.store(next as u8, Ordering::Relaxed);
-                    self.theme_dirty.store(true, Ordering::Release);
+                    self.state_dirty.store(true, Ordering::Release);
                     host.request_callback();
                     ui.ctx().request_repaint();
                 }
@@ -379,9 +383,21 @@ impl EditorApp {
     fn play(&mut self, ui: &mut Ui, palette: Palette) {
         egui::ScrollArea::vertical().id_salt("play").show(ui, |ui| {
             let column_width = (ui.available_width() - 24.0) / 2.0;
-            let mut sections = control_sections(self.params.store.cells()).peekable();
+            let cells = self.params.store.cells();
+            let mut sections = control_sections(cells, &GROUPS).peekable();
             let host = &self.host;
             let meters = &mut self.meters;
+            let params = &self.params;
+            let mts_following = cells[MTS].value() >= 0.5
+                && params.recompute.external().is_some_and(|s| s.has_master());
+            let has_mapping = params.scala.has_mapping();
+            let enabled = |param: &ParamCell| {
+                let index = cells
+                    .iter()
+                    .position(|cell| std::ptr::eq(cell, param))
+                    .expect("a cell of this store");
+                !is_inactive(index, cells, mts_following, has_mapping)
+            };
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 24.0;
                 ui.vertical(|ui| {
@@ -392,14 +408,14 @@ impl EditorApp {
                         .is_some_and(|(group, _)| *group == GROUPS[0])
                         && let Some((group, controls)) = sections.next()
                     {
-                        Self::control_section(ui, group, controls, host, palette);
+                        Self::control_section(ui, group, controls, host, palette, &enabled);
                     }
                 });
                 ui.vertical(|ui| {
                     ui.set_width(column_width);
                     ui.spacing_mut().item_spacing.x = 8.0;
                     for (group, controls) in sections {
-                        Self::control_section(ui, group, controls, host, palette);
+                        Self::control_section(ui, group, controls, host, palette, &enabled);
                     }
                 });
             });
@@ -425,19 +441,34 @@ impl EditorApp {
         });
     }
 
+    /// The Edit tab: microtuning (T-049) above the place of T-047's inspector.
+    fn edit(&mut self, ui: &mut Ui, palette: Palette) {
+        egui::ScrollArea::vertical().id_salt("edit").show(ui, |ui| {
+            let cells = self.params.store.cells();
+            for (group, controls) in control_sections(cells, &EDIT_GROUPS) {
+                Self::control_section(ui, group, controls, &self.host, palette, &|_| true);
+            }
+            self.tunings
+                .show(ui, &self.params, &self.host, &self.state_dirty, palette);
+            ui.separator();
+            ui.label("The model inspector is planned for T-047.");
+        });
+    }
+
     fn control_section<'a>(
         ui: &mut Ui,
         group: &'static str,
         controls: impl Iterator<Item = &'a ParamCell>,
         host: &Mutex<Option<HostSharedHandle<'static>>>,
         palette: Palette,
+        enabled: &dyn Fn(&ParamCell) -> bool,
     ) {
         ui.push_id(group, |ui| {
             ui.add_space(2.0);
             ui.label(eyebrow(group, palette));
             for param in controls {
                 ui.push_id(param.desc().id, |ui| {
-                    Self::control(ui, param, host, palette)
+                    ui.add_enabled_ui(enabled(param), |ui| Self::control(ui, param, host, palette));
                 });
             }
         });

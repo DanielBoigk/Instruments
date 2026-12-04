@@ -7,7 +7,9 @@ use clack_host::events::event_types::{MidiEvent, NoteOffEvent, NoteOnEvent, Para
 use clack_host::prelude::*;
 
 mod common;
-use common::{HostAudio, load};
+use common::{HostAudio, Master, load};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 #[cfg(debug_assertions)]
 #[global_allocator]
@@ -17,6 +19,21 @@ const BLOCK: usize = 256;
 
 #[test]
 fn process_does_not_allocate() {
+    process_without_allocating(None);
+}
+
+/// T-049: with an MTS-ESP master that filters a struck note and retunes while the chord rings.
+#[test]
+fn process_does_not_allocate_while_a_master_retunes_and_filters() {
+    let master = Arc::new(Master::default());
+    master.a4.store(442.0_f64.to_bits(), Ordering::Relaxed);
+    master.online.store(true, Ordering::Relaxed);
+    master.filtered.store(62, Ordering::Relaxed);
+    instruments_piano::testing::use_external_tuning(master.clone());
+    process_without_allocating(Some(&master));
+}
+
+fn process_without_allocating(master: Option<&Master>) {
     let (_entry, mut plugin) = load();
     let config = PluginAudioConfiguration {
         sample_rate: 48_000.0,
@@ -76,7 +93,11 @@ fn process_does_not_allocate() {
             ),
             latency: 0,
         }]);
-        if b == 1 {
+        if b == 1 || (master.is_some() && b % 5 == 0) {
+            if let Some(master) = master {
+                let a4 = 430.0 + b as f64;
+                master.a4.store(a4.to_bits(), Ordering::Relaxed);
+            }
             // Outside the checked region: give the worker time to build the new set, so the
             // next blocks swap it in under `assert_no_alloc`.
             std::thread::sleep(std::time::Duration::from_millis(50));

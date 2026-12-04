@@ -4,7 +4,7 @@ use std::fmt::{self, Write as _};
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
-use crate::{ModelId, ParamTable, Snapshot, Theme};
+use crate::{ModelId, ParamTable, Snapshot, Theme, TuningFiles};
 
 const FORMAT: &str = "instruments-piano-preset";
 const VERSION: u32 = 1;
@@ -19,6 +19,8 @@ pub struct PresetMetadata {
 #[derive(Debug)]
 pub enum PresetError {
     TooLarge,
+    /// A Scala file or name in `[tuning]` exceeds [`TuningFiles`]'s limits.
+    TuningTooLarge,
     UnsupportedFormat,
     Decode(toml::de::Error),
     Encode(toml::ser::Error),
@@ -28,6 +30,9 @@ impl fmt::Display for PresetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::TooLarge => f.write_str("Instruments Piano preset exceeds 64 KiB"),
+            Self::TuningTooLarge => {
+                f.write_str("Scala file in the preset exceeds 16 KiB or its name 255 bytes")
+            }
             Self::UnsupportedFormat => {
                 f.write_str("Unsupported Instruments Piano preset format or version")
             }
@@ -45,6 +50,8 @@ struct PresetFile {
     format_version: u32,
     preset: PresetMetadata,
     model: Option<ModelId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tuning: Option<TuningFiles>,
     #[serde(default, skip_serializing_if = "Table::is_empty")]
     params: Table,
 }
@@ -60,6 +67,9 @@ impl Snapshot {
         let file: PresetFile = toml::from_str(text).map_err(PresetError::Decode)?;
         if file.format != FORMAT || file.format_version != VERSION {
             return Err(PresetError::UnsupportedFormat);
+        }
+        if file.tuning.as_ref().is_some_and(|t| !t.is_within_limits()) {
+            return Err(PresetError::TuningTooLarge);
         }
         let mut params = Vec::new();
         for (key, value) in file.params {
@@ -83,6 +93,7 @@ impl Snapshot {
                 params,
                 model: file.model,
                 theme: Theme::System,
+                tuning: file.tuning,
             },
             file.preset,
         ))
@@ -99,6 +110,7 @@ impl Snapshot {
             format_version: VERSION,
             preset: metadata.clone(),
             model: self.model.clone(),
+            tuning: self.tuning.clone(),
             params: Table::new(),
         };
         let mut text = toml::to_string(&header).map_err(PresetError::Encode)?;

@@ -34,14 +34,43 @@ impl From<u8> for Theme {
 }
 
 const EDIT_VERSION: u8 = 1;
-const EDIT_SECTION_BYTES: usize = 10; // tag, length, version, theme
+const SCAL_VERSION: u8 = 1;
 
-/// A main-thread copy of instrument values and editor preferences, with an optional model identity.
+/// A loaded Scala tuning (T-049 D6): the files' names and their text, so that a project or a
+/// preset plays the same on a machine without the files. An empty `kbm` means no mapping.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub struct TuningFiles {
+    pub scl_name: String,
+    pub scl: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kbm_name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kbm: String,
+}
+
+impl TuningFiles {
+    /// Largest accepted `.scl` or `.kbm` text, in bytes.
+    pub const MAX_FILE_BYTES: usize = 16 * 1024;
+    /// Largest accepted file name, in bytes.
+    pub const MAX_NAME_BYTES: usize = 255;
+
+    /// Whether every field is within its limit.
+    pub fn is_within_limits(&self) -> bool {
+        self.scl.len() <= Self::MAX_FILE_BYTES
+            && self.kbm.len() <= Self::MAX_FILE_BYTES
+            && self.scl_name.len() <= Self::MAX_NAME_BYTES
+            && self.kbm_name.len() <= Self::MAX_NAME_BYTES
+    }
+}
+
+/// A main-thread copy of instrument values and editor preferences, with an optional model
+/// identity and Scala tuning.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
     pub params: Vec<(u32, f32)>,
     pub model: Option<ModelId>,
     pub theme: Theme,
+    pub tuning: Option<TuningFiles>,
 }
 
 impl Snapshot {
@@ -50,7 +79,7 @@ impl Snapshot {
         if self.params.len() > MAX_PARAMETERS {
             return None;
         }
-        let count = 2 + u16::from(self.model.is_some());
+        let count = 2 + u16::from(self.model.is_some()) + u16::from(self.tuning.is_some());
         let mut bytes = vec![VERSION];
         bytes.extend(count.to_le_bytes());
         bytes.extend(b"PARM");
@@ -64,9 +93,6 @@ impl Snapshot {
             let name_len = u16::try_from(model.name.len()).ok()?;
             let version_len = u16::try_from(model.version.len()).ok()?;
             let len = 4 + usize::from(name_len) + usize::from(version_len);
-            if bytes.len() + 8 + len + EDIT_SECTION_BYTES > MAX_STATE_BYTES {
-                return None;
-            }
             bytes.extend(b"MODL");
             bytes.extend((len as u32).to_le_bytes());
             bytes.extend(name_len.to_le_bytes());
@@ -74,10 +100,24 @@ impl Snapshot {
             bytes.extend(version_len.to_le_bytes());
             bytes.extend(model.version.as_bytes());
         }
+        if let Some(tuning) = &self.tuning {
+            if !tuning.is_within_limits() {
+                return None;
+            }
+            let fields = [&tuning.scl_name, &tuning.scl, &tuning.kbm_name, &tuning.kbm];
+            let len = 1 + fields.iter().map(|f| 2 + f.len()).sum::<usize>();
+            bytes.extend(b"SCAL");
+            bytes.extend((len as u32).to_le_bytes());
+            bytes.push(SCAL_VERSION);
+            for field in fields {
+                bytes.extend((field.len() as u16).to_le_bytes());
+                bytes.extend(field.as_bytes());
+            }
+        }
         bytes.extend(b"EDIT");
         bytes.extend(2u32.to_le_bytes());
         bytes.extend([EDIT_VERSION, self.theme as u8]);
-        Some(bytes)
+        (bytes.len() <= MAX_STATE_BYTES).then_some(bytes)
     }
 
     /// Decodes v1–v4. Legacy layouts supply the positional ids for v1 and v2.
@@ -106,6 +146,7 @@ impl Snapshot {
             params,
             model: None,
             theme: Theme::System,
+            tuning: None,
         })
     }
 
@@ -115,6 +156,7 @@ impl Snapshot {
         let mut params = None;
         let mut model = None;
         let mut theme = Theme::System;
+        let mut tuning = None;
         for _ in 0..u16::from_le_bytes(*count) {
             let (tag, rest) = sections.split_first_chunk::<4>()?;
             let (len, rest) = rest.split_first_chunk::<4>()?;
@@ -142,6 +184,7 @@ impl Snapshot {
                         theme = Theme::from(*value);
                     }
                 }
+                b"SCAL" => tuning = Some(decode_tuning(section)?),
                 _ => {}
             }
         }
@@ -152,8 +195,28 @@ impl Snapshot {
             params: params?,
             model,
             theme,
+            tuning,
         })
     }
+}
+
+/// A `SCAL` section: version, then name and text of the `.scl` and the `.kbm`, each a
+/// length-prefixed UTF-8 string. Another version or anything past the limits is refused.
+fn decode_tuning(section: &[u8]) -> Option<TuningFiles> {
+    let (&SCAL_VERSION, rest) = section.split_first()? else {
+        return None;
+    };
+    let (scl_name, rest) = decode_string(rest)?;
+    let (scl, rest) = decode_string(rest)?;
+    let (kbm_name, rest) = decode_string(rest)?;
+    let (kbm, rest) = decode_string(rest)?;
+    let files = TuningFiles {
+        scl_name: scl_name.into(),
+        scl: scl.into(),
+        kbm_name: kbm_name.into(),
+        kbm: kbm.into(),
+    };
+    (rest.is_empty() && files.is_within_limits()).then_some(files)
 }
 
 fn decode_records(data: &[u8]) -> Option<Vec<(u32, f32)>> {
@@ -197,6 +260,7 @@ impl ParamStore {
                 .collect(),
             model,
             theme: Theme::System,
+            tuning: None,
         }
     }
 

@@ -52,6 +52,8 @@ T-020 D5 made the keyboard display-only. When it plays: black keys win overlappi
 
 ## Edit
 
+**Microtuning** ([[t-049-mts-esp-and-scala|T-049]]) sits at the top of Edit, because the Play view is full at 720 × 400: the *MTS-ESP* switch with the connection status, and the Scala scale and mapping choosers. While a followed master or a Scala scale makes Play's tuning controls ineffective, those are greyed there.
+
 The inspector follows **Instrument → Note → String** and names its target explicitly (*C4 · MIDI 60*, later *· String 2 of 3*). Each parameter shows its scope.
 
 - **Instrument:** shared controls and defaults the engine exposes.

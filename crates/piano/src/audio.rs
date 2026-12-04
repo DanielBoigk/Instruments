@@ -6,7 +6,9 @@ use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::prelude::*;
 use instruments_dsp::{Event, PianoEngine, Processor, db_to_gain};
 
-use crate::params::{GAIN, HARDEST_TOUCH, PARAM_COUNT, VELOCITY_CURVE, param_index};
+use instruments_dsp::piano::Settings;
+
+use crate::params::{GAIN, HARDEST_TOUCH, MTS, PARAM_COUNT, TUNING, VELOCITY_CURVE, param_index};
 use crate::{PianoMainThread, PianoShared};
 
 /// Bounded storage for distinct note addresses sharing a physical key.
@@ -169,7 +171,25 @@ impl PianoAudioProcessor<'_> {
         epochs
     }
 
+    /// Whether the active tuning leaves `key` unmapped (T-049 D4, D5): the MTS-ESP master's
+    /// note filter while it is followed, else the Scala mapping's `x` keys.
+    fn is_filtered(&self, key: u8) -> bool {
+        let params = &self.shared.params;
+        let cells = params.store.cells();
+        if cells[MTS].applied_value() >= 0.5
+            && let Some(source) = params.recompute.external()
+            && source.has_master()
+        {
+            return source.should_filter_note(key);
+        }
+        cells[TUNING].applied_value() as usize == Settings::TUNING_SCALA
+            && params.scala.is_unmapped(key)
+    }
+
     fn strike(&mut self, key: u8, velocity: f32, address: Pckn) {
+        if self.is_filtered(key) {
+            return;
+        }
         let notes = &mut self.notes[usize::from(key)];
         let slot = notes
             .iter()

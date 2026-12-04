@@ -400,3 +400,114 @@ fn an_infinite_tilt_leaves_notes_from_the_first_layer_up_finite() {
         );
     }
 }
+
+/// T-049: an MTS-ESP master stand-in. `hz` holds the bits of MIDI 60's frequency; 0 = no master.
+#[derive(Debug, Default)]
+struct FakeMaster {
+    hz: std::sync::atomic::AtomicU64,
+}
+
+impl crate::piano::ExternalTuning for FakeMaster {
+    fn note_frequencies(&self, out: &mut [f64; 128]) -> bool {
+        let bits = self.hz.load(Ordering::Relaxed);
+        if bits == 0 {
+            return false;
+        }
+        for (note, hz) in out.iter_mut().enumerate() {
+            *hz = 440.0 * ((note as f64 - 69.0) / 12.0).exp2();
+        }
+        out[60] = f64::from_bits(bits);
+        true
+    }
+
+    fn should_filter_note(&self, _note: u8) -> bool {
+        false
+    }
+
+    fn has_master(&self) -> bool {
+        self.hz.load(Ordering::Relaxed) != 0
+    }
+
+    fn scale_name(&self) -> Option<String> {
+        None
+    }
+}
+
+/// The frequency of a rotating stereo pair (the test partial's gains make L/R a phasor).
+fn block_hz([l, r]: &[[f32; 512]; 2]) -> f64 {
+    let angle = |i: usize| f64::from(r[i]).atan2(f64::from(l[i]));
+    let phase: f64 = (1..l.len())
+        .map(|i| (angle(i) - angle(i - 1)).rem_euclid(std::f64::consts::TAU))
+        .sum();
+    phase * RATE / ((l.len() - 1) as f64 * std::f64::consts::TAU)
+}
+
+/// Renders until a block plays at `hz` (within 0.1 cent) or 200 ms pass; returns the blocks.
+fn render_until(engine: &mut PianoEngine, hz: f64) -> Vec<[[f32; 512]; 2]> {
+    let start = Instant::now();
+    let mut blocks = vec![];
+    loop {
+        engine.begin_block();
+        let mut b = [[0.0; 512]; 2];
+        let [l, r] = &mut b;
+        assert_no_alloc(|| engine.render_segment(l, r));
+        let done = (1200.0 * (block_hz(&b) / hz).log2()).abs() < 0.1;
+        blocks.push(b);
+        if done || start.elapsed() > Duration::from_millis(200) {
+            return blocks;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn the_worker_follows_an_external_tuning_while_a_note_sounds() {
+    let master = Arc::new(FakeMaster::default());
+    let requests = Arc::new(SettingsRequests::default());
+    assert!(requests.set_external(master.clone()));
+    let mut engine = partial(C4);
+    engine.activate(RATE, requests.clone()).unwrap();
+    engine.event(STRIKE);
+    block(&mut engine); // complete the hammer contact
+    assert!((block_hz(&block(&mut engine)) / C4 - 1.0).abs() < 1e-5);
+
+    let max_step = |samples: &[f32]| {
+        samples
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f32::max)
+    };
+    for (hz, change) in [
+        (270.0, 0), // a master connects
+        (255.5, 0), // and retunes
+        (C4, 1),    // MTS-ESP switched off
+        (250.0, 2), // on again
+        (C4, 3),    // the master leaves
+    ] {
+        match change {
+            0 => master.hz.store(f64::to_bits(hz), Ordering::Relaxed),
+            1 => requests.set_mts(false),
+            2 => {
+                master.hz.store(f64::to_bits(hz), Ordering::Relaxed);
+                requests.set_mts(true);
+            }
+            _ => master.hz.store(0, Ordering::Relaxed),
+        }
+        let blocks = render_until(&mut engine, hz);
+        let last = blocks.last().unwrap();
+        let cents = 1200.0 * (block_hz(last) / hz).log2();
+        assert!(
+            cents.abs() < 0.1,
+            "{hz} Hz: {cents} cents after {} blocks",
+            blocks.len()
+        );
+        // Phase-continuous: no step at a block boundary beyond the steps inside the blocks.
+        for pair in blocks.windows(2) {
+            for channel in 0..2 {
+                let (a, b) = (&pair[0][channel], &pair[1][channel]);
+                let inside = max_step(a).max(max_step(b));
+                assert!((b[0] - a[511]).abs() <= inside * 1.001);
+            }
+        }
+    }
+}

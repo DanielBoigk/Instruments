@@ -5,6 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, CString};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
 use clack_extensions::log::{HostLog, HostLogImpl, LogSeverity};
 use clack_extensions::params::{
@@ -15,6 +16,7 @@ use clack_extensions::preset_discovery::{
 };
 use clack_host::factory::plugin::PluginFactory;
 use clack_host::prelude::*;
+use instruments_dsp::piano::ExternalTuning;
 use instruments_piano::{PLUGIN_ID, PLUGIN_NAME, PianoEntry};
 
 pub struct Host;
@@ -112,4 +114,38 @@ pub fn load() -> (PluginEntry, PluginInstance<Host>) {
     )
     .unwrap();
     (entry, instance)
+}
+
+/// The stand-in master: 12-TET at `a4` (f64 bits), `online` while connected, `filtered` = a
+/// note it leaves unmapped (0 for none).
+#[derive(Debug, Default)]
+pub struct Master {
+    pub online: AtomicBool,
+    pub a4: AtomicU64,
+    pub filtered: AtomicU8,
+}
+
+impl ExternalTuning for Master {
+    fn note_frequencies(&self, out: &mut [f64; 128]) -> bool {
+        if !self.has_master() {
+            return false;
+        }
+        let a4 = f64::from_bits(self.a4.load(Ordering::Relaxed));
+        for (note, hz) in out.iter_mut().enumerate() {
+            *hz = a4 * ((note as f64 - 69.0) / 12.0).exp2();
+        }
+        true
+    }
+
+    fn should_filter_note(&self, note: u8) -> bool {
+        self.has_master() && self.filtered.load(Ordering::Relaxed) == note
+    }
+
+    fn has_master(&self) -> bool {
+        self.online.load(Ordering::Relaxed)
+    }
+
+    fn scale_name(&self) -> Option<String> {
+        Some("Stand-in".into())
+    }
 }

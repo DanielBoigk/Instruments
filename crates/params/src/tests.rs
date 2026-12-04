@@ -405,6 +405,7 @@ fn snapshot() -> Snapshot {
             version: "2026-12-02".into(),
         }),
         theme: Theme::System,
+        tuning: None,
     }
 }
 
@@ -603,6 +604,7 @@ fn stepped_parameters_round_on_every_write() {
         params: vec![(STEPPED.id, 0.6)],
         model: None,
         theme: Theme::System,
+        tuning: None,
     };
     assert!(store.load_state(&snapshot.to_state().unwrap(), &[]));
     assert_eq!(cell.value(), 1.0);
@@ -655,4 +657,101 @@ fn invalid_stepped_descriptions_are_rejected() {
     ] {
         assert!(std::panic::catch_unwind(|| ParamTable::new(entries)).is_err());
     }
+}
+
+fn tuning() -> TuningFiles {
+    TuningFiles {
+        scl_name: "meanquar.scl".into(),
+        scl: "! meanquar.scl\n1/4-comma meantone\n 1\n 2/1\n".into(),
+        kbm_name: "white.kbm".into(),
+        kbm: "12\n0\n127\n60\n69\n440.0\n7\n0\nx\n1\n".into(),
+    }
+}
+
+/// T-049 D6: the Scala files' text travels in a `SCAL` section.
+#[test]
+fn scala_tuning_round_trips_through_state_and_old_states_have_none() {
+    for files in [
+        tuning(),
+        TuningFiles {
+            kbm_name: String::new(),
+            kbm: String::new(),
+            ..tuning()
+        },
+    ] {
+        let expected = Snapshot {
+            tuning: Some(files),
+            ..snapshot()
+        };
+        let bytes = expected.to_state().unwrap();
+        assert_eq!(Snapshot::from_state(&bytes, LEGACY), Some(expected));
+    }
+    let without = snapshot().to_state().unwrap();
+    assert_eq!(Snapshot::from_state(&without, LEGACY).unwrap().tuning, None);
+    assert_eq!(
+        Snapshot::from_state(&[3, 0, 0], LEGACY).unwrap().tuning,
+        None
+    );
+}
+
+#[test]
+fn malformed_or_oversized_scala_sections_are_refused() {
+    let string = |s: &[u8]| [(s.len() as u16).to_le_bytes().as_slice(), s].concat();
+    let body = |version: u8, fields: [&[u8]; 4], tail: &[u8]| {
+        let mut body = vec![version];
+        for field in fields {
+            body.extend(string(field));
+        }
+        body.extend(tail);
+        body
+    };
+    let good = body(1, [b"a.scl", b"x\n1\n2/1\n", b"", b""], b"");
+    assert!(
+        Snapshot::from_state(&sectioned(&[(b"PARM", &[0, 0]), (b"SCAL", &good)]), LEGACY).is_some()
+    );
+    let big = vec![b'!'; TuningFiles::MAX_FILE_BYTES + 1];
+    for bad in [
+        body(2, [b"a.scl", b"x\n1\n2/1\n", b"", b""], b""), // unknown version
+        body(1, [b"a.scl", b"x\n1\n2/1\n", b"", b""], b"?"), // trailing bytes
+        body(1, [b"a.scl", &big, b"", b""], b""),           // over 16 KiB
+        body(1, [b"a.scl", b"\xff", b"", b""], b""),        // not UTF-8
+        good[..good.len() - 1].to_vec(),                    // truncated
+    ] {
+        let bytes = sectioned(&[(b"PARM", &[0, 0]), (b"SCAL", &bad)]);
+        assert_eq!(Snapshot::from_state(&bytes, LEGACY), None);
+    }
+    let oversized = Snapshot {
+        tuning: Some(TuningFiles {
+            scl: String::from_utf8(big).unwrap(),
+            ..tuning()
+        }),
+        ..snapshot()
+    };
+    assert_eq!(oversized.to_state(), None);
+}
+
+#[test]
+fn presets_carry_the_scala_tuning() {
+    let metadata = PresetMetadata {
+        name: "Meantone".into(),
+        creator: "Instruments".into(),
+        description: "".into(),
+    };
+    let expected = Snapshot {
+        tuning: Some(tuning()),
+        ..snapshot()
+    };
+    let text = expected.to_preset(&metadata, TABLE).unwrap();
+    assert!(text.contains("[tuning]"), "{text}");
+    let (loaded, _) = Snapshot::from_preset(&text).unwrap();
+    assert_eq!(loaded.tuning, expected.tuning);
+
+    let oversized = format!(
+        "format = \"instruments-piano-preset\"\nformat_version = 1\n[preset]\nname = \"\"\ncreator = \"\"\ndescription = \"\"\n[tuning]\nscl_name = \"a\"\nscl = \"{}\"\n",
+        "!".repeat(TuningFiles::MAX_FILE_BYTES + 1)
+    );
+    assert!(matches!(
+        Snapshot::from_preset(&oversized),
+        Err(PresetError::TuningTooLarge)
+    ));
 }

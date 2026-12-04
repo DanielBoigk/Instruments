@@ -1,0 +1,13 @@
+[package]
+name = "instruments-tuning"
+description = "Microtuning for Instruments: Scala .scl/.kbm files and the MTS-ESP client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+libloading = { workspace = true }
+
+[dev-dependencies]
+libloading = { workspace = true }

@@ -63,8 +63,18 @@ impl PresetDiscoveryFactoryImpl for PianoPresetFactory {
 
 struct PianoPresetProvider;
 
-// Use the XDG default when XDG_DATA_HOME is unset, empty or relative.
 fn user_preset_directory() -> Option<PathBuf> {
+    Some(
+        data_directory()?
+            .join("Instruments")
+            .join("Piano")
+            .join("Presets"),
+    )
+}
+
+/// The user's data directory: `%APPDATA%`, `~/Library/Application Support` or
+/// `$XDG_DATA_HOME` (the XDG default when it is unset, empty or relative).
+pub(crate) fn data_directory() -> Option<PathBuf> {
     let path_var = |name| {
         env::var_os(name)
             .map(PathBuf::from)
@@ -77,7 +87,7 @@ fn user_preset_directory() -> Option<PathBuf> {
     } else {
         path_var("XDG_DATA_HOME").or_else(|| path_var("HOME").map(|home| home.join(".local/share")))
     }?;
-    Some(data.join("Instruments").join("Piano").join("Presets"))
+    Some(data)
 }
 
 impl PianoPresetProvider {
@@ -193,7 +203,14 @@ impl PluginPresetLoadImpl for PianoMainThread<'_> {
         let host_preset_load = self.host.get_extension::<HostPresetLoad>();
         match read_preset(location, load_key) {
             Ok((snapshot, _)) => {
-                self.apply_snapshot(&snapshot);
+                if let Err(error) = self.apply_snapshot(&snapshot) {
+                    let error = io::Error::new(io::ErrorKind::InvalidData, error);
+                    if let Some(host) = host_preset_load {
+                        let message = CString::new(error.to_string().replace('\0', "\\0")).unwrap();
+                        host.on_error(&self.host, location, load_key, 0, Some(&message));
+                    }
+                    return Err(error.into());
+                }
                 if let Some(host) = host_preset_load {
                     host.loaded(&self.host, location, load_key);
                 }
