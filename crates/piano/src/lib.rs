@@ -223,58 +223,61 @@ impl Entry for PianoEntry {
 
 clack_export_entry!(PianoEntry);
 
-/// Test support: replaces the MTS-ESP client of every plugin instance created afterwards in
-/// this process, so that tests can play a master.
+/// Test support for the integration tests. Every setting here is per thread: it reaches the
+/// plugin instances (and editors) the calling thread creates afterwards, so tests running in
+/// parallel threads (`cargo test`) do not see each other's settings.
 #[doc(hidden)]
 pub mod testing {
-    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-    use std::sync::{Arc, Mutex, PoisonError};
+    use std::cell::{Cell, RefCell};
+    use std::sync::Arc;
 
     use instruments_dsp::piano::ExternalTuning;
     use instruments_tuning::MtsClient;
 
     use crate::notes::EditorNotes;
 
-    static EXTERNAL: Mutex<Option<Arc<dyn ExternalTuning>>> = Mutex::new(None);
-
-    pub fn use_external_tuning(source: Arc<dyn ExternalTuning>) {
-        *EXTERNAL.lock().unwrap_or_else(PoisonError::into_inner) = Some(source);
+    thread_local! {
+        static EXTERNAL: RefCell<Option<Arc<dyn ExternalTuning>>> = const { RefCell::new(None) };
+        static EDITOR: RefCell<Option<Arc<EditorNotes>>> = const { RefCell::new(None) };
+        static EDITOR_START: Cell<(bool, u8)> = const { Cell::new((false, 0)) };
     }
 
-    static EDITOR: Mutex<Option<Arc<EditorNotes>>> = Mutex::new(None);
-    static OPEN_ON_EDIT: AtomicBool = AtomicBool::new(false);
-    static OPEN_ZOOMED: AtomicU8 = AtomicU8::new(0);
+    /// Replaces the MTS-ESP client of the instances this thread creates afterwards, so that
+    /// tests can play a master.
+    pub fn use_external_tuning(source: Arc<dyn ExternalTuning>) {
+        EXTERNAL.with_borrow_mut(|external| *external = Some(source));
+    }
 
-    /// Editors opened afterwards in this process start on the Edit tab (if `edit`) with the
-    /// keyboard zoomed to `zoom` steps (0 = all keys, 1 = four octaves, 2 = two), for captures.
+    pub(crate) fn external_tuning() -> Arc<dyn ExternalTuning> {
+        EXTERNAL
+            .with_borrow(Clone::clone)
+            .unwrap_or_else(|| Arc::new(MtsClient::new()))
+    }
+
+    /// Editors this thread opens afterwards start on the Edit tab (if `edit`) with the keyboard
+    /// zoomed to `zoom` steps (0 = all keys, 1 = four octaves, 2 = two), for captures.
     pub fn open_editor_on(edit: bool, zoom: u8) {
-        OPEN_ON_EDIT.store(edit, Ordering::Relaxed);
-        OPEN_ZOOMED.store(zoom, Ordering::Relaxed);
+        EDITOR_START.set((edit, zoom));
     }
 
     pub(crate) fn editor_start() -> (bool, u8) {
-        (
-            OPEN_ON_EDIT.load(Ordering::Relaxed),
-            OPEN_ZOOMED.load(Ordering::Relaxed),
-        )
+        EDITOR_START.get()
     }
 
     pub(crate) fn created(notes: &Arc<EditorNotes>) {
-        *EDITOR.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(notes));
+        EDITOR.with_borrow_mut(|editor| *editor = Some(Arc::clone(notes)));
     }
 
-    /// The editor's note path of the plugin instance created last in this process: tests play
-    /// keys as the editor does (T-046), without a window.
+    /// The editor's note path of the plugin instance this thread created last: tests play keys
+    /// as the editor does (T-046), without a window.
     pub struct EditorKeys(Arc<EditorNotes>);
 
     impl EditorKeys {
         pub fn of_last_instance() -> Self {
             Self(
                 EDITOR
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .clone()
-                    .expect("a plugin instance"),
+                    .with_borrow(Clone::clone)
+                    .expect("a plugin instance on this thread"),
             )
         }
 
@@ -286,13 +289,5 @@ pub mod testing {
         pub fn release(&self, key: u8) {
             let _ = self.0.release(key);
         }
-    }
-
-    pub(crate) fn external_tuning() -> Arc<dyn ExternalTuning> {
-        EXTERNAL
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-            .unwrap_or_else(|| Arc::new(MtsClient::new()))
     }
 }
