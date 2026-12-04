@@ -22,5 +22,5 @@ Done tasks: [[done|Done]]. The rules: [[backlog|Backlog]].
 | T-045 | Resizable editor (CLAP `gui` resize through baseview and hosts) with Spec 003's responsive layouts | rust | T-044 | open |
 | T-046 | Keys from the editor: GUI note queue with ownership, Audition, note picker, select-without-sound in Edit (Spec 003) | rust | T-044, T-043 | open |
 | T-047 | Editor inspector, Instrument and Note scopes: override design (scoped metadata, per-key recompute, state keyed to model identity), note list, rows, reset, Apply; String scope after T-010 (Spec 003) | rust, piano | T-044, T-019 | open |
-| T-049 | MTS-ESP microtuning (ODDSound client, per-note retuning at any time) and Scala `.scl` import | rust | T-018 | open |
+| [[t-049-mts-esp-and-scala\|T-049]] | MTS-ESP microtuning (ODDSound client, per-note retuning at any time) and Scala `.scl`/`.kbm` import | rust | T-018 | open (decisions proposed) |
 | [[t-051-soft-layers-refit-experiment\|T-051]] | Experiment: Salamander's v1 and v2 as excitation layers of their own (refit, T-050 D1 c / T-035 D1 c), compared with T-035's tilt law | julia, piano | T-035 | open |
