@@ -8,13 +8,13 @@ title: "Status — handover: what was last done and what comes next"
 
 ## Last done
 
-**[[t-050-shaped-velocity-response|T-050]] done**: (D1) the model's level below its first layer (MIDI 40) fitted on Salamander's own soft layers v1–v3: **0.36 dB per velocity step**, model format **v3**, model `salamander-c5/2026-12-03` (tables unchanged, soft notes below 40 louder than with the guessed 40 dB/decade; demos re-rendered). (D2) new parameter **Hardest touch** (id 9, 64–127, default 127): $v = \min(1, x \cdot 127/H)^\gamma$. With both, MAESTRO's shape is followed (per-bin residual flat within ±0.8 dB from u 30 to 94); the MAESTRO preset now holds −62.5 % and H 85.3.
+**[[t-035-velocity-timbre|T-035]] done**: below MIDI 40 notes now darken as Salamander's own soft layers v1–v3 do. **Model format v4** adds a tilt of $s(k)\,(\log_2 p - 0.244)$ dB per velocity step there, with $s$ a curve over the keys (0.115 in the low bass, 0.32 at C3, 0.30 at F#4, 0.12 at F#5, 0 from F#6 up). The model is `salamander-c5/2026-12-04` (tables unchanged; demos re-rendered). Renders now match the recordings' tilt within ~1 dB/oct at v2–v3, and v1 is 1.2 dB/oct too dark (the law is linear in velocity). The MAESTRO preset moved: γ 1.96, H 85.4 (was 2.38, 85.3; RMS 3.49 dB, was 3.46). D2 (analysis only): felt exponent p ≈ 3 and strike position β ≈ 0.12 in the bass; neither is determined above the middle.
 
 ## Next task
 
-**To be chosen by the maintainer.** Unblocked: T-045 (resizable editor), T-046 (keys from the editor), T-047 (inspector), T-030 (export/import from the GUI), T-049 (MTS-ESP).
+**To be chosen by the maintainer.** Unblocked: T-051 (experiment: v1 and v2 as excitation layers, compared with T-035's tilt), T-045 (resizable editor), T-046 (keys from the editor), T-047 (inspector), T-030 (export/import from the GUI), T-049 (MTS-ESP).
 
-- **Read for that:** the chosen task's row on its category page ([[backlog|Backlog]]) (write its page first); for T-045–T-047 [[spec-003-piano-editor|Spec 003]] and [[t-044-editor-play-shell|T-044]] (*Decisions*, *Outcome*); for T-030 [[t-019-state-and-presets|T-019]]; for T-049 [[t-018-velocity-and-tuning|T-018]] (D3–D5).
+- **Read for that:** the chosen task's page or row ([[backlog|Backlog]]; write its page first if it has none); for T-051 [[t-035-velocity-timbre|T-035]] (*Outcome*) and [[t-050-shaped-velocity-response|T-050]] D1; for T-045–T-047 [[spec-003-piano-editor|Spec 003]] and [[t-044-editor-play-shell|T-044]] (*Decisions*, *Outcome*); for T-030 [[t-019-state-and-presets|T-019]]; for T-049 [[t-018-velocity-and-tuning|T-018]] (D3–D5).
 
 ## Hints for the next session
 

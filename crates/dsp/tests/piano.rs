@@ -5,20 +5,20 @@ use std::sync::OnceLock;
 
 use assert_no_alloc::{AllocDisabler, assert_no_alloc};
 use instruments_dsp::{Event, PianoEngine, Processor};
-use instruments_model_format::piano::{EventKind, PianoGolden, PianoModelV3};
+use instruments_model_format::piano::{EventKind, PianoGolden, PianoModelV4};
 
 #[cfg(debug_assertions)]
 #[global_allocator]
 static ALLOC: AllocDisabler = AllocDisabler;
 
 fn model_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models/piano/salamander-c5/2026-12-03")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models/piano/salamander-c5/2026-12-04")
 }
 
-fn model() -> &'static (PianoModelV3, PianoGolden) {
-    static M: OnceLock<(PianoModelV3, PianoGolden)> = OnceLock::new();
+fn model() -> &'static (PianoModelV4, PianoGolden) {
+    static M: OnceLock<(PianoModelV4, PianoGolden)> = OnceLock::new();
     M.get_or_init(|| {
-        let m = PianoModelV3::load(&model_dir()).expect("committed model loads");
+        let m = PianoModelV4::load(&model_dir()).expect("committed model loads");
         let g = PianoGolden::load(&model_dir(), &m).expect("golden vectors load");
         (m, g)
     })

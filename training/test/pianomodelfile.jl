@@ -1,4 +1,4 @@
-# Tests of the v3 piano model file (T-015, T-042, T-050, InstrumentsTraining.PianoModelFile): a small valid
+# Tests of the v4 piano model file (T-015, T-042, T-050, T-035, InstrumentsTraining.PianoModelFile): a small valid
 # model round-trips; every validation rule refuses one broken fixture and writes nothing.
 using InstrumentsTraining.PianoModelFile
 using InstrumentsTraining: write_model, read_model
@@ -26,12 +26,15 @@ function small_piano()
         "key.contact_s" => Float32[0.0015 - 0.000005k + 0.0002v for v in 1:V_, k in 1:K_],
         "curve.cents_et.knots" => Float32.(21:108), "curve.cents_et.values" => zeros(Float32, 88))
     m = Dict{String,Any}(
-        "format" => "piano-modal", "format_version" => 3, "model" => "measured-modal",
+        "format" => "piano-modal", "format_version" => 4, "model" => "measured-modal",
         "name" => "small", "model_version" => "2026-12-01", "units" => "SI", "reference_rate_hz" => 48000,
         "keys" => Dict("first_midi" => 21, "count" => 88), "max_strings" => S_, "polarisations" => Q_,
         "max_partials" => P_, "velocity_layers" => V_, "channels" => C_, "channel_names" => ["l", "r"],
         "components" => ["prompt", "slow", "slow_partner"],
-        "excitation" => Dict("kind" => "hann_contact", "below_first_layer_db_per_velocity" => 0.36),
+        "excitation" => Dict("kind" => "hann_contact", "below_first_layer_db_per_velocity" => 0.36,
+                             "below_first_layer_tilt_knots" => [36.0, 60.0, 90.0],
+                             "below_first_layer_tilt_db_per_octave_per_velocity" => [0.1, 0.3, 0.0],
+                             "below_first_layer_tilt_pivot_octaves" => 0.25),
         "output" => Dict("kind" => "re_complex_gain"),
         "damper" => Dict("placeholder" => true, "damped_t60_s" => 0.3),
         "license" => "CC-BY-4.0", "sources" => [Dict("name" => "test", "license" => "CC0-1.0")],
@@ -58,9 +61,27 @@ const BROKEN = [
     ("unexpected tensor", "unexpected tensor `partial.extra`", (t, m, g) -> t["partial.extra"] = zeros(Float32, 3)),
     ("curve without values", "curve `cents_et` needs both", (t, m, g) -> delete!(t, "curve.cents_et.values")),
     ("wrong format", "format must be", (t, m, g) -> m["format"] = "piano"),
-    ("wrong version", "format_version must be 3", (t, m, g) -> m["format_version"] = 0),
-    ("version 1 (impulse)", "format_version must be 3", (t, m, g) -> m["format_version"] = 1),
-    ("version 2 (per-decade slope)", "format_version must be 3", (t, m, g) -> m["format_version"] = 2),
+    ("wrong version", "format_version must be 4", (t, m, g) -> m["format_version"] = 0),
+    ("version 1 (impulse)", "format_version must be 4", (t, m, g) -> m["format_version"] = 1),
+    ("version 2 (per-decade slope)", "format_version must be 4", (t, m, g) -> m["format_version"] = 2),
+    ("version 3 (no tilt)", "format_version must be 4", (t, m, g) -> m["format_version"] = 3),
+    ("v3 manifest without the tilt", "missing field `excitation.below_first_layer_tilt_knots`", (t, m, g) -> delete!(m["excitation"], "below_first_layer_tilt_knots")),
+    ("negative tilt", "below_first_layer_tilt_db_per_octave_per_velocity", (t, m, g) -> m["excitation"]["below_first_layer_tilt_db_per_octave_per_velocity"][2] = -0.01),
+    ("NaN tilt", "below_first_layer_tilt_db_per_octave_per_velocity", (t, m, g) -> m["excitation"]["below_first_layer_tilt_db_per_octave_per_velocity"][1] = NaN),
+    ("tilt values not one per knot", "below_first_layer_tilt_db_per_octave_per_velocity", (t, m, g) -> pop!(m["excitation"]["below_first_layer_tilt_db_per_octave_per_velocity"])),
+    ("no tilt knots", "below_first_layer_tilt_knots", (t, m, g) -> (m["excitation"]["below_first_layer_tilt_knots"] = Float64[]; m["excitation"]["below_first_layer_tilt_db_per_octave_per_velocity"] = Float64[])),
+    ("tilt knots not increasing", "below_first_layer_tilt_knots", (t, m, g) -> m["excitation"]["below_first_layer_tilt_knots"][2] = 36.0),
+    ("tilt knot outside the keyboard", "below_first_layer_tilt_knots", (t, m, g) -> m["excitation"]["below_first_layer_tilt_knots"][3] = 109.0),
+    # review (Codex, 2026-12-04): the real v3 manifest is refused for its version, not a missing field;
+    # a float version is refused as in Rust; values large enough to overflow f32 in the engine are refused
+    ("real v3 manifest", "format_version must be 4", (t, m, g) -> (m["format_version"] = 3; foreach(k -> delete!(m["excitation"], k),
+        ["below_first_layer_tilt_knots", "below_first_layer_tilt_db_per_octave_per_velocity", "below_first_layer_tilt_pivot_octaves"]))),
+    ("float version", "format_version must be 4", (t, m, g) -> m["format_version"] = 4.0),
+    ("huge tilt", "below_first_layer_tilt_db_per_octave_per_velocity", (t, m, g) -> m["excitation"]["below_first_layer_tilt_db_per_octave_per_velocity"][2] = 1e40),
+    ("huge level slope", "below_first_layer_db_per_velocity", (t, m, g) -> m["excitation"]["below_first_layer_db_per_velocity"] = 1e40),
+    ("pivot beyond the partials", "below_first_layer_tilt_pivot_octaves", (t, m, g) -> m["excitation"]["below_first_layer_tilt_pivot_octaves"] = 30.0),
+    ("negative pivot", "below_first_layer_tilt_pivot_octaves", (t, m, g) -> m["excitation"]["below_first_layer_tilt_pivot_octaves"] = -0.5),
+    ("Inf pivot", "below_first_layer_tilt_pivot_octaves", (t, m, g) -> m["excitation"]["below_first_layer_tilt_pivot_octaves"] = Inf),
     ("negative slope below the first layer", "below_first_layer_db_per_velocity", (t, m, g) -> m["excitation"]["below_first_layer_db_per_velocity"] = -0.1),
     ("old slope field", "excitation", (t, m, g) -> (delete!(m["excitation"], "below_first_layer_db_per_velocity"); m["excitation"]["below_first_layer_db_per_decade"] = 40.0)),
     ("impulse excitation", "excitation.kind must be \"hann_contact\"", (t, m, g) -> m["excitation"]["kind"] = "impulse"),
@@ -97,13 +118,13 @@ const BROKEN = [
     ("golden without table", "without a [golden] table", (t, m, g) -> delete!(m, "golden")),
 ]
 
-@testset "PianoModelFile v3" begin
+@testset "PianoModelFile v4" begin
     t, m, g = small_piano()
     @testset "valid model round-trips" begin
         mktempdir() do dir
             write_piano_model(dir; tensors = t, manifest = m, golden = g)
             r = validate_piano_model(dir)
-            @test r.manifest["format_version"] == 3
+            @test r.manifest["format_version"] == 4
             @test r.manifest["tensors"]["partial.out_gain"]["shape"] == [C_, K_, S_, Q_, P_, 2]
             for (k, v) in t
                 @test r.tensors[k] == v && eltype(r.tensors[k]) == eltype(v)

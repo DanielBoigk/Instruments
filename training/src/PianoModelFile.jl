@@ -1,10 +1,11 @@
 """
     PianoModelFile
 
-The piano model file, `format = "piano-modal"`, `format_version = 3`, `model = "measured-modal"`
+The piano model file, `format = "piano-modal"`, `format_version = 4`, `model = "measured-modal"`
 (T-015; v2 adds the hammer contact of T-042: `excitation.kind = "hann_contact"` and
 `key.contact_s`; v3 replaces the per-decade slope below the first layer by a per-velocity one, T-050;
-spec on docs/architecture/piano-model-file.md). Only v3 is accepted. [`write_piano_model`](@ref) validates and
+v4 adds a spectral tilt below the first layer, T-035; spec on
+docs/architecture/piano-model-file.md). Only v4 is accepted. [`write_piano_model`](@ref) validates and
 writes a directory through `write_model`; [`validate_piano_model`](@ref) checks one on disk. The
 Rust reader (`crates/model-format`) applies the same rules; keep the two lists equal.
 
@@ -19,8 +20,12 @@ using ..InstrumentsTraining: write_model, read_model, tensor_list, DTYPE_NAMES
 export write_piano_model, validate_piano_model, validate_piano, PIANO_FORMAT_VERSION
 
 const PIANO_FORMAT = "piano-modal"
-const PIANO_FORMAT_VERSION = 3
+const PIANO_FORMAT_VERSION = 4
 const MAX_CONTACT_S = 0.010
+# Sanity bounds on the excitation law (dB per velocity step, and per octave per step): far above any
+# fit (T-050: 0.36; T-035: ≤ 0.33), low enough that the engine's f32 tables cannot overflow.
+const MAX_BELOW_FIRST_DB_PER_VELOCITY = 10.0
+const MAX_TILT_DB_PER_OCTAVE_PER_VELOCITY = 10.0
 const PIANO_MODEL_KIND = "measured-modal"
 const FIRST_MIDI = 21
 const NKEYS = 88
@@ -35,7 +40,10 @@ const TOP_FIELDS = Dict(
     "license" => true, "sources" => true, "fit" => true, "golden" => false, "tensors" => true)
 const SUB_FIELDS = Dict(
     "keys" => Dict("first_midi" => true, "count" => true),
-    "excitation" => Dict("kind" => true, "below_first_layer_db_per_velocity" => true),
+    "excitation" => Dict("kind" => true, "below_first_layer_db_per_velocity" => true,
+                         "below_first_layer_tilt_knots" => true,
+                         "below_first_layer_tilt_db_per_octave_per_velocity" => true,
+                         "below_first_layer_tilt_pivot_octaves" => true),
     "output" => Dict("kind" => true),
     "damper" => Dict("placeholder" => true, "damped_t60_s" => false),
     "fit" => Dict("commit" => true, "julia_manifest_sha256" => true, "tasks" => true, "loss" => false),
@@ -65,13 +73,16 @@ str(x) = x isa AbstractString && !isempty(strip(x))
 strings(x, n) = x isa AbstractVector && length(x) == n && all(str, x)
 
 function check_manifest(m)
+    m isa AbstractDict || invalid("the manifest must be a table")
+    # the version first, so a manifest of another version is refused for that, not for its fields
+    v = get(m, "format_version", nothing)
+    v isa Integer && !(v isa Bool) && v == PIANO_FORMAT_VERSION ||
+        invalid("format_version must be $PIANO_FORMAT_VERSION, got $(repr(v))")
     check_fields(m, TOP_FIELDS, "manifest")
     for (k, spec) in SUB_FIELDS
         haskey(m, k) && check_fields(m[k], spec, k)
     end
     m["format"] == PIANO_FORMAT || invalid("format must be \"$PIANO_FORMAT\", got $(repr(m["format"]))")
-    m["format_version"] == PIANO_FORMAT_VERSION ||
-        invalid("format_version must be $PIANO_FORMAT_VERSION, got $(repr(m["format_version"]))")
     m["model"] == PIANO_MODEL_KIND || invalid("model must be \"$PIANO_MODEL_KIND\", got $(repr(m["model"]))")
     str(m["name"]) && str(m["model_version"]) || invalid("name and model_version must be non-empty strings")
     m["units"] == "SI" || invalid("units must be \"SI\"")
@@ -85,7 +96,20 @@ function check_manifest(m)
     strings(m["components"], m["max_strings"]) || invalid("components must name each of the `max_strings`")
     m["excitation"]["kind"] == "hann_contact" || invalid("excitation.kind must be \"hann_contact\"")
     x = m["excitation"]["below_first_layer_db_per_velocity"]
-    num(x) && isfinite(x) && x >= 0 || invalid("excitation.below_first_layer_db_per_velocity must be finite and ≥ 0")
+    num(x) && isfinite(x) && 0 <= x <= MAX_BELOW_FIRST_DB_PER_VELOCITY ||
+        invalid("excitation.below_first_layer_db_per_velocity must be finite and in [0, $MAX_BELOW_FIRST_DB_PER_VELOCITY]")
+    e = m["excitation"]
+    kn = e["below_first_layer_tilt_knots"]
+    kn isa AbstractVector && !isempty(kn) && all(x -> num(x) && isfinite(x) && FIRST_MIDI <= x <= FIRST_MIDI + NKEYS - 1, kn) &&
+        all(diff(collect(kn)) .> 0) ||
+        invalid("excitation.below_first_layer_tilt_knots must be a non-empty, strictly increasing list of MIDI keys $(FIRST_MIDI)–$(FIRST_MIDI + NKEYS - 1)")
+    tv = e["below_first_layer_tilt_db_per_octave_per_velocity"]
+    tv isa AbstractVector && length(tv) == length(kn) &&
+        all(x -> num(x) && isfinite(x) && 0 <= x <= MAX_TILT_DB_PER_OCTAVE_PER_VELOCITY, tv) ||
+        invalid("excitation.below_first_layer_tilt_db_per_octave_per_velocity must be one finite value in [0, $MAX_TILT_DB_PER_OCTAVE_PER_VELOCITY] per knot")
+    x = e["below_first_layer_tilt_pivot_octaves"]
+    num(x) && isfinite(x) && 0 <= x <= log2(m["max_partials"]) ||
+        invalid("excitation.below_first_layer_tilt_pivot_octaves must be finite and in [0, log2(max_partials)]")
     m["output"]["kind"] == "re_complex_gain" || invalid("output.kind must be \"re_complex_gain\"")
     m["damper"]["placeholder"] isa Bool || invalid("damper.placeholder must be a boolean")
     haskey(m["damper"], "damped_t60_s") && !posreal(m["damper"]["damped_t60_s"]) &&
@@ -109,7 +133,7 @@ function check_manifest(m)
     end
 end
 
-"The tensors v3 expects (besides `curve.*`): name => (eltype, Julia shape)."
+"The tensors v4 expects (besides `curve.*`): name => (eltype, Julia shape)."
 function expected_tensors(m)
     K, S, Q, P = NKEYS, m["max_strings"], m["polarisations"], m["max_partials"]
     V, C = m["velocity_layers"], m["channels"]
@@ -218,7 +242,7 @@ end
 """
     validate_piano(manifest, tensors, golden = nothing)
 
-Check a v3 piano model (manifest with its `[tensors]` table, model tensors, optional golden
+Check a v4 piano model (manifest with its `[tensors]` table, model tensors, optional golden
 tensors) against the format; throws `ArgumentError` on the first violation.
 """
 function validate_piano(manifest, tensors, golden = nothing)
@@ -233,7 +257,7 @@ end
 """
     write_piano_model(dir; tensors, manifest, golden = nothing)
 
-Validate and write a v3 piano model directory. `manifest` is without `[tensors]`
+Validate and write a v4 piano model directory. `manifest` is without `[tensors]`
 (generated); `golden` holds `events.sample` (U32, 0-based), `events.kind` (U8: 1 note-on,
 2 note-off, 3 pedal down, 4 pedal up), `events.key` (U8, MIDI; 0 for pedal events),
 `events.velocity` (F32) and `output` [N, C] (F32). Nothing is written if a check fails.
@@ -249,7 +273,7 @@ end
 """
     validate_piano_model(dir) -> (; tensors, manifest, golden)
 
-Read a model directory and validate it as a v3 piano model (also that the manifest's
+Read a model directory and validate it as a v4 piano model (also that the manifest's
 `[tensors]` table equals the file's header); throws `ArgumentError` if it fails.
 """
 function validate_piano_model(dir::AbstractString)

@@ -31,6 +31,7 @@ fn partial(frequency: f64) -> PianoEngine {
             gain: [1.0, 0.0, 0.0, -1.0],
         }],
         excite_db: vec![0.0],
+        tilt_db_per_velocity: vec![0.0],
         contact_s: vec![0.005],
     };
     let mut engine = PianoEngine::from_model(PianoModel {
@@ -254,9 +255,9 @@ fn segmented_host_block_keeps_the_same_coefficients_until_the_next_block() {
 #[test]
 fn worker_applies_the_last_request_and_coalesces_a_burst() {
     let mut engine = PianoEngine::new(
-        &PianoModelV3::load(
+        &PianoModelV4::load(
             &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../models/piano/salamander-c5/2026-12-03"),
+                .join("../../models/piano/salamander-c5/2026-12-04"),
         )
         .unwrap(),
     )
@@ -322,4 +323,80 @@ fn concurrent_requests_render_finitely_and_worker_frees_every_set_on_shutdown() 
     assert!(built > 10, "{built} builds");
     assert_eq!(built, stats.freed.load(Ordering::Relaxed));
     assert_eq!(stats.freed_elsewhere.load(Ordering::Relaxed), 0);
+}
+
+/// A key with four partials, two layers (40 and 100) and a tilt per mode, as `PianoModel::new`
+/// derives it from a v4 manifest.
+fn tilted(tilt: [f32; 4]) -> PianoEngine {
+    let mut keys = vec![KeyModel::default(); KEYS];
+    keys[39] = KeyModel {
+        has_damper: true,
+        modes: (1..=4)
+            .map(|p| Mode {
+                freq: C4 * f64::from(p),
+                decay: DECAY,
+                damped: DECAY * 2.0,
+                gain: [1.0, 0.0, 1.0, 0.0],
+            })
+            .collect(),
+        // layer 40: −10, −14, −18, −22 dB; layer 100: 0, −2, −4, −6 dB
+        excite_db: vec![-10.0, -14.0, -18.0, -22.0, 0.0, -2.0, -4.0, -6.0],
+        tilt_db_per_velocity: tilt.to_vec(),
+        contact_s: vec![0.002, 0.001],
+    };
+    let mut engine = PianoEngine::from_model(PianoModel {
+        keys,
+        layers: vec![40.0, 100.0],
+        below_first_db_per_velocity: 0.36,
+        log10_b: None,
+    });
+    engine.prepare(RATE, 512);
+    engine
+}
+
+/// Format v4 (T-035; review: per-mode note-on test): what a note-on adds to each mode's pending
+/// state is `10^(E/20)` with `E = E1 + d·(r + tilt)` below the first layer (`d = vel − 40`), the
+/// layers' interpolation between them, and nothing of the tilt from the first layer up.
+#[test]
+fn note_on_excites_each_mode_with_the_tilted_law() {
+    let tilt = [-0.05, 0.1, 0.2, 0.3];
+    let first = [-10.0, -14.0, -18.0, -22.0];
+    let last = [0.0, -2.0, -4.0, -6.0];
+    for vel in [0.0, 5.5, 13.5, 30.5, 39.9, 40.0, 70.0, 100.0, 127.0] {
+        let mut engine = tilted(tilt);
+        engine.note_on(39, vel);
+        let start = engine.set.spans[39].start;
+        for i in 0..4 {
+            let want = if vel <= 40.0 {
+                first[i] + (vel - 40.0) * (0.36 + f64::from(tilt[i]))
+            } else if vel >= 100.0 {
+                last[i]
+            } else {
+                let w = (vel - 40.0) / 60.0;
+                (1.0 - w) * first[i] + w * last[i]
+            };
+            let got = f64::from(engine.state.ur[start + i]);
+            let want = 10f64.powf(want / 20.0);
+            assert!(
+                (got / want - 1.0).abs() < 1e-6,
+                "vel {vel}, partial {}: {got} vs {want}",
+                i + 1
+            );
+        }
+    }
+}
+
+/// Review (Codex, 2026-12-04): a tilt too large for `f32` must not turn notes at or above the
+/// first layer into NaN (0 · ∞); there the tilt is not applied at all.
+#[test]
+fn an_infinite_tilt_leaves_notes_from_the_first_layer_up_finite() {
+    for vel in [40.0, 70.0, 127.0] {
+        let mut engine = tilted([f32::INFINITY; 4]);
+        engine.note_on(39, vel);
+        let start = engine.set.spans[39].start;
+        assert!(
+            (0..4).all(|i| engine.state.ur[start + i].is_finite()),
+            "vel {vel}"
+        );
+    }
 }

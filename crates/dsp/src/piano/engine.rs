@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use instruments_model_format::piano::{KEYS, PianoModelV3};
+use instruments_model_format::piano::{KEYS, PianoModelV4};
 
 use super::coeffs::{CoeffSet, Settings};
 use super::contact;
@@ -86,7 +86,7 @@ impl Drop for PianoEngine {
 
 impl PianoEngine {
     /// Copies the model into the engine's layout and prepares it for 48 kHz. Allocates.
-    pub fn new(model: &PianoModelV3) -> Result<Self, ModelError> {
+    pub fn new(model: &PianoModelV4) -> Result<Self, ModelError> {
         Ok(Self::from_model(PianoModel::new(model)?))
     }
 
@@ -229,11 +229,11 @@ impl PianoEngine {
     }
 
     fn key_index(key: u8) -> Option<usize> {
-        PianoModelV3::key_index(key)
+        PianoModelV4::key_index(key)
     }
 
     fn note_on(&mut self, k: usize, midi_velocity: f64) {
-        let (j, w, offset) = self.model.velocity_weights(midi_velocity);
+        let (j, w, below) = self.model.velocity_weights(midi_velocity);
         let set = &self.set;
         let total = set.bank.len();
         let start = set.spans[k].start;
@@ -245,9 +245,13 @@ impl PianoEngine {
             let e = if w > 0.0 {
                 let hi = f64::from(set.excite_db[(j + 1) * total + b]);
                 (1.0 - w) * lo + w * hi
+            } else if below < 0.0 {
+                // below the first layer only: there `w = 0`; above it the tilt is not touched, so
+                // an extreme table value cannot reach those notes (0 · ∞)
+                lo + below * f64::from(set.below_db[b])
             } else {
                 lo
-            } + offset;
+            };
             // the strike goes to the pending state; a re-strike adds to what is still pending
             // (it follows the new contact) and the mode keeps what it holds
             self.state.ur[b] += 10f64.powf(e / 20.0) as f32;

@@ -171,4 +171,50 @@ header(fmt, ntrk, div) = vcat(Vector{UInt8}("MThd"), UInt8[0, 0, 0, 6, 0, fmt, 0
         @test f2.per_decade ≈ 20
         @test f2.rms_decade < 1e-12
     end
+
+    # T-035 (written from its page): the pivot that keeps T-050's band level (D3), and the
+    # tilt's slope as a curve over the keys (D1 b).
+    @testset "tilt_pivot: band level unchanged (D3)" begin
+        level(P) = 10log10(sum(P))
+        tilted(P, t, c) = [P[n] * 10^(t * (log2(n) - c) / 10) for n in eachindex(P)]
+        # one spectrum, one tilt: the pivot makes the level exactly unchanged
+        P = [1.0, 0.5, 0.3, 0.1, 0.05, 0.02]
+        c = tilt_pivot([P], [-6.0])
+        @test level(tilted(P, -6.0, c)) ≈ level(P) atol = 1e-9
+        @test 0 < c < log2(6)
+        # only the fundamental: the pivot is at partial 1
+        @test tilt_pivot([[1.0, 0.0, 0.0]], [-3.0]) ≈ 0 atol = 1e-12
+        # several spectra and tilts: least squares, so moving c either way does worse
+        Ps = [P, [0.2, 1.0, 0.8, 0.4, 0.1, 0.1], [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]]
+        ts = [-6.0, -2.0, -4.5]
+        c = tilt_pivot(Ps, ts)
+        loss(c) = sum(abs2, level(tilted(P, t, c)) - level(P) for (P, t) in zip(Ps, ts))
+        @test loss(c) < loss(c + 0.01)
+        @test loss(c) < loss(c - 0.01)
+        @test_throws ArgumentError tilt_pivot([P], [0.0])
+    end
+
+    @testset "fit_tilt_curve: piecewise-linear slope over the keys, held outside, not negative" begin
+        knots = [36.0, 48.0, 66.0, 78.0, 90.0]
+        truth = [0.12, 0.25, 0.30, 0.15, 0.0]
+        sk(k) = curve_value(knots, truth, k)
+        @test sk(30) == 0.12 && sk(100) == 0.0
+        @test sk(57) ≈ 0.275
+        first = 40.0
+        ks = repeat(36:3:93, inner = 3)
+        vel = repeat([13.5, 30.5, 35.5], length(36:3:93))
+        tilt = [sk(k) * (v - first) for (k, v) in zip(ks, vel)]
+        f = fit_tilt_curve(ks, vel, tilt, first, knots)
+        @test f.values ≈ truth atol = 1e-9
+        @test f.rms < 1e-9
+        # a knot the data push below zero is held at zero (darker when softer, never brighter)
+        tilt2 = [(k >= 84 ? -0.1 : sk(k)) * (v - first) for (k, v) in zip(ks, vel)]
+        f2 = fit_tilt_curve(ks, vel, tilt2, first, knots)
+        @test all(>=(0), f2.values)
+        @test f2.values[end] == 0.0
+        # review (Codex): a knot held at zero early must be able to come back (exact constrained optimum)
+        f3 = fit_tilt_curve([36, 42, 48, 54, 60], fill(39.0, 5), [1, -0.5, -2, -0.995, 0.01], 40.0, [36.0, 48.0, 60.0])
+        @test f3.values ≈ [0, 1.8275862068965518, 0.024482758620689655] atol = 1e-9
+        @test_throws ArgumentError fit_tilt_curve(ks, vel, tilt, first, [36.0, 36.0])
+    end
 end

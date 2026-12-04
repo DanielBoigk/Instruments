@@ -1,0 +1,11 @@
+# T-035 (D1 b, D3): the spectral tilt below the model's first layer, fitted on Salamander v1–v3 (CC BY 4.0)
+# tilt (dB per octave of partial number) = s(key) (vel − first layer); s linear between the knots (MIDI), held outside
+below_first_layer_tilt_knots = [36.0, 48.0, 66.0, 78.0, 90.0]
+below_first_layer_tilt_db_per_octave_per_velocity = [0.1153, 0.3227, 0.2977, 0.1172, 0.0]
+below_first_layer_tilt_pivot_octaves = 0.244
+rms_db_per_octave = 2.316
+keyboard_wide_fits_24 = 0.2211
+keyboard_wide_audio_12 = 0.1741
+keyboard_wide_fits_12 = 0.2076
+band_level_change_rms_db = 0.905
+partials = 12

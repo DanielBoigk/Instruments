@@ -1,8 +1,8 @@
-//! The engine's own copy of a v3 model: per key, the list of its modes with everything the
+//! The engine's own copy of a v4 model: per key, the list of its modes with everything the
 //! engine needs, independent of the sample rate. Built off the audio thread from
-//! `instruments_model_format::piano::PianoModelV3` (T-015), which has already validated it.
+//! `instruments_model_format::piano::PianoModelV4` (T-015), which has already validated it.
 
-use instruments_model_format::piano::{Curve, FIRST_MIDI, KEYS, PianoModelV3};
+use instruments_model_format::piano::{Curve, FIRST_MIDI, KEYS, PianoModelV4};
 
 /// Why a model cannot be played by this engine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +48,9 @@ pub struct KeyModel {
     pub modes: Vec<Mode>,
     /// Excitation in dB, `[layer][mode]` flattened: `excite_db[v * modes.len() + i]`.
     pub excite_db: Vec<f32>,
+    /// Per mode, the tilt below the first layer in dB per velocity step (format v4, T-035):
+    /// `s(key) · (log2 p − pivot)` for the mode's partial number `p`. Empty means none.
+    pub tilt_db_per_velocity: Vec<f32>,
     /// Hammer contact time (s) per layer (T-042).
     pub contact_s: Vec<f64>,
 }
@@ -66,8 +69,8 @@ pub struct PianoModel {
 }
 
 impl PianoModel {
-    /// Copies a validated v3 model into the engine's layout. Allocates.
-    pub fn new(m: &PianoModelV3) -> Result<Self, ModelError> {
+    /// Copies a validated v4 model into the engine's layout. Allocates.
+    pub fn new(m: &PianoModelV4) -> Result<Self, ModelError> {
         let man = m.manifest();
         let (s_n, q_n, v_n, c_n) = (
             man.max_strings,
@@ -102,10 +105,17 @@ impl PianoModel {
                     .flat_map(|v| index.iter().map(move |&(s, q, n)| (v, s, q, n)))
                     .map(|(v, s, q, n)| m.excite_db().at(&[v, k, s, q, n]))
                     .collect();
+                let slope = man.excitation.tilt_at(f64::from(FIRST_MIDI) + k as f64);
+                let pivot = man.excitation.below_first_layer_tilt_pivot_octaves;
+                let tilt_db_per_velocity = index
+                    .iter()
+                    .map(|&(_, _, n)| (slope * (((n + 1) as f64).log2() - pivot)) as f32)
+                    .collect();
                 KeyModel {
                     has_damper: m.has_damper().at(&[k]) == 1,
                     modes,
                     excite_db,
+                    tilt_db_per_velocity,
                     contact_s: (0..v_n)
                         .map(|v| f64::from(m.contact_s().at(&[v, k])))
                         .collect(),
@@ -128,17 +138,15 @@ impl PianoModel {
     }
 
     /// Where MIDI velocity `vel` falls between the layers: `(lower layer, weight of the upper
-    /// layer, dB offset)`, so that `E = (1 − w)·E[j] + w·E[j+1] + offset` (format v3,
-    /// *Excitation*; the Julia reference's `excitation_db`). `j + 1` is only read when `w > 0`.
+    /// layer, velocity steps below the first layer)`, so that a mode's excitation is
+    /// `E = (1 − w)·E[j] + w·E[j+1] + d·(below_first_db_per_velocity + tilt)` with `d ≤ 0`
+    /// (formats v3 and v4, *Excitation*; the Julia reference's `excitation_db`). `j + 1` is only
+    /// read when `w > 0`; `d` is 0 from the first layer up.
     pub fn velocity_weights(&self, vel: f64) -> (usize, f64, f64) {
         let l = &self.layers;
         let last = l.len() - 1;
         if vel <= l[0] {
-            (
-                0,
-                0.0,
-                self.below_first_db_per_velocity * (vel.max(0.0) - l[0]),
-            )
+            (0, 0.0, vel.max(0.0) - l[0])
         } else if vel >= l[last] {
             (last, 0.0, 0.0)
         } else {
@@ -190,23 +198,61 @@ mod tests {
         }
     }
 
-    /// Format v3 (T-050 D1): below the first layer the level falls linearly in velocity,
-    /// `slope · (vel − first)` dB, from the first layer's excitation; as Julia's `excitation_db`.
+    /// Below the first layer: lower layer 0 and `d = vel − first` (≤ 0, clamped at velocity
+    /// 0); between the layers the upper layer's weight; above the last layer that layer alone.
     #[test]
     fn velocity_weights_below_between_and_above_the_layers() {
         let m = layered(0.36);
         for vel in [0.0, 1.0, 13.5, 20.0, 39.9, 40.0] {
-            let (j, w, db) = m.velocity_weights(vel);
+            let (j, w, d) = m.velocity_weights(vel);
             assert_eq!((j, w), (0, 0.0), "vel {vel}");
-            assert!((db - 0.36 * (vel - 40.0)).abs() < 1e-12, "vel {vel}: {db}");
+            assert!((d - (vel - 40.0)).abs() < 1e-12, "vel {vel}: {d}");
         }
-        assert!((m.velocity_weights(-5.0).2 - m.velocity_weights(0.0).2).abs() < 1e-12);
-        let (j, w, db) = m.velocity_weights(76.5);
-        assert_eq!((j, db), (1, 0.0));
+        assert_eq!(m.velocity_weights(-5.0).2, m.velocity_weights(0.0).2);
+        let (j, w, d) = m.velocity_weights(76.5);
+        assert_eq!((j, d), (1, 0.0));
         assert!((w - 0.5).abs() < 1e-12);
         for vel in [124.0, 127.0] {
             assert_eq!(m.velocity_weights(vel), (3, 0.0, 0.0));
         }
-        assert_eq!(layered(0.0).velocity_weights(10.0).2, 0.0);
+    }
+
+    /// Format v4 (T-035 D1 b, D3), written from the page: each mode's tilt below the first
+    /// layer is `s(key) · (log2 p − 0.244)` dB per velocity step, `s` 0.115, 0.323, 0.298, 0.117,
+    /// 0 at MIDI 36, 48, 66, 78, 90, linear between and held outside.
+    #[test]
+    fn committed_model_tilts_each_mode_by_its_partial_number() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../models/piano/salamander-c5/2026-12-04");
+        let file = PianoModelV4::load(&dir).unwrap();
+        let m = PianoModel::new(&file).unwrap();
+        // (MIDI key, s)
+        for (midi, slope) in [
+            (21, 0.115),
+            (36, 0.115),
+            (42, 0.219),
+            (57, 0.3105),
+            (72, 0.2075),
+            (84, 0.0585),
+            (90, 0.0),
+            (108, 0.0),
+        ] {
+            let k = usize::from(midi - FIRST_MIDI);
+            let key = &m.keys[k];
+            assert_eq!(key.tilt_db_per_velocity.len(), key.modes.len());
+            // modes run (string, polarisation, partial); partial numbers restart per string
+            let mut p = 0usize;
+            let mut last = f64::NEG_INFINITY;
+            for (i, mode) in key.modes.iter().enumerate() {
+                p = if mode.freq < last { 1 } else { p + 1 };
+                last = mode.freq;
+                let want = slope * ((p as f64).log2() - 0.244);
+                let got = f64::from(key.tilt_db_per_velocity[i]);
+                assert!(
+                    (got - want).abs() < 1e-5,
+                    "MIDI {midi} mode {i} (p {p}): {got} vs {want}"
+                );
+            }
+        }
     }
 }

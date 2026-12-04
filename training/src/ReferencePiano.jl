@@ -51,6 +51,12 @@ const NKEYS = 88
 const NCOMP = 3
 const DAMPED_T60 = 0.3                       # T-007 H5 placeholder (s), without a fitted law
 const BELOW_FIRST_DB_PER_VELOCITY = 0.36     # T-050 D1: E(first) + 0.36 (vel − first) below the first layer; the fit on Salamander v1–v3 gives 0.3598 (t050_below_first.toml), rounded; was H3's guessed 40 dB/decade
+# T-035 D1 (b), D3: below the first layer also a tilt of s(key) (vel − first) dB per octave of partial
+# number about partial 2^c; s linear in the key between the knots, held outside. Fitted on Salamander
+# v1–v3 (component fits and audio, t035_tilt.toml), rounded.
+const BELOW_FIRST_TILT_KNOTS = [36.0, 48.0, 66.0, 78.0, 90.0]
+const BELOW_FIRST_TILT_DB_PER_OCTAVE_PER_VELOCITY = [0.115, 0.323, 0.298, 0.117, 0.0]
+const BELOW_FIRST_TILT_PIVOT_OCTAVES = 0.244
 const COMPONENTS = ["prompt", "slow", "slow_partner"]
 const FIRST_UNDAMPED = 90                    # F#6: Yamaha C5, no dampers from here up
 const DB_FLOOR = -200.0
@@ -348,20 +354,38 @@ end
     excitation_db(T, key, vel) -> [S, P]
 
 `E` in dB of every mode of MIDI `key` struck at MIDI velocity `vel` (H3): linear in dB between
-the layers, held above the loudest, ``+ 0.36 (v - v_1)`` below the quietest (T-050 D1).
+the layers, held above the loudest, ``+ 0.36 (v - v_1)`` below the quietest (T-050 D1), and
+there also ``+ s(k) (v - v_1)(\\log_2 p - c)`` for partial ``p`` (T-035: darker when softer).
 """
 function excitation_db(T::PianoTables, key, vel)
     i = key - FIRST_KEY + 1
     E = T.excite_db
     lv = T.layer_vel
     if vel <= lv[1]
-        return E[1, i, :, :] .+ BELOW_FIRST_DB_PER_VELOCITY * (max(vel, 0.0) - lv[1])
+        d = max(vel, 0.0) - lv[1]
+        oct = log2.(1:size(E, 4))' .- BELOW_FIRST_TILT_PIVOT_OCTAVES
+        return E[1, i, :, :] .+ BELOW_FIRST_DB_PER_VELOCITY * d .+ (below_first_tilt(key) * d) .* oct
     elseif vel >= lv[end]
         return E[end, i, :, :]
     end
     j = findlast(<=(vel), lv)
     w = (vel - lv[j]) / (lv[j+1] - lv[j])
     return (1 - w) .* E[j, i, :, :] .+ w .* E[j+1, i, :, :]
+end
+
+"""
+    below_first_tilt(key) -> s
+
+T-035: the tilt's slope below the first layer (dB per octave of partial number per velocity step)
+at MIDI `key`: linear between `BELOW_FIRST_TILT_KNOTS`, held outside (the model file's curve rule).
+"""
+function below_first_tilt(key)
+    kn, v = BELOW_FIRST_TILT_KNOTS, BELOW_FIRST_TILT_DB_PER_OCTAVE_PER_VELOCITY
+    key <= kn[1] && return v[1]
+    key >= kn[end] && return v[end]
+    j = findlast(<=(key), kn)
+    w = (key - kn[j]) / (kn[j+1] - kn[j])
+    return (1 - w) * v[j] + w * v[j+1]
 end
 
 """
@@ -626,20 +650,23 @@ end
 """
     piano_manifest(T; name, model_version, channel_names, license, sources, fit, golden = nothing)
 
-The manifest of a v3 piano model file (T-015, `InstrumentsTraining.PianoModelFile`) for the
+The manifest of a v4 piano model file (T-015, `InstrumentsTraining.PianoModelFile`) for the
 tables `T`; `golden` is the `[golden]` table when a golden file is written.
 """
 function piano_manifest(T::PianoTables; name, model_version, channel_names, license, sources, fit,
         golden = nothing, damper = Dict("placeholder" => true, "damped_t60_s" => DAMPED_T60))
     m = Dict{String,Any}(
-        "format" => "piano-modal", "format_version" => 3, "model" => "measured-modal",
+        "format" => "piano-modal", "format_version" => 4, "model" => "measured-modal",
         "name" => name, "model_version" => model_version, "units" => "SI",
         "reference_rate_hz" => round(Int, T.fs_ref),
         "keys" => Dict("first_midi" => FIRST_KEY, "count" => NKEYS),
         "max_strings" => NCOMP, "polarisations" => 1, "max_partials" => pmax(T),
         "velocity_layers" => length(T.layer_vel),
         "channels" => nchannels(T), "channel_names" => channel_names, "components" => COMPONENTS,
-        "excitation" => Dict("kind" => "hann_contact", "below_first_layer_db_per_velocity" => BELOW_FIRST_DB_PER_VELOCITY),
+        "excitation" => Dict("kind" => "hann_contact", "below_first_layer_db_per_velocity" => BELOW_FIRST_DB_PER_VELOCITY,
+                             "below_first_layer_tilt_knots" => copy(BELOW_FIRST_TILT_KNOTS),
+                             "below_first_layer_tilt_db_per_octave_per_velocity" => copy(BELOW_FIRST_TILT_DB_PER_OCTAVE_PER_VELOCITY),
+                             "below_first_layer_tilt_pivot_octaves" => BELOW_FIRST_TILT_PIVOT_OCTAVES),
         "output" => Dict("kind" => "re_complex_gain"),
         "damper" => damper,
         "license" => license, "sources" => sources, "fit" => fit)
@@ -680,6 +707,8 @@ function golden_events(fs = 48000)
         Event(s(1.40) + 30, OFF, 50),           # … released in contact, pedal up: damps at once
         Event(s(1.50), PEDAL_DOWN),
         Event(s(1.60), OFF, 33),                # held by the pedal
+        Event(s(1.70), ON, 57, 15.0),           # T-035: A3 very soft, darker below the quietest layer
+        Event(s(1.75), ON, 28, 8.0),            # T-035: E1 very soft, below the tilt curve's first knot
         Event(s(1.80), PEDAL_UP),               # A1 damps
     ]
 end

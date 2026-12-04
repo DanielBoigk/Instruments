@@ -7,6 +7,6 @@ Erich Elsen, Jesse Engel and Douglas Eck, "Enabling Factorized Piano Music Model
 with the MAESTRO Dataset", ICLR 2019. https://magenta.tensorflow.org/datasets/maestro
 
 The model levels it is compared with come from the Salamander Grand Piano V3 by Alexander Holm
-(CC BY 3.0), through the project's reference model `salamander-c5/2026-12-03`.
+(CC BY 3.0), through the project's reference model `salamander-c5/2026-12-04`.
 
 Fitted by `training/scripts/t048_velocity.jl` (tasks T-048 and T-050).

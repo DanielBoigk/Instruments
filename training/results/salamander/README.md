@@ -238,3 +238,33 @@ fitted through v4 on v1–v3 (velocities 13.5, 30.5, 35.5, the middles of their 
 `below_first_layer_db_per_velocity` (the law of model format v3; 0.36 dB per step, RMS 1.94 dB) and,
 for comparison, per decade (20.5 dB, RMS 2.28 dB; the guessed 40 dB/decade it replaces: RMS 5.95 dB).
 `t050_plot.py` draws `t050_layers.png`.
+
+## T-035 — the spectral tilt of the 16 layers and the hammer (t035_tilt.csv, t035_tilt.toml, t035_check.csv, t035_hammer.csv)
+
+`t035_tilt.jl measure` (needs the samples, ~10 s with `-t 8`) writes `t035_tilt.csv`: per sampled key
+C2–C7 and layer, the tilt of the per-partial level difference to layer v4, a Huber line in $\log_2 n$
+over $n \le 12$ (dB per octave of partial number), from two sources: `fits` (T-006's component fits in
+`partials.csv`, level at the onset = sum of the components' amplitudes, mean of the two mics; also with
+$n \le 24$ as a check of the law's shape) and `audio` (band power of harmonic $n$ 10–110 ms after the
+onset, both channels averaged, harmonics below 8 kHz; a band within 10 dB of the floor next to it,
+halfway to its neighbours, is left out). Columns: `note`, `key`, `layer`, `source`, `nmax`,
+`tilt_db_per_octave`, `scale_db` (robust residual scale), `partials` (used, summed over mics).
+
+`t035_tilt.jl fit` prints the tables and writes `t035_tilt.toml`: the model's law below its first layer
+(D1 b): the slope $s(k)$ at the knots (MIDI 36, 48, 66, 78, 90; linear between, held outside, never
+negative), fitted on both sources' v1–v3 together, and the pivot $c$ (D3) that keeps the level summed over
+harmonics 1–6 (T-048's feature) unchanged in the least-squares sense over keys 36–96 and velocities
+1–40; also the keyboard-wide slopes per source for comparison. It reads `data/t048/model.csv`.
+
+`t035_tilt.jl check` renders every sampled key at v1–v4's velocities with the reference model and writes
+`t035_check.csv` (`recording_tilt`, `model_tilt` against v4, over the bands the recording keeps), and
+renders C4 and C6 at the velocities of v1, v2, v4 into `data/t035/` beside copies of Salamander's v1, v2, v4.
+
+`t035_tilt.jl hammer` writes `t035_hammer.csv` (D2, analysis only): per key the felt fit (`tau4_ms`, the
+Gaussian pulse's width at v4; `q`, `felt_p` = $(1+q)/(1-q)$; `rms_felt_db` against `rms_free_tilt_db`, a
+free line per layer; `at_grid_edge` when $p$ or $\tau$ sits at the search grid's bound, i.e. not
+determined) and the strike position (`strike_beta` = $x_0/L$ from comb notches in the component fits'
+onset levels, median over v8–v16 and both mics; `rms_comb_db` against `rms_nocomb_db`; keys with at
+least 16 partials).
+
+`t035_plot.py` draws `t035_tilt.png`.

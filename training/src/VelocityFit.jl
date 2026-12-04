@@ -14,6 +14,8 @@ T-048: the *Velocity curve* calibrated on MAESTRO (decisions D1–D3 on the T-04
 5. T-050: [`shape_velocity`](@ref) with the *Hardest touch* ``H``, [`fit_curve`](@ref) fitting
    ``\\gamma`` and ``H`` together, and [`fit_below_first`](@ref), the model's law below its
    first layer fitted on Salamander's soft layers.
+6. T-035: [`tilt_pivot`](@ref), the pivot of the tilt below the first layer that keeps T-050's band level,
+   and [`fit_tilt_curve`](@ref), the tilt's slope per velocity step as a curve over the keys.
 """
 module VelocityFit
 
@@ -21,7 +23,7 @@ using FFTW: rfft
 using LinearAlgebra: qr, ColumnNorm
 
 export Note, read_smf, isolated, sounding_until, band_power, fit_gamma, curve_c, curve_gamma,
-       shape_velocity, fit_curve, fit_below_first
+       shape_velocity, fit_curve, fit_below_first, tilt_pivot, fit_tilt_curve, curve_value
 
 # ------------------------------------------------------------------------------- MIDI
 
@@ -351,6 +353,68 @@ function fit_below_first(vel, rel, first)
     r = sum(b .* rel) / sum(abs2, b)
     rms(e) = sqrt(sum(abs2, e) / length(e))
     return (per_decade = s, per_velocity = r, rms_decade = rms(rel .- s .* a), rms_velocity = rms(rel .- r .* b))
+end
+
+"""
+    tilt_pivot(P, t) -> c
+
+T-035 D3: the pivot ``c`` (octaves of partial number) of a tilt ``t`` dB per octave, applied as
+``P_n 10^{t (\\log_2 n - c)/10}`` to band powers `P[i][n]` (partial ``n``), that keeps the total
+band level unchanged in the least-squares sense over the spectra `P[i]` and their tilts `t[i]`.
+The level change is ``A_i - t_i c`` with ``A_i = 10 \\log_{10}(\\sum_n P_n 10^{t_i \\log_2 n/10} / \\sum_n P_n)``,
+so ``c = \\sum A_i t_i / \\sum t_i^2``.
+"""
+function tilt_pivot(P, t)
+    length(P) == length(t) || throw(ArgumentError("P and t differ in length"))
+    any(!iszero, t) || throw(ArgumentError("all tilts are zero: the pivot is undetermined"))
+    A = [10log10(sum(p[n] * 10^(ti * log2(n) / 10) for n in eachindex(p)) / sum(p)) for (p, ti) in zip(P, t)]
+    return sum(A .* t) / sum(abs2, t)
+end
+
+"""
+    curve_value(knots, values, x)
+
+A curve through `(knots, values)`: linear between the knots, held outside them (the model
+file's curve rule).
+"""
+function curve_value(knots, values, x)
+    x <= knots[1] && return float(values[1])
+    x >= knots[end] && return float(values[end])
+    j = findlast(<=(x), knots)
+    w = (x - knots[j]) / (knots[j+1] - knots[j])
+    return (1 - w) * values[j] + w * values[j+1]
+end
+
+"""
+    fit_tilt_curve(keys, vel, tilt, first, knots) -> (; knots, values, rms)
+
+T-035 D1 (b): the slope ``s(k)`` (dB per octave of partial number per velocity step) of the
+tilt below the first layer, ``\\mathrm{tilt} = s(k)\\,(v - v_1)``, as a curve over the MIDI keys
+with values at `knots` ([`curve_value`](@ref)), least squares over the points `(keys, vel,
+tilt)`, constrained to values ≥ 0 (a softer note never gets brighter): the exact constrained
+optimum, from every subset of knots left free.
+"""
+function fit_tilt_curve(keys, vel, tilt, first, knots)
+    all(diff(knots) .> 0) || throw(ArgumentError("knots must be strictly increasing"))
+    m = length(knots)
+    hat(j, k) = curve_value(knots, [i == j ? 1.0 : 0.0 for i in 1:m], k)
+    X = [hat(j, k) * (v - first) for (k, v) in zip(keys, vel), j in 1:m]
+    # exact non-negative least squares: every subset of free knots (2^m, m is a handful), the best
+    # unconstrained fit on a subset that comes out non-negative (the others held at zero)
+    m <= 16 || throw(ArgumentError("at most 16 knots"))
+    values = zeros(m)
+    best = sum(abs2, tilt)
+    for mask in 1:(2^m - 1)
+        free = [((mask >> (j - 1)) & 1) == 1 for j in 1:m]
+        v = zeros(m)
+        v[free] = X[:, free] \ tilt
+        all(>=(-1e-12), v) || continue
+        v .= max.(v, 0.0)
+        e = sum(abs2, tilt .- X * v)
+        e < best - 1e-12 && (best = e; values = v)
+    end
+    r = tilt .- X * values
+    return (knots = collect(float.(knots)), values, rms = sqrt(sum(abs2, r) / length(r)))
 end
 
 end # module

@@ -22,7 +22,7 @@ using SHA: sha256
 
 const OUT7 = joinpath(ROOT, "data", "t007")
 const PARTIALS38 = joinpath(T006, "t038_partials.csv")
-const MODEL_VERSION = "2026-12-03"              # format v3: T-050 level below the first layer (2026-12-02: T-042 contact, T-039 dampers)
+const MODEL_VERSION = "2026-12-04"              # format v4: T-035 tilt below the first layer (2026-12-03: T-050 level below it; 2026-12-02: T-042 contact, T-039 dampers)
 const MODEL_DIR = joinpath(ROOT, "models", "piano", "salamander-c5", MODEL_VERSION)
 const LAYER_VEL = [40.0, 60.5, 92.5, 124.0]        # H3: middle of each layer's MIDI range (SFZ)
 const FS = 48000

@@ -69,6 +69,9 @@ pub struct CoeffSet {
     pub modes: Vec<usize>,
     /// Excitation in dB, `[layer][bank mode]`: `excite_db[v * bank.len() + i]`.
     pub excite_db: Vec<f32>,
+    /// Per mode, dB per velocity step below the first layer: the level slope plus the mode's
+    /// tilt (format v4, T-035), so that there `E = E[0] + d · below_db` with `d ≤ 0`.
+    pub below_db: Vec<f32>,
     /// Per mode, the larger of its two output gains' magnitudes (for the activity bound).
     pub gain_abs: Vec<f32>,
     /// Modes retained by the layout but muted by the current tuning.
@@ -86,6 +89,7 @@ impl Clone for CoeffSet {
             spans: self.spans.clone(),
             modes: self.modes.clone(),
             excite_db: self.excite_db.clone(),
+            below_db: self.below_db.clone(),
             gain_abs: self.gain_abs.clone(),
             muted: self.muted.clone(),
             #[cfg(test)]
@@ -127,6 +131,7 @@ impl CoeffSet {
         let layers = model.layers.len();
         let mut bank = Bank::zeros(total);
         let mut excite_db = vec![0.0; layers * total];
+        let mut below_db = vec![0.0; total];
         let mut gain_abs = vec![0.0; total];
         let mut muted = vec![false; total];
         for (k, ((key, kk), sp)) in model.keys.iter().zip(&kept).zip(&spans).enumerate() {
@@ -162,6 +167,11 @@ impl CoeffSet {
                 for v in 0..layers {
                     excite_db[v * total + b] = key.excite_db[v * n + i];
                 }
+                let tilt = key
+                    .tilt_db_per_velocity
+                    .get(i)
+                    .map_or(0.0, |&t| f64::from(t));
+                below_db[b] = (model.below_first_db_per_velocity + tilt) as f32;
             }
         }
         Self {
@@ -169,6 +179,7 @@ impl CoeffSet {
             spans,
             modes: kept.iter().map(Vec::len).collect(),
             excite_db,
+            below_db,
             gain_abs,
             muted,
             #[cfg(test)]

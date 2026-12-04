@@ -1,11 +1,11 @@
-//! T-015, T-042: the v2 piano model file. A small valid model built in memory loads; every validation
+//! T-015, T-042, T-050, T-035: the v4 piano model file. A small valid model built in memory loads; every validation
 //! rule refuses one broken fixture with `Error::Invalid` (or `Error::Manifest` for schema
 //! errors); the committed `salamander-c5` model and its golden vectors load.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use instruments_model_format::piano::{EventKind, PianoGolden, PianoModelV3};
+use instruments_model_format::piano::{EventKind, PianoGolden, PianoModelV4};
 use instruments_model_format::{Error, Result};
 use safetensors::Dtype;
 use safetensors::tensor::TensorView;
@@ -67,7 +67,7 @@ struct Fixture {
 
 const MANIFEST: &str = r#"
 format = "piano-modal"
-format_version = 3
+format_version = 4
 model = "measured-modal"
 name = "small"
 model_version = "2026-12-01"
@@ -87,6 +87,9 @@ count = 88
 [excitation]
 kind = "hann_contact"
 below_first_layer_db_per_velocity = 0.36
+below_first_layer_tilt_knots = [36.0, 60.0, 90.0]
+below_first_layer_tilt_db_per_octave_per_velocity = [0.1, 0.3, 0.0]
+below_first_layer_tilt_pivot_octaves = 0.25
 [output]
 kind = "re_complex_gain"
 [damper]
@@ -208,8 +211,8 @@ impl Fixture {
         toml::to_string(&m).unwrap()
     }
 
-    fn model(&self) -> Result<PianoModelV3> {
-        PianoModelV3::from_bytes(&self.manifest_text(), &serialize(&self.model))
+    fn model(&self) -> Result<PianoModelV4> {
+        PianoModelV4::from_bytes(&self.manifest_text(), &serialize(&self.model))
     }
 
     fn golden(&self) -> Result<PianoGolden> {
@@ -250,8 +253,26 @@ fn small_model_loads() {
     assert_eq!(m.contact_s().shape(), &[V, K]);
     assert_eq!(m.contact_s().at(&[1, 0]), 0.004);
     assert_eq!(m.curves()["cents_et"].knots.len(), K);
-    assert_eq!(PianoModelV3::key_index(21), Some(0));
-    assert_eq!(PianoModelV3::key_index(109), None);
+    // T-035: the tilt's slope, linear between the knots and held outside them
+    let e = &m.manifest().excitation;
+    assert_eq!(e.below_first_layer_tilt_pivot_octaves, 0.25);
+    for (midi, s) in [
+        (21.0, 0.1),
+        (36.0, 0.1),
+        (48.0, 0.2),
+        (60.0, 0.3),
+        (75.0, 0.15),
+        (90.0, 0.0),
+        (108.0, 0.0),
+    ] {
+        assert!(
+            (e.tilt_at(midi) - s).abs() < 1e-12,
+            "MIDI {midi}: {}",
+            e.tilt_at(midi)
+        );
+    }
+    assert_eq!(PianoModelV4::key_index(21), Some(0));
+    assert_eq!(PianoModelV4::key_index(109), None);
     let g = fx.golden().unwrap();
     assert_eq!(g.events().len(), 4);
     assert_eq!(g.events()[1].kind, EventKind::NoteOn);
@@ -299,8 +320,59 @@ const BROKEN: &[(&str, bool, Mutation)] = &[
     ("version 2", false, |f| {
         f.manifest.insert("format_version".into(), 2.into());
     }),
+    ("version 3", false, |f| {
+        f.manifest.insert("format_version".into(), 3.into());
+    }),
     ("negative slope below the first layer", false, |f| {
         f.manifest["excitation"]["below_first_layer_db_per_velocity"] = (-0.1).into();
+    }),
+    ("v3 manifest without the tilt", true, |f| {
+        let e = f.manifest["excitation"].as_table_mut().unwrap();
+        e.remove("below_first_layer_tilt_knots");
+        e.remove("below_first_layer_tilt_db_per_octave_per_velocity");
+        e.remove("below_first_layer_tilt_pivot_octaves");
+    }),
+    ("negative tilt", false, |f| {
+        f.manifest["excitation"]["below_first_layer_tilt_db_per_octave_per_velocity"][1] =
+            (-0.01).into();
+    }),
+    ("NaN tilt", false, |f| {
+        f.manifest["excitation"]["below_first_layer_tilt_db_per_octave_per_velocity"][0] =
+            f64::NAN.into();
+    }),
+    ("tilt values not one per knot", false, |f| {
+        f.manifest["excitation"]["below_first_layer_tilt_db_per_octave_per_velocity"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+    }),
+    ("no tilt knots", false, |f| {
+        f.manifest["excitation"]["below_first_layer_tilt_knots"] = toml::Value::Array(vec![]);
+        f.manifest["excitation"]["below_first_layer_tilt_db_per_octave_per_velocity"] =
+            toml::Value::Array(vec![]);
+    }),
+    ("tilt knots not increasing", false, |f| {
+        f.manifest["excitation"]["below_first_layer_tilt_knots"][1] = 36.0.into();
+    }),
+    ("tilt knot outside the keyboard", false, |f| {
+        f.manifest["excitation"]["below_first_layer_tilt_knots"][2] = 109.0.into();
+    }),
+    // review (Codex, 2026-12-04): values large enough to overflow the engine's f32 tables
+    ("huge tilt", false, |f| {
+        f.manifest["excitation"]["below_first_layer_tilt_db_per_octave_per_velocity"][1] =
+            1e40.into();
+    }),
+    ("huge level slope", false, |f| {
+        f.manifest["excitation"]["below_first_layer_db_per_velocity"] = 1e40.into();
+    }),
+    ("pivot beyond the partials", false, |f| {
+        f.manifest["excitation"]["below_first_layer_tilt_pivot_octaves"] = 30.0.into();
+    }),
+    ("negative pivot", false, |f| {
+        f.manifest["excitation"]["below_first_layer_tilt_pivot_octaves"] = (-0.5).into();
+    }),
+    ("Inf pivot", false, |f| {
+        f.manifest["excitation"]["below_first_layer_tilt_pivot_octaves"] = f64::INFINITY.into();
     }),
     ("old slope field", true, |f| {
         let e = f.manifest["excitation"].as_table_mut().unwrap();
@@ -453,12 +525,58 @@ const EXPECT: &[(&str, &str)] = &[
     ),
     ("manifest/header mismatch", "[tensors] table"),
     ("wrong format", "format must be"),
-    ("wrong version", "format_version must be 3"),
-    ("version 1", "format_version must be 3"),
-    ("version 2", "format_version must be 3"),
+    ("wrong version", "format_version must be 4"),
+    ("version 1", "format_version must be 4"),
+    ("version 2", "format_version must be 4"),
+    ("version 3", "format_version must be 4"),
     (
         "negative slope below the first layer",
-        "below_first_layer_db_per_velocity must be finite and >= 0",
+        "below_first_layer_db_per_velocity must be finite and in [0, 10]",
+    ),
+    ("v3 manifest without the tilt", "below_first_layer_tilt"),
+    (
+        "negative tilt",
+        "below_first_layer_tilt_db_per_octave_per_velocity must be one finite value in [0, 10] per knot",
+    ),
+    (
+        "NaN tilt",
+        "below_first_layer_tilt_db_per_octave_per_velocity must be one finite value in [0, 10] per knot",
+    ),
+    (
+        "tilt values not one per knot",
+        "below_first_layer_tilt_db_per_octave_per_velocity must be one finite value in [0, 10] per knot",
+    ),
+    (
+        "no tilt knots",
+        "below_first_layer_tilt_knots must be a non-empty",
+    ),
+    (
+        "tilt knots not increasing",
+        "below_first_layer_tilt_knots must be a non-empty",
+    ),
+    (
+        "tilt knot outside the keyboard",
+        "below_first_layer_tilt_knots must be a non-empty",
+    ),
+    (
+        "huge tilt",
+        "below_first_layer_tilt_db_per_octave_per_velocity must be one finite value in [0, 10] per knot",
+    ),
+    (
+        "huge level slope",
+        "below_first_layer_db_per_velocity must be finite and in [0, 10]",
+    ),
+    (
+        "pivot beyond the partials",
+        "below_first_layer_tilt_pivot_octaves must be finite and in [0, log2(max_partials)]",
+    ),
+    (
+        "negative pivot",
+        "below_first_layer_tilt_pivot_octaves must be finite and in [0, log2(max_partials)]",
+    ),
+    (
+        "Inf pivot",
+        "below_first_layer_tilt_pivot_octaves must be finite and in [0, log2(max_partials)]",
     ),
     ("old slope field", "below_first_layer_db_per_decade"),
     (
@@ -570,19 +688,19 @@ fn malformed_safetensors_is_refused() {
     let mut bytes = serialize(&fx.model);
     bytes.truncate(bytes.len() - 1);
     assert!(matches!(
-        PianoModelV3::from_bytes(&fx.manifest_text(), &bytes),
+        PianoModelV4::from_bytes(&fx.manifest_text(), &bytes),
         Err(Error::SafeTensors { .. })
     ));
 }
 
 fn salamander() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models/piano/salamander-c5/2026-12-03")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models/piano/salamander-c5/2026-12-04")
 }
 
 #[test]
 fn committed_salamander_model_loads() {
     let dir = salamander();
-    let m = PianoModelV3::load(&dir).unwrap();
+    let m = PianoModelV4::load(&dir).unwrap();
     let man = m.manifest();
     assert_eq!(
         (man.name.as_str(), man.max_strings, man.polarisations),
@@ -622,7 +740,7 @@ fn committed_salamander_model_loads() {
     );
 
     let g = PianoGolden::load(&dir, &m).unwrap();
-    assert_eq!(g.events().len(), 23);
+    assert_eq!(g.events().len(), 25); // T-035 added two soft notes below the first layer
     assert_eq!(g.output().shape(), &[96000, 2]);
     assert_eq!(g.spec().block_sizes, vec![1, 64, 513]);
     let peak = g.output().data().iter().fold(0f32, |a, x| a.max(x.abs()));
@@ -632,7 +750,7 @@ fn committed_salamander_model_loads() {
 #[test]
 fn missing_directory_is_an_io_error() {
     assert!(matches!(
-        PianoModelV3::load(&salamander().join("nope")),
+        PianoModelV4::load(&salamander().join("nope")),
         Err(Error::Io { .. })
     ));
 }

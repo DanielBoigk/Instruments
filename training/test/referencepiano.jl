@@ -2,7 +2,8 @@
 # renderer against the closed form, re-strikes, dampers, pedal, and the model-file export.
 using InstrumentsTraining.ReferencePiano
 using InstrumentsTraining.PianoModelFile: write_piano_model, validate_piano_model
-using InstrumentsTraining.ReferencePiano: Curves, f0_of, B_of, loglaws, logdevs, PianoTables
+using InstrumentsTraining.ReferencePiano: Curves, f0_of, B_of, loglaws, logdevs, PianoTables,
+    BELOW_FIRST_TILT_KNOTS, BELOW_FIRST_TILT_DB_PER_OCTAVE_PER_VELOCITY, BELOW_FIRST_TILT_PIVOT_OCTAVES, below_first_tilt
 using InstrumentsTraining.KeyboardFit: KeyboardFit, JointConfig, joint_index, render_joint_closed!
 using Random: Xoshiro
 
@@ -116,10 +117,26 @@ onset_sample(θ) = round(Int, ReferencePiano.onset_s(θ) * 48000)
                                                           2 .* log10.(abs.(Tc.out_gain[:, 60-20, :, :]))) ./ 3)
         @test angle.(Tc.out_gain[:, 59-20, :, :]) ≈ angle.(Tc.out_gain[:, 60-20, :, :])
         @test excitation_db(T, 60, (LVEL[2] + LVEL[3]) / 2) ≈ (T.excite_db[2, 40, :, :] .+ T.excite_db[3, 40, :, :]) ./ 2
-        @test excitation_db(T, 60, 20.0) ≈ T.excite_db[1, 40, :, :] .+ 0.36 * (20.0 - 40.0)   # T-050 D1: linear in velocity
-        @test excitation_db(T, 60, 0.0) ≈ T.excite_db[1, 40, :, :] .- 0.36 * 40.0
         @test excitation_db(T, 60, 40.0) == T.excite_db[1, 40, :, :]
         @test excitation_db(T, 60, 127.0) == T.excite_db[4, 40, :, :]
+        # T-035 D1: below the first layer also a tilt per octave of partial number about the pivot c,
+        # its slope a curve over the keys (linear between the knots, held outside, never negative)
+        let c = BELOW_FIRST_TILT_PIVOT_OCTAVES, kn = BELOW_FIRST_TILT_KNOTS, sv = BELOW_FIRST_TILT_DB_PER_OCTAVE_PER_VELOCITY
+            P = size(T.excite_db, 4)
+            @test below_first_tilt(kn[1] - 10) == sv[1]
+            @test below_first_tilt(kn[end] + 5) == sv[end]
+            @test below_first_tilt((kn[1] + kn[2]) / 2) ≈ (sv[1] + sv[2]) / 2
+            @test all(>=(0), sv) && issorted(kn) && 0 <= c <= log2(P)
+            for v in (0.0, 13.5, 20.0, 39.0), key in (21, 60, 72, 100)
+                i = key - 20
+                @test excitation_db(T, key, v) ≈ T.excite_db[1, i, :, :] .+ 0.36 * (v - 40.0) .+
+                                                  below_first_tilt(key) * (v - 40.0) .* (log2.(1:P) .- c)'
+            end
+            @test below_first_tilt(60) > 0.2                     # the middle darkens …
+            E = excitation_db(T, 60, 13.5) .- T.excite_db[1, 40, :, :]
+            @test E[1, 4] ≈ E[1, 1] - 2 * below_first_tilt(60) * 26.5   # partial 4 is two octaves above 1
+            @test excitation_db(T, 60, 40.0) == T.excite_db[1, 40, :, :]   # … and nothing changes at the first layer
+        end
         # keys beyond the sampled ones take the nearest
         @test T.excite_db[:, 21-20, :, :] ≈ e57
     end
@@ -237,7 +254,15 @@ onset_sample(θ) = round(Int, ReferencePiano.onset_s(θ) * 48000)
                                            "block_sizes" => [1, 64, 513]))
         write_piano_model(dir; tensors = d, manifest = man, golden = golden_tensors(ev, y))
         r = validate_piano_model(dir)
-        @test r.manifest["format_version"] == 3
+        @test r.manifest["format_version"] == 4
+        # review (Codex): a manifest does not share the law's arrays with the renderer
+        let m1 = InstrumentsTraining.ReferencePiano.piano_manifest(T; name = "a", model_version = "x", channel_names = ["l", "r"],
+                                                                     license = "CC-BY-4.0", sources = [], fit = Dict())
+            E = excitation_db(T, 30, 10.0)
+            m1["excitation"]["below_first_layer_tilt_db_per_octave_per_velocity"][1] = 0.9
+            m1["excitation"]["below_first_layer_tilt_knots"][1] = 21.0
+            @test excitation_db(T, 30, 10.0) == E
+        end
         @test r.manifest["excitation"]["below_first_layer_db_per_velocity"] == 0.36
         @test r.manifest["excitation"]["kind"] == "hann_contact"
         @test r.tensors["partial.out_gain"] == d["partial.out_gain"]

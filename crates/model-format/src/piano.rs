@@ -1,5 +1,5 @@
-//! The piano model file, `format = "piano-modal"`, `format_version = 3`,
-//! `model = "measured-modal"` (docs/architecture/piano-model-file.md; T-015, v2: T-042, v3: T-050).
+//! The piano model file, `format = "piano-modal"`, `format_version = 4`,
+//! `model = "measured-modal"` (docs/architecture/piano-model-file.md; T-015, v2: T-042, v3: T-050, v4: T-035).
 //!
 //! The Julia writer (`InstrumentsTraining.PianoModelFile`) applies the same checks; keep the two
 //! lists equal. Dimensions: K = 88 keys, S = `max_strings` (the fitted components), Q =
@@ -17,10 +17,16 @@ use crate::{Error, GOLDEN_FILE, MANIFEST_FILE, MODEL_FILE, Result};
 /// The format name this module reads.
 pub const FORMAT: &str = "piano-modal";
 /// The only `format_version` this module reads.
-pub const FORMAT_VERSION: i64 = 3;
-/// The model kind of format v3.
+pub const FORMAT_VERSION: i64 = 4;
+/// Upper bound of `below_first_layer_db_per_velocity` (dB per velocity step): far above any fit
+/// (T-050: 0.36), low enough that the engine's `f32` tables cannot overflow.
+pub const MAX_BELOW_FIRST_DB_PER_VELOCITY: f64 = 10.0;
+/// Upper bound of the tilt's slope (dB per octave per velocity step; T-035's fit: at most 0.33).
+pub const MAX_TILT_DB_PER_OCTAVE_PER_VELOCITY: f64 = 10.0;
+
+/// The model kind of format v4.
 pub const MODEL_KIND: &str = "measured-modal";
-/// The excitation of format v3: the strike spread over a hammer contact (T-042).
+/// The excitation of format v4: the strike spread over a hammer contact (T-042).
 pub const EXCITATION_KIND: &str = "hann_contact";
 /// Longest hammer contact `key.contact_s` may hold (s).
 pub const MAX_CONTACT_S: f32 = 0.010;
@@ -29,7 +35,7 @@ pub const FIRST_MIDI: u8 = 21;
 /// Number of keys.
 pub const KEYS: usize = 88;
 
-/// `manifest.toml` of a v3 piano model. Unknown fields are refused.
+/// `manifest.toml` of a v4 piano model. Unknown fields are refused.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PianoManifest {
@@ -95,8 +101,11 @@ pub struct Keys {
 /// `[excitation]`: a note-on adds `10^(E/20)` (real) to each mode's *pending* state, `E` from
 /// `partial.excite_db` interpolated in dB linearly in velocity between `velocity.layers`, held
 /// above the last layer, and `E(first) + below_first_layer_db_per_velocity · (vel − first)`
-/// below the first (v3, T-050; v2 had a slope per decade of velocity); the pending state passes to the mode over the hammer contact
-/// `key.contact_s` (the page's *Excitation* has the exact recurrence).
+/// below the first (v3, T-050; v2 had a slope per decade of velocity), there plus a tilt
+/// `s(key) · (vel − first) · (log2 p − pivot)` for partial number `p` (v4, T-035), `s` linear
+/// in the key between `below_first_layer_tilt_knots`, held outside; the pending state passes to
+/// the mode over the hammer contact `key.contact_s` (the page's *Excitation* has the exact
+/// recurrence).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Excitation {
@@ -104,6 +113,31 @@ pub struct Excitation {
     pub kind: String,
     /// Slope below the first layer, dB per MIDI velocity step (≥ 0).
     pub below_first_layer_db_per_velocity: f64,
+    /// MIDI keys of the tilt's slope curve: non-empty, strictly increasing, within 21–108.
+    pub below_first_layer_tilt_knots: Vec<f64>,
+    /// The tilt's slope at each knot, dB per octave of partial number per MIDI velocity step (≥ 0).
+    pub below_first_layer_tilt_db_per_octave_per_velocity: Vec<f64>,
+    /// The tilt's pivot `c`, octaves of partial number (≥ 0): partial `2^c` keeps its level.
+    pub below_first_layer_tilt_pivot_octaves: f64,
+}
+
+impl Excitation {
+    /// The tilt's slope at MIDI key `midi` (dB per octave per velocity step): linear between the
+    /// knots, held outside them.
+    pub fn tilt_at(&self, midi: f64) -> f64 {
+        let k = &self.below_first_layer_tilt_knots;
+        let v = &self.below_first_layer_tilt_db_per_octave_per_velocity;
+        let upper = k.partition_point(|&x| x <= midi);
+        if upper == 0 {
+            return v[0];
+        }
+        if upper == k.len() {
+            return v[k.len() - 1];
+        }
+        let lo = upper - 1;
+        let w = (midi - k[lo]) / (k[upper] - k[lo]);
+        (1.0 - w) * v[lo] + w * v[upper]
+    }
 }
 
 /// `[output]`: channel `c` = Σ over modes of `Re(out_gain[c] · z)`.
@@ -193,9 +227,9 @@ pub struct Curve {
     pub values: Vec<f32>,
 }
 
-/// A validated v3 piano model. Indices are 0-based: key `k` is MIDI `21 + k`.
+/// A validated v4 piano model. Indices are 0-based: key `k` is MIDI `21 + k`.
 #[derive(Debug, Clone, PartialEq)]
-pub struct PianoModelV3 {
+pub struct PianoModelV4 {
     manifest: PianoManifest,
     has_damper: Array<u8>,
     contact_s: Array<f32>,
@@ -214,7 +248,7 @@ fn read(path: PathBuf) -> Result<Vec<u8>> {
 }
 
 /// Parses a manifest: first the format and version (so an old file gets a clear message), then
-/// the full v3 schema, then the field values.
+/// the full v4 schema, then the field values.
 pub fn parse_manifest(text: &str) -> Result<PianoManifest> {
     let table: toml::Table = toml::from_str(text).map_err(Error::Manifest)?;
     match table.get("format").and_then(|v| v.as_str()) {
@@ -285,8 +319,40 @@ fn check_manifest(m: &PianoManifest) -> Result<()> {
         );
     }
     let slope = m.excitation.below_first_layer_db_per_velocity;
-    if !(slope.is_finite() && slope >= 0.0) {
-        return invalid!("excitation.below_first_layer_db_per_velocity must be finite and >= 0");
+    if !(slope.is_finite() && (0.0..=MAX_BELOW_FIRST_DB_PER_VELOCITY).contains(&slope)) {
+        return invalid!(
+            "excitation.below_first_layer_db_per_velocity must be finite and in [0, {MAX_BELOW_FIRST_DB_PER_VELOCITY}]"
+        );
+    }
+    let knots = &m.excitation.below_first_layer_tilt_knots;
+    let last_midi = f64::from(FIRST_MIDI) + (KEYS - 1) as f64;
+    if knots.is_empty()
+        || !knots
+            .iter()
+            .all(|&k| k.is_finite() && (f64::from(FIRST_MIDI)..=last_midi).contains(&k))
+        || !knots.windows(2).all(|w| w[0] < w[1])
+    {
+        return invalid!(
+            "excitation.below_first_layer_tilt_knots must be a non-empty, strictly increasing list of MIDI keys {FIRST_MIDI}-{last_midi}"
+        );
+    }
+    let tilt = &m
+        .excitation
+        .below_first_layer_tilt_db_per_octave_per_velocity;
+    if tilt.len() != knots.len()
+        || !tilt
+            .iter()
+            .all(|&t| t.is_finite() && (0.0..=MAX_TILT_DB_PER_OCTAVE_PER_VELOCITY).contains(&t))
+    {
+        return invalid!(
+            "excitation.below_first_layer_tilt_db_per_octave_per_velocity must be one finite value in [0, {MAX_TILT_DB_PER_OCTAVE_PER_VELOCITY}] per knot"
+        );
+    }
+    let pivot = m.excitation.below_first_layer_tilt_pivot_octaves;
+    if !(pivot.is_finite() && pivot >= 0.0 && pivot <= (m.max_partials as f64).log2()) {
+        return invalid!(
+            "excitation.below_first_layer_tilt_pivot_octaves must be finite and in [0, log2(max_partials)]"
+        );
     }
     if m.output.kind != "re_complex_gain" {
         return invalid!(
@@ -346,7 +412,7 @@ fn curve_part(tensor: &str) -> Option<(&str, &str)> {
     (ok && (part == "knots" || part == "values")).then_some((name, part))
 }
 
-impl PianoModelV3 {
+impl PianoModelV4 {
     /// Loads and validates `dir/manifest.toml` and `dir/model.safetensors`. Also checks that the
     /// manifest has a `[golden]` table exactly when `dir/golden.safetensors` exists.
     pub fn load(dir: &Path) -> Result<Self> {
@@ -614,7 +680,7 @@ pub struct GoldenEvent {
     pub velocity: f32,
 }
 
-/// Validated golden vectors of a v3 piano model.
+/// Validated golden vectors of a v4 piano model.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PianoGolden {
     spec: GoldenSpec,
@@ -632,7 +698,7 @@ const GOLDEN_TENSORS: [&str; 5] = [
 
 impl PianoGolden {
     /// Loads and validates `dir/golden.safetensors` against `model`'s manifest.
-    pub fn load(dir: &Path, model: &PianoModelV3) -> Result<Self> {
+    pub fn load(dir: &Path, model: &PianoModelV4) -> Result<Self> {
         Self::from_bytes(&read(dir.join(GOLDEN_FILE))?, model.manifest())
     }
 
@@ -685,7 +751,7 @@ impl PianoGolden {
                 );
             }
             let note = matches!(kind, EventKind::NoteOn | EventKind::NoteOff);
-            if note && PianoModelV3::key_index(ky).is_none() {
+            if note && PianoModelV4::key_index(ky).is_none() {
                 return invalid!("{GOLDEN_FILE}: event {} has key {ky}", i + 1);
             }
             if kind == EventKind::NoteOn && !(vel > 0.0 && vel <= 127.0) {
