@@ -35,7 +35,7 @@ The editor serves two jobs: **playing** the instrument while watching its respon
 | Edit | Scope (Instrument → Note → String), parameter search, override marks, inspector |
 | Bottom dock | Pedal states above the A0–C8 keyboard, visible in both tabs |
 
-- At the default **720 × 400** (T-020 D4) the core Play controls and the keyboard stay visible. The window is **resizable** ([[t-045-resizable-editor|T-045]]: 480 × 360 to 2560 × 1600, kept per project): meters beside the controls and Microtuning on Play when wide; one column of controls, with the middle region scrolling on its own, when narrow; the keyboard fits the window's width. The keyboard zooms to four or two octaves and then scrolls ([[t-046-keys-from-the-editor|T-046]]). Still planned: in Edit, note list and inspector side by side when wide, selector above inspector when compact (T-047).
+- At the default **720 × 400** (T-020 D4) the core Play controls and the keyboard stay visible. The window is **resizable** ([[t-045-resizable-editor|T-045]]: 480 × 360 to 2560 × 1600, kept per project): meters beside the controls and Microtuning on Play when wide; one column of controls, with the middle region scrolling on its own, when narrow; the keyboard fits the window's width. The keyboard zooms to four or two octaves and then scrolls ([[t-046-keys-from-the-editor|T-046]]). In Edit the note list sits beside the inspector's rows when standard or wide, a « » selector on the target line when narrow ([[t-047-editor-inspector|T-047]]).
 - Switching tabs keeps the selected note, string and scroll positions.
 - The model's name is in the header; version, source, fit provenance and licences (with the existing attribution) in a details popover or panel.
 
@@ -55,7 +55,7 @@ T-020 D5 made the keyboard display-only. When it plays: black keys win overlappi
 
 ## Edit
 
-**Microtuning** ([[t-049-mts-esp-and-scala|T-049]]) sits at the top of Edit, because the Play view is full at 720 × 400 (a wide window shows it on Play too, T-045): the *MTS-ESP* switch with the connection status, and the Scala scale and mapping choosers. While a followed master or a Scala scale makes Play's tuning controls ineffective, those are greyed there.
+The inspector is implemented in [[t-047-editor-inspector#Outcome|T-047]] (Instrument and Note scopes; per-note edits are offsets on the fit that compose with the instrument value, D2). **Microtuning** ([[t-049-mts-esp-and-scala|T-049]]) sits under the inspector on Edit since T-047 (above it, it filled the visible part of Edit at 720 × 400; a wide window shows it on Play too, T-045): the *MTS-ESP* switch with the connection status, and the Scala scale and mapping choosers. While a followed master or a Scala scale makes Play's tuning controls ineffective, those are greyed there.
 
 The inspector follows **Instrument → Note → String** and names its target explicitly (*C4 · MIDI 60*, later *· String 2 of 3*). Each parameter shows its scope.
 

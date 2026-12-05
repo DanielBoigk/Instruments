@@ -3,7 +3,7 @@ title: "T-047 — Editor inspector: Instrument and Note scopes, per-note edits o
 ---
 # T-047 — Editor inspector: Instrument and Note scopes, per-note edits on top of the fit, note list, kept in state and presets
 
-**Status:** open, decisions D1–D9 proposed for the maintainer's review · **Area:** rust · **Depends on:** T-044, T-019 (and T-045, T-046, done)
+**Status:** done (D1–D9 accepted by the maintainer, 2026-12-04; the maintainer's check in a DAW pending) · **Area:** rust · **Depends on:** T-044, T-019 (and T-045, T-046, done)
 
 **Read for that:** [[spec-003-piano-editor|Spec 003]] (*Edit*, *Window*, *egui and audio*), [[t-046-keys-from-the-editor|T-046]] (*Outcome*: `PianoShared::selected_note`, the picker, the dock), [[t-045-resizable-editor|T-045]] (*Outcome*: width classes), [[t-019-state-and-presets|T-019]] (D1 sections, D2 model identity, D3 preset file), [[t-016-parameter-changes-and-coefficient-swap|T-016]] (the worker and the swap), [[t-049-mts-esp-and-scala|T-049]] (`set_scala`: a main-thread input of the worker behind a mutex), `crates/dsp/src/piano/{coeffs,exchange,model,engine}.rs`, `crates/params/src/{lib,state,preset}.rs`, `crates/piano/src/{params,gui,lib}.rs`, `crates/piano/src/gui/{keyboard,size,tests}.rs`.
 
@@ -20,7 +20,7 @@ title: "T-047 — Editor inspector: Instrument and Note scopes, per-note edits o
 
 Out of scope: the String scope (T-010), edits to individual partials or fitted components, inharmonicity edits (moving measured partials along a B law needs a decision of its own), a parameter search box (D8), an undo stack of the editor's own (D9), note output or per-note automation, T-030's export/import from the GUI.
 
-## Decisions (proposed, for review)
+## Decisions (accepted by the maintainer, 2026-12-04)
 
 | | Question | Options | Proposal |
 | --- | --- | --- | --- |
@@ -50,4 +50,27 @@ Out of scope: the String scope (T-010), edits to individual partials or fitted c
 
 ## Outcome
 
-Not started.
+- **Engine** (`crates/dsp/src/piano/edits.rs`, new): `NoteField` (the six fields, their neutral values, `compose`: offsets add, factors multiply) and `NoteEdits` (88 × 6 values plus a presence bit per field; an override equal to the neutral value stays an override). `CoeffSet::build(model, rate, settings, targets, edits)` applies them per key (D1, D2): *Tune* multiplies the key's frequency ratio after the tuning, Scala or MTS-ESP target; *Level* and *Brightness* (`b · log2 p`, the partial number now kept per mode in `KeyModel::partial`) add to every excitation layer; *Sustain* and *Release* divide the free and damped rates; *Hammer contact* goes into a per-key factor `CoeffSet::contact` that the strike multiplies into the contact time. With no edits and neutral *Voicing* values the tables are bit-identical (tested; the golden test passes unchanged).
+- **Worker** (D4): `SettingsRequests` holds the edits behind a mutex like the Scala tuning (`set_note_edits` publishes only on a change; `note_edits` clones); the worker rebuilds the whole set when the settings, the targets or the edits differ from the applied ones. A drag of 100 changes gave 1–9 builds; a rebuild takes milliseconds (the test warns above 10 ms).
+- **Parameters** (D3): *Brightness* (id 11, dB/oct, −6…+6), *Release* (12, ×, 0.25…4, log), *Hammer contact* (13, ×, 0.5…2, log), group *Voicing*, defaults neutral, `Recompute`. **Deviation:** D3 proposed `AtStrike` for *Hammer contact*; it goes through the coefficient set like the note field (the strike reads the factor from the current set), so `Recompute`; it is heard from the next strike either way. The note fields have their own `ParamTable` (`params::NOTE_FIELDS`, ids 1–6, not host parameters) for names, units, ranges, parsing and formatting, and help texts (`NOTE_HELP`) that say when a change is heard.
+- **State and presets** (D5, D6): `NOTE` v1 `[1, count u16, count × (midi u8, field u16, value f32)]`, at most 88 × 16 records, written only when there are edits (a project without edits is byte-identical to before); a later version is skipped, a malformed v1 refuses the state like a malformed `SCAL`. Presets: `[notes.C4]` (`[notes."C#4"]`, `[notes."60"]` also read), keys are the field names in lower case (`tune`, `level`, `brightness`, `sustain`, `release`, `hammer_contact`; a numeric key is read as a field id), a comment with name and unit. `Snapshot::from_preset` and `to_preset` take the field table. On load (`apply_snapshot`, state and preset alike) the edits replace all current ones; values are clamped to the field's range; records naming no key, no field or no number are dropped and counted in one log line; with another model identity the edits are kept and one more log line says how many. Note names and the parser moved from the dock into `instruments_params` (`note_name`, `parse_note`).
+- **Inspector** (`crates/piano/src/gui/inspector.rs`, new; D7–D9): pills *Instrument* · *Note* and *Modified*. *Note* (the default): the note list (168 points, 88 rows drawn with `show_rows`, each name, MIDI number and edit count; it scrolls on its own and centres the selected note when the selection changes elsewhere), the target line (*C4 · MIDI 60*, *Reset note*, *Reset all notes* with a Yes/No confirmation), and one row per field: an override dot, the label (help on hover), slider, a text field, *Reset* when overridden, and under it the scope (*NOTE* / *INSTRUMENT*) with the source (*on top of the tuning*, *on top of Gain*, *effective 1.20 × with Hammer contact 1.50 ×*, *inherits 1.00 × from String sustain*). Typed text commits on Enter or focus loss, Escape restores, text that is no number stays with *Not a number: type a value from … to …* and changes nothing; a slider drag updates continuously. A committed edit marks the project dirty. *Narrow*: « and » on the target line instead of the list. *Instrument*: the groups *Strings* and *Voicing* as on Play. The list, the dock's keyboard and picker share the selected note (`Dock::choose` scrolls a zoomed keyboard to it).
+- **Deviation (layout):** the inspector sits at the top of Edit and Microtuning under it; above it, Microtuning filled the visible part of Edit at 720 × 400. The note list's height is that of the tab less the scope line, between 120 and 300 points.
+- **Tests:** `edits::tests`, `coeffs::tests` (bit-identity with no or neutral edits; each field changes only its key as documented; composition with *String sustain*, *Brightness*, *Release*, *Hammer contact* and A4; *Tune* on top of key targets), engine tests (the worker applies and coalesces edits; the contact factor), params (`NOTE` round trip and absence, malformed and later versions, the cap; `[notes]` by name and number, unknown notes and fields, a preset without notes; the note parser), `tests/note_edits.rs` through clack-host (+6 dB on C4 doubles its RMS and D4 renders sample-identical; neutral *Voicing* values leave the sound unchanged, others change it; a project keeps its edits and a load without them removes them; clamping and dropped records with one log line; another model keeps the edits; a preset round trip), `no_alloc` with *Voicing* automation and note edits changing while the chord rings, egui frames (the list and the keyboard select the same note; typed values commit, restore and report invalid text; row and note resets, reset all after a confirmation, the *Modified* filter; the layout per width class and the Instrument scope), the host metadata of ids 11–13.
+- **Smoke test:** with `GUI_SMOKE_TAB=edit` the loaded state carries edits of C4 (tune, level, brightness) and E4 (release) for the captures. In this container `scripts/gui-smoke-test.sh` failed because the `gui-test` shell finds the system's `/usr/bin/Xvfb` first, which crashes on the shell's Nix library path; running Nix's Xvfb by hand (and waiting for its socket) worked.
+- **Gates (2026-12-05):** fmt, clippy, nextest (244 passed, 2 skipped), `cargo test` (as CI runs it), Julia `Pkg.test()`, `cargo xtask bundle piano --release`, `clap-validator validate` (38 passed, 0 failed, 6 skipped), the smoke test on Edit in light and dark at 720 × 400, 1100 × 600, 480 × 360 and scale 2, and on Play (the editor click still sounds: peak 0.37, tail 0.0013). The default sound is unchanged (golden test).
+- **Not checked:** a real DAW (hearing an edit, the project's dirty mark, presets with `[notes]` in a host's browser), macOS, Windows.
+
+Captures from the X11 smoke test (Edit, Note scope, C4 with three edits, E4 with one): 720 × 400 light and dark, 1100 × 600 light and dark, 480 × 360, 720 × 400 at scale 2.
+
+![[t-047-edit-light.png]]
+
+![[t-047-edit-dark.png]]
+
+![[t-047-wide-light.png]]
+
+![[t-047-wide-dark.png]]
+
+![[t-047-narrow-light.png]]
+
+![[t-047-edit-light-2x.png]]

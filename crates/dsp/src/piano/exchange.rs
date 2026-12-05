@@ -11,6 +11,7 @@ use std::time::Duration;
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use super::coeffs::{CoeffSet, Settings};
+use super::edits::NoteEdits;
 use super::model::PianoModel;
 use super::tuning::KeyTargets;
 use instruments_tuning::MtsClient;
@@ -62,11 +63,16 @@ pub struct SettingsRequests {
     temperament: AtomicUsize,
     root: AtomicUsize,
     mts: AtomicBool,
+    brightness: AtomicU32,
+    release: AtomicU32,
+    contact: AtomicU32,
     generation: AtomicUsize,
     /// Set once, by the plugin, before activation.
     external: OnceLock<Arc<dyn ExternalTuning>>,
     /// The loaded Scala tuning. Main thread and worker only.
     scala: Mutex<Option<KeyTargets>>,
+    /// The per-note edits (T-047 D4). Main thread, editor and worker only.
+    edits: Mutex<NoteEdits>,
 }
 
 impl Default for SettingsRequests {
@@ -80,9 +86,13 @@ impl Default for SettingsRequests {
             temperament: AtomicUsize::new(settings.temperament),
             root: AtomicUsize::new(settings.root),
             mts: AtomicBool::new(settings.mts),
+            brightness: AtomicU32::new(settings.brightness.to_bits()),
+            release: AtomicU32::new(settings.release.to_bits()),
+            contact: AtomicU32::new(settings.contact.to_bits()),
             generation: AtomicUsize::new(0),
             external: OnceLock::new(),
             scala: Mutex::new(None),
+            edits: Mutex::new(NoteEdits::default()),
         }
     }
 }
@@ -98,6 +108,9 @@ impl SettingsRequests {
             temperament: self.temperament.load(Ordering::Relaxed),
             root: self.root.load(Ordering::Relaxed),
             mts: self.mts.load(Ordering::Relaxed),
+            brightness: f32::from_bits(self.brightness.load(Ordering::Relaxed)),
+            release: f32::from_bits(self.release.load(Ordering::Relaxed)),
+            contact: f32::from_bits(self.contact.load(Ordering::Relaxed)),
         }
     }
 
@@ -115,6 +128,9 @@ impl SettingsRequests {
         self.root
             .store(settings.root.min(Settings::ROOT_MAX), Ordering::Relaxed);
         self.mts.store(settings.mts, Ordering::Relaxed);
+        self.store_brightness(settings.brightness);
+        self.store_release(settings.release);
+        self.store_contact(settings.contact);
         self.publish();
     }
 
@@ -158,6 +174,44 @@ impl SettingsRequests {
     pub fn set_mts(&self, mts: bool) {
         self.mts.store(mts, Ordering::Relaxed);
         self.publish();
+    }
+
+    /// Requests the instrument-wide brightness in dB per octave (T-047 D3).
+    pub fn set_brightness(&self, brightness: f32) {
+        self.store_brightness(brightness);
+        self.publish();
+    }
+
+    /// Requests the instrument-wide factor on damped decay times (T-047 D3).
+    pub fn set_release(&self, release: f32) {
+        self.store_release(release);
+        self.publish();
+    }
+
+    /// Requests the instrument-wide factor on the hammer contact time (T-047 D3).
+    pub fn set_contact(&self, contact: f32) {
+        self.store_contact(contact);
+        self.publish();
+    }
+
+    /// Requests per-note edits (T-047 D4). Call off the audio thread.
+    pub fn set_note_edits(&self, edits: &NoteEdits) {
+        {
+            let mut current = self.edits.lock().unwrap_or_else(PoisonError::into_inner);
+            if *current == *edits {
+                return;
+            }
+            current.clone_from(edits);
+        }
+        self.publish();
+    }
+
+    /// The requested per-note edits. Off the audio thread.
+    pub fn note_edits(&self) -> NoteEdits {
+        self.edits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Installs the external tuning (once; later calls are ignored and return `false`).
@@ -205,6 +259,33 @@ impl SettingsRequests {
             stretch.clamp(Settings::STRETCH_MIN, Settings::STRETCH_MAX)
         };
         self.stretch.store(stretch.to_bits(), Ordering::Relaxed);
+    }
+
+    fn store_brightness(&self, value: f32) {
+        let value = if value.is_nan() {
+            Settings::BRIGHTNESS_DEFAULT
+        } else {
+            value.clamp(Settings::BRIGHTNESS_MIN, Settings::BRIGHTNESS_MAX)
+        };
+        self.brightness.store(value.to_bits(), Ordering::Relaxed);
+    }
+
+    fn store_release(&self, value: f32) {
+        let value = if value.is_nan() {
+            Settings::RELEASE_DEFAULT
+        } else {
+            value.clamp(Settings::RELEASE_MIN, Settings::RELEASE_MAX)
+        };
+        self.release.store(value.to_bits(), Ordering::Relaxed);
+    }
+
+    fn store_contact(&self, value: f32) {
+        let value = if value.is_nan() {
+            Settings::CONTACT_DEFAULT
+        } else {
+            value.clamp(Settings::CONTACT_MIN, Settings::CONTACT_MAX)
+        };
+        self.contact.store(value.to_bits(), Ordering::Relaxed);
     }
 
     fn store_sustain(&self, sustain: f32) {
@@ -286,6 +367,7 @@ impl Worker {
         mut seen: usize,
         mut applied: Settings,
         mut applied_targets: Option<KeyTargets>,
+        mut applied_edits: NoteEdits,
     ) -> io::Result<(Self, AudioExchange)> {
         let (exchange, mut incoming, mut retired) = AudioExchange::new();
         let (shutdown, quit) = mpsc::channel::<Shutdown>();
@@ -329,14 +411,16 @@ impl Worker {
                         (None, None) => false,
                         _ => true,
                     };
-                    if latest == applied && !moved {
+                    let edits = requests.note_edits();
+                    if latest == applied && !moved && edits == applied_edits {
                         continue;
                     }
-                    let next = Box::new(CoeffSet::with_targets(
+                    let next = Box::new(CoeffSet::build(
                         &model,
                         rate,
                         &latest,
                         targets.as_ref(),
+                        Some(&edits),
                     ));
                     #[cfg(test)]
                     let next = {
@@ -351,6 +435,7 @@ impl Worker {
                     incoming.push(next).expect("new coefficient slot reserved");
                     applied = latest;
                     applied_targets = targets;
+                    applied_edits = edits;
                 }
             })?;
         Ok((

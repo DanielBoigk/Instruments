@@ -14,9 +14,10 @@ use clack_plugin::events::event_types::{
 use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::prelude::*;
 use clack_plugin::stream::{InputStream, OutputStream};
-use instruments_dsp::piano::{Settings, SettingsRequests};
+use instruments_dsp::piano::{NoteEdits, NoteField, Settings, SettingsRequests};
 use instruments_params::{
-    Class, GuiEvent, ModelId, ParamCell, ParamDesc, ParamStore, ParamTable, Scale, Snapshot,
+    Class, GuiEvent, ModelId, NoteRecord, ParamCell, ParamDesc, ParamStore, ParamTable, Scale,
+    Snapshot,
 };
 
 use crate::PianoMainThread;
@@ -32,7 +33,10 @@ const TEMPERAMENT: usize = 6;
 const ROOT: usize = 7;
 pub const HARDEST_TOUCH: usize = 8;
 pub const MTS: usize = 9;
-pub const PARAM_COUNT: usize = 10;
+pub const BRIGHTNESS: usize = 10;
+pub const RELEASE: usize = 11;
+pub const CONTACT: usize = 12;
+pub const PARAM_COUNT: usize = 13;
 
 // IDs are stable forever. Hosts store automation and state by id.
 const GAIN_ID: u32 = 1;
@@ -45,6 +49,9 @@ const TEMPERAMENT_ID: u32 = 7;
 const ROOT_ID: u32 = 8;
 const HARDEST_TOUCH_ID: u32 = 9;
 const MTS_ID: u32 = 10;
+const BRIGHTNESS_ID: u32 = 11;
+const RELEASE_ID: u32 = 12;
+const CONTACT_ID: u32 = 13;
 const LEGACY_STATE: &[&[u32]] = &[&[GAIN_ID], &[GAIN_ID, SUSTAIN_ID, A4_ID]];
 
 const GAIN_MIN_DB: f32 = -60.0;
@@ -208,8 +215,204 @@ const DESCRIPTIONS: [ParamDesc; PARAM_COUNT] = [
         decimals: 0,
         automatable: true,
     },
+    // T-047 D3: the instrument-wide counterparts of the note fields *Brightness*, *Release*
+    // and *Hammer contact*, in the group *Voicing* of the inspector's Instrument scope.
+    ParamDesc {
+        id: BRIGHTNESS_ID,
+        name: "Brightness",
+        group: "Voicing",
+        unit: "dB/oct",
+        labels: &[],
+        min: Settings::BRIGHTNESS_MIN,
+        max: Settings::BRIGHTNESS_MAX,
+        default: Settings::BRIGHTNESS_DEFAULT,
+        scale: Scale::Linear,
+        class: Class::Recompute,
+        decimals: 2,
+        automatable: true,
+    },
+    ParamDesc {
+        id: RELEASE_ID,
+        name: "Release",
+        group: "Voicing",
+        unit: "×",
+        labels: &[],
+        min: Settings::RELEASE_MIN,
+        max: Settings::RELEASE_MAX,
+        default: Settings::RELEASE_DEFAULT,
+        scale: Scale::Log,
+        class: Class::Recompute,
+        decimals: 2,
+        automatable: true,
+    },
+    // D3 proposed `AtStrike`; it goes through the coefficients like the note field (the
+    // contact factor is read at the strike from the current set), so `Recompute`.
+    ParamDesc {
+        id: CONTACT_ID,
+        name: "Hammer contact",
+        group: "Voicing",
+        unit: "×",
+        labels: &[],
+        min: Settings::CONTACT_MIN,
+        max: Settings::CONTACT_MAX,
+        default: Settings::CONTACT_DEFAULT,
+        scale: Scale::Log,
+        class: Class::Recompute,
+        decimals: 2,
+        automatable: true,
+    },
 ];
 pub const PARAMETERS: ParamTable = ParamTable::new(&DESCRIPTIONS);
+
+/// T-047 D1: the per-note fields, offsets on top of the fit that compose with the instrument
+/// value (D2). Ids are stable forever (state `NOTE`, presets `[notes]`): id = the
+/// [`NoteField`]'s index + 1. Not host parameters; the table only lends them metadata.
+const NOTE_FIELD_DESCRIPTIONS: [ParamDesc; NoteField::COUNT] = [
+    ParamDesc {
+        id: 1,
+        name: "Tune",
+        group: "Note",
+        unit: "cents",
+        labels: &[],
+        min: -100.0,
+        max: 100.0,
+        default: 0.0,
+        scale: Scale::Linear,
+        class: Class::Recompute,
+        decimals: 1,
+        automatable: false,
+    },
+    ParamDesc {
+        id: 2,
+        name: "Level",
+        group: "Note",
+        unit: "dB",
+        labels: &[],
+        min: -24.0,
+        max: 12.0,
+        default: 0.0,
+        scale: Scale::Linear,
+        class: Class::Recompute,
+        decimals: 1,
+        automatable: false,
+    },
+    ParamDesc {
+        id: 3,
+        name: "Brightness",
+        group: "Note",
+        unit: "dB/oct",
+        labels: &[],
+        min: -6.0,
+        max: 6.0,
+        default: 0.0,
+        scale: Scale::Linear,
+        class: Class::Recompute,
+        decimals: 2,
+        automatable: false,
+    },
+    ParamDesc {
+        id: 4,
+        name: "Sustain",
+        group: "Note",
+        unit: "×",
+        labels: &[],
+        min: 0.25,
+        max: 4.0,
+        default: 1.0,
+        scale: Scale::Log,
+        class: Class::Recompute,
+        decimals: 2,
+        automatable: false,
+    },
+    ParamDesc {
+        id: 5,
+        name: "Release",
+        group: "Note",
+        unit: "×",
+        labels: &[],
+        min: 0.25,
+        max: 4.0,
+        default: 1.0,
+        scale: Scale::Log,
+        class: Class::Recompute,
+        decimals: 2,
+        automatable: false,
+    },
+    ParamDesc {
+        id: 6,
+        name: "Hammer contact",
+        group: "Note",
+        unit: "×",
+        labels: &[],
+        min: 0.5,
+        max: 2.0,
+        default: 1.0,
+        scale: Scale::Log,
+        class: Class::Recompute,
+        decimals: 2,
+        automatable: false,
+    },
+];
+pub const NOTE_FIELDS: ParamTable = ParamTable::new(&NOTE_FIELD_DESCRIPTIONS);
+
+/// What each note field does and when it is heard, for the inspector's rows (Spec 003: each
+/// row with the model's exact meaning).
+pub const NOTE_HELP: [&str; NoteField::COUNT] = [
+    "Moves every partial of the note by the same interval, on top of the tuning. Heard at once.",
+    "Adds to the strike's level at every velocity. Heard from the next strike.",
+    "Adds this many dB per octave of partial number to the strike (the fundamental keeps its level). Heard from the next strike.",
+    "Multiplies how long the partials ring while the key is held or the pedal is down. Heard at once.",
+    "Multiplies how long the partials ring once the damper is down. Heard at once.",
+    "Multiplies the hammer's contact time: shorter is brighter. Heard from the next strike.",
+];
+
+/// The description of a note field.
+pub fn note_desc(field: NoteField) -> &'static ParamDesc {
+    &NOTE_FIELDS.entries()[field as usize]
+}
+
+/// The instrument parameter a note field composes with (D2), if it has one as a parameter;
+/// *Tune* and *Level* inherit from the tuning controls and *Gain* instead (D3).
+pub fn instrument_index(field: NoteField) -> Option<usize> {
+    match field {
+        NoteField::Sustain => Some(SUSTAIN),
+        NoteField::Brightness => Some(BRIGHTNESS),
+        NoteField::Release => Some(RELEASE),
+        NoteField::Contact => Some(CONTACT),
+        NoteField::Tune | NoteField::Level => None,
+    }
+}
+
+/// The records of every override, for state and presets (D5).
+pub fn note_records(edits: &NoteEdits) -> Vec<NoteRecord> {
+    edits
+        .iter()
+        .map(|(midi, field, value)| NoteRecord {
+            midi,
+            field: note_desc(field).id as u16,
+            value,
+        })
+        .collect()
+}
+
+/// The edits saved records describe, values clamped to their field's range, and how many
+/// records named no key, no field or no number (dropped, D5). The last record of a field wins.
+pub fn note_edits_from(records: &[NoteRecord]) -> (NoteEdits, usize) {
+    let mut edits = NoteEdits::default();
+    let mut dropped = 0;
+    for record in records {
+        let field = NoteField::ALL
+            .into_iter()
+            .find(|&field| note_desc(field).id == u32::from(record.field));
+        match field {
+            Some(field)
+                if record.value.is_finite()
+                    && edits.set(record.midi, field, note_desc(field).clamp(record.value)) => {}
+            _ => dropped += 1,
+        }
+    }
+    (edits, dropped)
+}
 
 /// Whether a tuning control has no effect at the moment (T-049 D4, D5); the editor greys it.
 /// `mts_following`: *MTS-ESP* is on and a master is connected.
@@ -262,6 +465,9 @@ impl SharedParams {
             temperament: cells[TEMPERAMENT].applied_value() as usize,
             root: cells[ROOT].applied_value() as usize,
             mts: cells[MTS].applied_value() >= 0.5,
+            brightness: cells[BRIGHTNESS].applied_value(),
+            release: cells[RELEASE].applied_value(),
+            contact: cells[CONTACT].applied_value(),
         };
         if self.recompute.settings() != settings {
             self.recompute.request(settings);
@@ -278,6 +484,9 @@ impl SharedParams {
             TEMPERAMENT => self.recompute.set_temperament(value as usize),
             ROOT => self.recompute.set_root(value as usize),
             MTS => self.recompute.set_mts(value >= 0.5),
+            BRIGHTNESS => self.recompute.set_brightness(value),
+            RELEASE => self.recompute.set_release(value),
+            CONTACT => self.recompute.set_contact(value),
             _ => {}
         }
     }
@@ -387,6 +596,7 @@ impl PluginStateImpl for PianoMainThread<'_> {
         snapshot.theme = self.shared.theme.load(Ordering::Relaxed).into();
         snapshot.editor_size = self.shared.editor_size.kept();
         snapshot.tuning = self.shared.params.scala.files();
+        snapshot.notes = note_records(&self.shared.params.recompute.note_edits());
         let bytes = snapshot.to_state().ok_or(PluginError::Message(
             "Instruments Piano state exceeds the format limits",
         ))?;
@@ -415,6 +625,16 @@ impl PluginStateImpl for PianoMainThread<'_> {
 }
 
 impl PianoMainThread<'_> {
+    /// One warning line in the host's log, or on stderr without one.
+    fn log_warning(&self, message: String) {
+        let message = CString::new(message.replace('\0', " ")).unwrap();
+        if let Some(log) = self.host.get_extension::<HostLog>() {
+            log.log(self.host.as_shared(), LogSeverity::Warning, &message);
+        } else {
+            eprintln!("{}", message.to_string_lossy());
+        }
+    }
+
     pub(crate) fn warn_if_stretch_unavailable(&self) {
         if self.shared.params.store.cells()[TUNING].applied_value() as usize
             != Settings::TUNING_STRETCHED
@@ -445,19 +665,31 @@ impl PianoMainThread<'_> {
             .expect("parsed above");
         params.store.apply_snapshot(snapshot);
         params.sync_recompute();
+        // T-047 D6: a load replaces every note edit (none saved = none after loading)
+        let (edits, dropped) = note_edits_from(&snapshot.notes);
+        params.recompute.set_note_edits(&edits);
         self.warn_if_stretch_unavailable();
         let current = self.shared.model.manifest();
         if let Some(saved) = &snapshot.model
             && (saved.name != current.name || saved.version != current.model_version)
-            && let Some(log) = self.host.get_extension::<HostLog>()
         {
             // Debug formatting quotes and escapes the identities, including newlines and NULs.
-            let message = CString::new(format!(
+            self.log_warning(format!(
                 "Instruments Piano settings use model {:?} {:?}. The loaded model is {:?} {:?}.",
                 saved.name, saved.version, current.name, current.model_version,
-            ))
-            .unwrap();
-            log.log(self.host.as_shared(), LogSeverity::Warning, &message);
+            ));
+            let kept = edits.iter().count();
+            if kept > 0 {
+                self.log_warning(format!(
+                    "Instruments Piano: {kept} note edits were made with model {:?} {:?}; they are kept.",
+                    saved.name, saved.version,
+                ));
+            }
+        }
+        if dropped > 0 {
+            self.log_warning(format!(
+                "Instruments Piano: {dropped} note edits name no key, no field or no number and were dropped."
+            ));
         }
         if let Some(host_params) = self.host.get_extension::<HostParams>() {
             host_params.rescan(&self.host, ParamRescanFlags::VALUES);

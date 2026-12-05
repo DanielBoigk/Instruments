@@ -53,6 +53,9 @@ pub struct KeyModel {
     pub tilt_db_per_velocity: Vec<f32>,
     /// Hammer contact time (s) per layer (T-042).
     pub contact_s: Vec<f64>,
+    /// Per mode, its partial number (1 = the fundamental), for edits by partial (T-047).
+    /// Empty means every mode counts as partial 1.
+    pub partial: Vec<u16>,
 }
 
 /// The rate-independent model the engine plays.
@@ -119,6 +122,7 @@ impl PianoModel {
                     contact_s: (0..v_n)
                         .map(|v| f64::from(m.contact_s().at(&[v, k])))
                         .collect(),
+                    partial: index.iter().map(|&(_, _, n)| (n + 1) as u16).collect(),
                 }
             })
             .collect();

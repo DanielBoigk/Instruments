@@ -407,6 +407,7 @@ fn snapshot() -> Snapshot {
         theme: Theme::System,
         editor_size: None,
         tuning: None,
+        notes: Vec::new(),
     }
 }
 
@@ -550,15 +551,22 @@ fn preset_round_trips_metadata_identity_and_parameter_comments() {
         creator: "Test".into(),
         description: "Line 1\nLine 2".into(),
     };
-    let text = expected.to_preset(&meta, TABLE).unwrap();
+    let text = expected
+        .to_preset(&meta, TABLE, ParamTable::new(&[]))
+        .unwrap();
     assert!(text.contains("\"1\" = -6.0 # Gain"), "{text}");
     assert!(text.contains("\"3\" = 415.0 # A4"), "{text}");
     assert_eq!(
-        Snapshot::from_preset(&text).unwrap(),
+        Snapshot::from_preset(&text, ParamTable::new(&[])).unwrap(),
         (expected.clone(), meta.clone())
     );
     expected.theme = Theme::Dark;
-    assert_eq!(expected.to_preset(&meta, TABLE).unwrap(), text);
+    assert_eq!(
+        expected
+            .to_preset(&meta, TABLE, ParamTable::new(&[]))
+            .unwrap(),
+        text
+    );
 }
 
 #[test]
@@ -566,7 +574,7 @@ fn preset_load_tolerates_unknown_ids_and_keys_and_defaults_non_finite_values() {
     let text = format!(
         "{PRESET_HEADER}\n[params]\n\"1\" = nan\n\"2\" = +inf\n\"3\" = -inf\n\"999\" = 4\nfuture = true"
     );
-    let (preset, _) = Snapshot::from_preset(&text).unwrap();
+    let (preset, _) = Snapshot::from_preset(&text, ParamTable::new(&[])).unwrap();
     let store = ParamStore::new(TABLE);
     for (cell, value) in store.cells().iter().zip([-10.0, 2.0, 450.0]) {
         cell.set_from_gui(value);
@@ -581,13 +589,13 @@ fn preset_load_tolerates_unknown_ids_and_keys_and_defaults_non_finite_values() {
 #[test]
 fn preset_rejects_wrong_format_newer_version_and_excess_bytes() {
     let good = format!("{PRESET_HEADER}\n[params]\n\"1\" = -6.0");
-    assert!(Snapshot::from_preset(&good).is_ok());
+    assert!(Snapshot::from_preset(&good, ParamTable::new(&[])).is_ok());
     for invalid in [
         good.replace("instruments-piano-preset", "other"),
         good.replace("format_version = 1", "format_version = 2"),
         format!("{good}\n#{}", "a".repeat(64 * 1024)),
     ] {
-        assert!(Snapshot::from_preset(&invalid).is_err());
+        assert!(Snapshot::from_preset(&invalid, ParamTable::new(&[])).is_err());
     }
 }
 
@@ -598,7 +606,8 @@ fn preset_tolerates_non_numeric_values() {
         let text = format!(
             "{PRESET_HEADER}\n[params]\n\"999\" = {value}\n\"1\" = -6.0\n\"3\" = {value}\n"
         );
-        let (snapshot, _) = Snapshot::from_preset(&text).expect("non-numeric values are tolerated");
+        let (snapshot, _) = Snapshot::from_preset(&text, ParamTable::new(&[]))
+            .expect("non-numeric values are tolerated");
         let store = ParamStore::new(TABLE);
         store.apply_snapshot(&snapshot);
         assert_eq!(store.cell(0).unwrap().value(), -6.0);
@@ -637,6 +646,7 @@ fn stepped_parameters_round_on_every_write() {
         theme: Theme::System,
         editor_size: None,
         tuning: None,
+        notes: Vec::new(),
     };
     assert!(store.load_state(&snapshot.to_state().unwrap(), &[]));
     assert_eq!(cell.value(), 1.0);
@@ -651,7 +661,7 @@ description = "Stepped input test."
 [params]
 "8" = 1.6
 "#;
-    let (snapshot, _) = Snapshot::from_preset(preset).unwrap();
+    let (snapshot, _) = Snapshot::from_preset(preset, ParamTable::new(&[])).unwrap();
     store.apply_snapshot(&snapshot);
     assert_eq!(cell.value(), 2.0);
 }
@@ -773,9 +783,11 @@ fn presets_carry_the_scala_tuning() {
         tuning: Some(tuning()),
         ..snapshot()
     };
-    let text = expected.to_preset(&metadata, TABLE).unwrap();
+    let text = expected
+        .to_preset(&metadata, TABLE, ParamTable::new(&[]))
+        .unwrap();
     assert!(text.contains("[tuning]"), "{text}");
-    let (loaded, _) = Snapshot::from_preset(&text).unwrap();
+    let (loaded, _) = Snapshot::from_preset(&text, ParamTable::new(&[])).unwrap();
     assert_eq!(loaded.tuning, expected.tuning);
 
     let oversized = format!(
@@ -783,7 +795,214 @@ fn presets_carry_the_scala_tuning() {
         "!".repeat(TuningFiles::MAX_FILE_BYTES + 1)
     );
     assert!(matches!(
-        Snapshot::from_preset(&oversized),
+        Snapshot::from_preset(&oversized, ParamTable::new(&[])),
         Err(PresetError::TuningTooLarge)
     ));
+}
+
+// T-047 D5, D6: per-note edits in state and presets.
+
+const TUNE: ParamDesc = ParamDesc {
+    id: 1,
+    name: "Tune",
+    group: "Note",
+    unit: "cents",
+    labels: &[],
+    min: -100.0,
+    max: 100.0,
+    default: 0.0,
+    scale: Scale::Linear,
+    class: Class::Recompute,
+    decimals: 1,
+    automatable: false,
+};
+const CONTACT: ParamDesc = ParamDesc {
+    id: 6,
+    name: "Hammer contact",
+    unit: "x",
+    min: 0.5,
+    max: 2.0,
+    default: 1.0,
+    ..TUNE
+};
+const FIELDS: ParamTable = ParamTable::new(&[TUNE, CONTACT]);
+
+fn noted() -> Snapshot {
+    Snapshot {
+        notes: vec![
+            NoteRecord {
+                midi: 60,
+                field: 1,
+                value: 3.5,
+            },
+            NoteRecord {
+                midi: 60,
+                field: 6,
+                value: 1.25,
+            },
+            NoteRecord {
+                midi: 61,
+                field: 1,
+                value: -2.0,
+            },
+            NoteRecord {
+                midi: 108,
+                field: 9,
+                value: 0.5,
+            },
+        ],
+        ..snapshot()
+    }
+}
+
+#[test]
+fn note_edits_round_trip_in_state_and_no_edits_write_no_section() {
+    let plain = snapshot().to_state().unwrap();
+    assert!(!plain.windows(4).any(|w| w == b"NOTE"));
+    let bytes = noted().to_state().unwrap();
+    assert!(bytes.windows(4).any(|w| w == b"NOTE"));
+    assert_eq!(Snapshot::from_state(&bytes, &[]).unwrap(), noted());
+}
+
+fn note_section(payload: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![4];
+    bytes.extend(2u16.to_le_bytes());
+    bytes.extend(b"PARM");
+    bytes.extend(2u32.to_le_bytes());
+    bytes.extend(0u16.to_le_bytes());
+    bytes.extend(b"NOTE");
+    bytes.extend((payload.len() as u32).to_le_bytes());
+    bytes.extend(payload);
+    bytes
+}
+
+#[test]
+fn malformed_note_sections_are_refused_and_later_versions_skipped() {
+    let mut one = vec![1];
+    one.extend(1u16.to_le_bytes());
+    one.push(60);
+    one.extend(1u16.to_le_bytes());
+    one.extend(3.0f32.to_le_bytes());
+    let loaded = Snapshot::from_state(&note_section(&one), &[]).unwrap();
+    assert_eq!(
+        loaded.notes,
+        [NoteRecord {
+            midi: 60,
+            field: 1,
+            value: 3.0
+        }]
+    );
+    // truncated record, count past the records, count over the cap
+    assert!(Snapshot::from_state(&note_section(&one[..one.len() - 1]), &[]).is_none());
+    let mut long = one.clone();
+    long[1..3].copy_from_slice(&2u16.to_le_bytes());
+    assert!(Snapshot::from_state(&note_section(&long), &[]).is_none());
+    let mut over = vec![1];
+    over.extend(((88 * 16 + 1) as u16).to_le_bytes());
+    over.extend(vec![0; (88 * 16 + 1) * 7]);
+    assert!(Snapshot::from_state(&note_section(&over), &[]).is_none());
+    assert!(Snapshot::from_state(&note_section(&[]), &[]).is_none());
+    // a later version is skipped, the rest of the state loads
+    let mut later = one.clone();
+    later[0] = 2;
+    let loaded = Snapshot::from_state(&note_section(&later), &[]).unwrap();
+    assert!(loaded.notes.is_empty());
+    // too many records to write
+    let many = Snapshot {
+        notes: vec![
+            NoteRecord {
+                midi: 60,
+                field: 1,
+                value: 0.0
+            };
+            88 * 16 + 1
+        ],
+        ..snapshot()
+    };
+    assert_eq!(many.to_state(), None);
+}
+
+#[test]
+fn presets_carry_note_edits_by_name_and_number() {
+    let metadata = PresetMetadata {
+        name: "Voiced".into(),
+        creator: "Instruments".into(),
+        description: "".into(),
+    };
+    let text = noted().to_preset(&metadata, TABLE, FIELDS).unwrap();
+    assert!(
+        text.contains("[notes.C4]\ntune = 3.5 # Tune (cents)\nhammer_contact = 1.25"),
+        "{text}"
+    );
+    assert!(text.contains("[notes.\"C#4\"]"), "{text}");
+    assert!(text.contains("[notes.C8]\n\"9\" = 0.5"), "{text}");
+    let (loaded, _) = Snapshot::from_preset(&text, FIELDS).unwrap();
+    assert_eq!(loaded.notes, noted().notes);
+
+    let by_number = r#"
+format = "instruments-piano-preset"
+format_version = 1
+[preset]
+name = ""
+creator = ""
+description = ""
+[notes."60"]
+tune = 2
+[notes.Db4]
+hammer_contact = 0.75
+[notes.H9]
+tune = 1.0
+[notes.A0]
+loudness = 1.0
+tune = "x"
+[notes.B0]
+"#;
+    let (loaded, _) = Snapshot::from_preset(by_number, FIELDS).unwrap();
+    let got: Vec<_> = loaded
+        .notes
+        .iter()
+        .map(|n| {
+            (
+                n.midi,
+                n.field,
+                n.value
+                    .is_nan()
+                    .then_some(f32::NAN)
+                    .map_or(n.value, |_| -1.0),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (NoteRecord::UNKNOWN_NOTE, 1, 1.0),
+            (21, 1, -1.0),
+            (21, NoteRecord::UNKNOWN_FIELD, 1.0),
+            (60, 1, 2.0),
+            (61, 6, 0.75),
+        ]
+    );
+    // a preset without [notes] has none
+    let (plain, _) = Snapshot::from_preset(
+        &snapshot().to_preset(&metadata, TABLE, FIELDS).unwrap(),
+        FIELDS,
+    )
+    .unwrap();
+    assert!(plain.notes.is_empty());
+}
+
+#[test]
+fn note_names_and_numbers_parse_within_the_keyboard() {
+    assert_eq!(parse_note("C4"), Some(60));
+    assert_eq!(parse_note("c#4"), Some(61));
+    assert_eq!(parse_note("Db4"), Some(61));
+    assert_eq!(parse_note("A0"), Some(21));
+    assert_eq!(parse_note("C8"), Some(108));
+    assert_eq!(parse_note(" 64 "), Some(64));
+    for bad in ["", "H4", "C", "Ab0", "C#8", "20", "109", "C4x", "-1"] {
+        assert_eq!(parse_note(bad), None, "{bad}");
+    }
+    assert_eq!(note_name(61), "C#4");
+    assert_eq!(note_name(21), "A0");
+    assert_eq!(field_key("Hammer contact"), "hammer_contact");
 }

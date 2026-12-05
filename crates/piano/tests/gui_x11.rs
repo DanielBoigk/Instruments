@@ -105,6 +105,14 @@ fn editor_embeds_in_a_parent_window_and_draws() {
         theme,
         editor_size: None,
         tuning: None,
+        // T-047: on Edit, C4 (selected) and E4 carry note edits for the captures
+        notes: if edit {
+            [(60, 1, 4.0), (60, 2, -3.0), (60, 3, 1.5), (64, 5, 2.0)]
+                .map(|(midi, field, value)| instruments_params::NoteRecord { midi, field, value })
+                .to_vec()
+        } else {
+            Vec::new()
+        },
     }
     .to_state()
     .unwrap();

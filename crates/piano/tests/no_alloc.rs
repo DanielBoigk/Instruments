@@ -62,7 +62,16 @@ fn process_without_allocating(master: Option<&Master>) {
         -6.0,
     ));
     // Edit the velocity curve and tuning while the chord rings.
-    for (id, value) in [(2, 2.0), (3, 445.0), (4, 100.0), (5, 1.0), (7, 3.0)] {
+    for (id, value) in [
+        (2, 2.0),
+        (3, 445.0),
+        (4, 100.0),
+        (5, 1.0),
+        (7, 3.0),
+        (11, 2.0),
+        (12, 0.5),
+        (13, 1.5),
+    ] {
         events.push(&ParamValueEvent::new(
             215,
             ClapId::new(id),
@@ -95,7 +104,14 @@ fn process_without_allocating(master: Option<&Master>) {
             ),
             latency: 0,
         }]);
-        if b == 1 || (master.is_some() && b % 5 == 0) {
+        // T-047: note edits change while the chord rings; the worker rebuilds, the audio thread
+        // swaps.
+        if b == 1 || b == 8 {
+            use instruments_dsp::piano::NoteField;
+            instruments_piano::testing::edit_note_of_last_instance(60, NoteField::Tune, b as f32);
+            instruments_piano::testing::edit_note_of_last_instance(64, NoteField::Contact, 1.5);
+        }
+        if b == 1 || b == 8 || (master.is_some() && b % 5 == 0) {
             if let Some(master) = master {
                 let a4 = 430.0 + b as f64;
                 master.a4.store(a4.to_bits(), Ordering::Relaxed);

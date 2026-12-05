@@ -79,6 +79,7 @@ impl DefaultPluginFactory for PianoPlugin {
         let params = SharedParams::default();
         let editor_notes = Arc::new(EditorNotes::default());
         testing::created(&editor_notes);
+        testing::created_requests(&params.recompute);
         // One MTS-ESP client per instance (T-049 D2); without libMTS it never has a master.
         params.recompute.set_external(testing::external_tuning());
         Ok(PianoShared {
@@ -231,15 +232,33 @@ pub mod testing {
     use std::cell::{Cell, RefCell};
     use std::sync::Arc;
 
-    use instruments_dsp::piano::ExternalTuning;
+    use instruments_dsp::piano::{ExternalTuning, NoteField, SettingsRequests};
     use instruments_tuning::MtsClient;
 
     use crate::notes::EditorNotes;
+    /// The per-note fields' metadata (T-047), for preset round trips in tests.
+    pub use crate::params::NOTE_FIELDS;
 
     thread_local! {
         static EXTERNAL: RefCell<Option<Arc<dyn ExternalTuning>>> = const { RefCell::new(None) };
         static EDITOR: RefCell<Option<Arc<EditorNotes>>> = const { RefCell::new(None) };
         static EDITOR_START: Cell<(bool, u8)> = const { Cell::new((false, 0)) };
+        static REQUESTS: RefCell<Option<Arc<SettingsRequests>>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn created_requests(requests: &Arc<SettingsRequests>) {
+        REQUESTS.with_borrow_mut(|r| *r = Some(Arc::clone(requests)));
+    }
+
+    /// Sets a per-note edit (T-047) of the plugin instance this thread created last, as the
+    /// inspector does: `field` is a [`NoteField`].
+    pub fn edit_note_of_last_instance(midi: u8, field: NoteField, value: f32) {
+        let requests = REQUESTS
+            .with_borrow(Clone::clone)
+            .expect("a plugin instance on this thread");
+        let mut edits = requests.note_edits();
+        edits.set(midi, field, value);
+        requests.set_note_edits(&edits);
     }
 
     /// Replaces the MTS-ESP client of the instances this thread creates afterwards, so that

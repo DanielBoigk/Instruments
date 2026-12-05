@@ -33,6 +33,7 @@ fn partial(frequency: f64) -> PianoEngine {
         excite_db: vec![0.0],
         tilt_db_per_velocity: vec![0.0],
         contact_s: vec![0.005],
+        partial: vec![1],
     };
     let mut engine = PianoEngine::from_model(PianoModel {
         keys,
@@ -343,6 +344,7 @@ fn tilted(tilt: [f32; 4]) -> PianoEngine {
         excite_db: vec![-10.0, -14.0, -18.0, -22.0, 0.0, -2.0, -4.0, -6.0],
         tilt_db_per_velocity: tilt.to_vec(),
         contact_s: vec![0.002, 0.001],
+        partial: vec![1, 2, 3, 4],
     };
     let mut engine = PianoEngine::from_model(PianoModel {
         keys,
@@ -510,4 +512,71 @@ fn the_worker_follows_an_external_tuning_while_a_note_sounds() {
             }
         }
     }
+}
+
+/// T-047 D4: note edits reach the engine through the worker like settings; a burst coalesces,
+/// equal edits publish nothing, and a rebuild with edits stays a matter of milliseconds.
+#[test]
+fn worker_applies_note_edits_and_coalesces_a_drag() {
+    use crate::piano::edits::{NoteEdits, NoteField};
+    let mut engine = PianoEngine::new(
+        &PianoModelV4::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../models/piano/salamander-c5/2026-12-04"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let requests = Arc::new(SettingsRequests::default());
+    engine.activate(RATE, requests.clone()).unwrap();
+    let stats = engine.worker.as_ref().unwrap().stats.clone();
+    let generation = requests.generation();
+    requests.set_note_edits(&NoteEdits::default());
+    assert_eq!(
+        requests.generation(),
+        generation,
+        "unchanged edits publish nothing"
+    );
+    let mut edits = NoteEdits::default();
+    let start = Instant::now();
+    for i in 0..100 {
+        edits.set(60, NoteField::Contact, 1.0 + i as f32 * 0.005);
+        requests.set_note_edits(&edits);
+    }
+    while engine.set.contact[39] != 1.495_f32 as f64 && start.elapsed() < Duration::from_millis(50)
+    {
+        block(&mut engine);
+        thread::sleep(Duration::from_micros(100));
+    }
+    let builds = stats.built.load(Ordering::Relaxed);
+    eprintln!(
+        "note edits: {:?}, {builds} builds per 100 requests",
+        start.elapsed()
+    );
+    assert_eq!(engine.set.contact[39], f64::from(1.0 + 99.0 * 0.005_f32));
+    assert!((1..10).contains(&builds));
+    let model = Arc::clone(&engine.model);
+    let built = Instant::now();
+    let _ = CoeffSet::build(&model, RATE, &Settings::default(), None, Some(&edits));
+    let took = built.elapsed();
+    if took > Duration::from_millis(10) {
+        eprintln!("warning: a rebuild with note edits took {took:?}");
+    }
+}
+
+/// T-047: the contact factor lengthens the key's hammer contact at the strike.
+#[test]
+fn contact_factor_scales_the_contact_length() {
+    let mut engine = partial(C4);
+    engine.event(STRIKE);
+    let len = engine.keys[39].len;
+    let model = Arc::clone(&engine.model);
+    let longer = Settings {
+        contact: 2.0,
+        ..Settings::default()
+    };
+    engine.prepare_settings(RATE, longer, None, None);
+    engine.event(STRIKE);
+    assert!((engine.keys[39].len - 2.0 * len).abs() < 1e-9);
+    drop(model);
 }

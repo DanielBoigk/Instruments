@@ -6,6 +6,7 @@ use instruments_model_format::piano::{KEYS, PianoModelV4};
 
 use super::coeffs::{CoeffSet, Settings};
 use super::contact;
+use super::edits::NoteEdits;
 use super::exchange::{AudioExchange, SettingsRequests, Worker};
 use super::key::KeyState;
 use super::model::{ModelError, PianoModel};
@@ -123,7 +124,8 @@ impl PianoEngine {
         let generation = requests.generation();
         let settings = requests.settings();
         let targets = requests.targets(&settings);
-        self.prepare_settings(sample_rate, settings, targets.as_ref());
+        let edits = requests.note_edits();
+        self.prepare_settings(sample_rate, settings, targets.as_ref(), Some(&edits));
         let (worker, exchange) = Worker::start(
             Arc::clone(&self.model),
             sample_rate,
@@ -131,6 +133,7 @@ impl PianoEngine {
             generation,
             settings,
             targets,
+            edits,
         )?;
         self.worker = Some(worker);
         self.exchange = Some(exchange);
@@ -177,9 +180,10 @@ impl PianoEngine {
         sample_rate: f64,
         settings: Settings,
         targets: Option<&KeyTargets>,
+        edits: Option<&NoteEdits>,
     ) {
         self.sample_rate = sample_rate;
-        *self.set = CoeffSet::with_targets(&self.model, sample_rate, &settings, targets);
+        *self.set = CoeffSet::build(&self.model, sample_rate, &settings, targets, edits);
         self.state = ModeState::zeros(self.set.bank.len());
         self.gain_coef = (1.0 - (-1.0 / (GAIN_SMOOTH_S * sample_rate)).exp()) as f32;
         self.reset();
@@ -264,7 +268,9 @@ impl PianoEngine {
             // (it follows the new contact) and the mode keeps what it holds
             self.state.ur[b] += 10f64.powf(e / 20.0) as f32;
         }
-        let len = self.model.contact_s(k, midi_velocity) * self.sample_rate;
+        // T-047: the instrument's and the note's factor on the contact time
+        let factor = set.contact.get(k).copied().unwrap_or(1.0);
+        let len = self.model.contact_s(k, midi_velocity) * factor * self.sample_rate;
         let ks = &mut self.keys[k];
         ks.len = len;
         ks.steps = contact::steps(len);
@@ -357,7 +363,7 @@ impl PianoEngine {
 impl Processor for PianoEngine {
     fn prepare(&mut self, sample_rate: f64, _max_block: usize) {
         self.stop_worker();
-        self.prepare_settings(sample_rate, Settings::default(), None);
+        self.prepare_settings(sample_rate, Settings::default(), None, None);
     }
 
     fn reset(&mut self) {

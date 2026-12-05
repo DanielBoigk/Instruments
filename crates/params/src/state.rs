@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use crate::ParamStore;
+use crate::{NoteRecord, ParamStore};
 
 const VERSION: u8 = 4;
 pub(crate) const MAX_PARAMETERS: usize = 1024;
@@ -39,6 +39,11 @@ impl From<u8> for Theme {
 const EDIT_V1: u8 = 1;
 const EDIT_V2: u8 = 2;
 const SCAL_VERSION: u8 = 1;
+/// `NOTE` v1 (T-047 D5): `[1, count u16, count × (midi u8, field u16, value f32)]`.
+const NOTE_VERSION: u8 = 1;
+const NOTE_RECORD: usize = 7;
+/// More records than 88 keys × 16 fields is refused.
+pub(crate) const MAX_NOTE_RECORDS: usize = 88 * 16;
 
 /// A loaded Scala tuning (T-049 D6): the files' names and their text, so that a project or a
 /// preset plays the same on a machine without the files. An empty `kbm` means no mapping.
@@ -69,7 +74,7 @@ impl TuningFiles {
 
 /// A main-thread copy of instrument values and editor preferences, with an optional model
 /// identity and Scala tuning.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
     pub params: Vec<(u32, f32)>,
     pub model: Option<ModelId>,
@@ -77,6 +82,8 @@ pub struct Snapshot {
     /// The editor's last size in logical points (T-045), `None` for the default size.
     pub editor_size: Option<[u16; 2]>,
     pub tuning: Option<TuningFiles>,
+    /// Per-note edits (T-047), in the `NOTE` section; empty writes no section.
+    pub notes: Vec<NoteRecord>,
 }
 
 impl Snapshot {
@@ -85,7 +92,13 @@ impl Snapshot {
         if self.params.len() > MAX_PARAMETERS {
             return None;
         }
-        let count = 2 + u16::from(self.model.is_some()) + u16::from(self.tuning.is_some());
+        if self.notes.len() > MAX_NOTE_RECORDS {
+            return None;
+        }
+        let count = 2
+            + u16::from(self.model.is_some())
+            + u16::from(self.tuning.is_some())
+            + u16::from(!self.notes.is_empty());
         let mut bytes = vec![VERSION];
         bytes.extend(count.to_le_bytes());
         bytes.extend(b"PARM");
@@ -118,6 +131,17 @@ impl Snapshot {
             for field in fields {
                 bytes.extend((field.len() as u16).to_le_bytes());
                 bytes.extend(field.as_bytes());
+            }
+        }
+        if !self.notes.is_empty() {
+            bytes.extend(b"NOTE");
+            bytes.extend(((3 + self.notes.len() * NOTE_RECORD) as u32).to_le_bytes());
+            bytes.push(NOTE_VERSION);
+            bytes.extend((self.notes.len() as u16).to_le_bytes());
+            for note in &self.notes {
+                bytes.push(note.midi);
+                bytes.extend(note.field.to_le_bytes());
+                bytes.extend(note.value.to_le_bytes());
             }
         }
         bytes.extend(b"EDIT");
@@ -160,10 +184,7 @@ impl Snapshot {
         };
         Some(Self {
             params,
-            model: None,
-            theme: Theme::System,
-            editor_size: None,
-            tuning: None,
+            ..Self::default()
         })
     }
 
@@ -175,6 +196,7 @@ impl Snapshot {
         let mut theme = Theme::System;
         let mut editor_size = None;
         let mut tuning = None;
+        let mut notes = Vec::new();
         for _ in 0..u16::from_le_bytes(*count) {
             let (tag, rest) = sections.split_first_chunk::<4>()?;
             let (len, rest) = rest.split_first_chunk::<4>()?;
@@ -209,6 +231,7 @@ impl Snapshot {
                     _ => {}
                 },
                 b"SCAL" => tuning = Some(decode_tuning(section)?),
+                b"NOTE" => notes = decode_notes(section)?,
                 _ => {}
             }
         }
@@ -221,8 +244,34 @@ impl Snapshot {
             theme,
             editor_size,
             tuning,
+            notes,
         })
     }
+}
+
+/// A `NOTE` section. A later version is skipped (an older build keeps the rest of the state);
+/// a malformed v1 section refuses the state, like a malformed `SCAL`.
+fn decode_notes(section: &[u8]) -> Option<Vec<NoteRecord>> {
+    let (&version, rest) = section.split_first()?;
+    if version != NOTE_VERSION {
+        return Some(Vec::new());
+    }
+    let (count, records) = rest.split_first_chunk::<2>()?;
+    let count = usize::from(u16::from_le_bytes(*count));
+    if count > MAX_NOTE_RECORDS || records.len() != count * NOTE_RECORD {
+        return None;
+    }
+    let (records, _) = records.as_chunks::<NOTE_RECORD>();
+    Some(
+        records
+            .iter()
+            .map(|&[midi, f0, f1, v0, v1, v2, v3]| NoteRecord {
+                midi,
+                field: u16::from_le_bytes([f0, f1]),
+                value: f32::from_le_bytes([v0, v1, v2, v3]),
+            })
+            .collect(),
+    )
 }
 
 /// A `SCAL` section: version, then name and text of the `.scl` and the `.kbm`, each a
@@ -284,9 +333,7 @@ impl ParamStore {
                 .map(|cell| (cell.desc().id, cell.value()))
                 .collect(),
             model,
-            theme: Theme::System,
-            editor_size: None,
-            tuning: None,
+            ..Snapshot::default()
         }
     }
 

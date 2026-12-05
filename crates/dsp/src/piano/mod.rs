@@ -10,6 +10,7 @@
 
 mod coeffs;
 pub mod contact;
+mod edits;
 mod engine;
 mod exchange;
 mod key;
@@ -18,6 +19,7 @@ pub mod resonator;
 mod tuning;
 
 pub use coeffs::Settings;
+pub use edits::{NoteEdits, NoteField};
 pub use engine::{ACTIVITY_THRESHOLD, PianoEngine, PianoKeyState};
 pub use exchange::{ExternalTuning, SettingsRequests};
 pub use model::ModelError;

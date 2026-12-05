@@ -1,6 +1,7 @@
 //! The plugin GUI: egui through egui-baseview, embedded in the window the host provides
 //! (ADR-0006). Parameters and engine telemetry cross threads through atomics.
 
+mod inspector;
 mod keyboard;
 mod meter;
 mod outline;
@@ -148,6 +149,7 @@ impl<'host> PianoGui<'host> {
                 keyboard::Player::new(Arc::clone(&shared.editor_notes), Arc::clone(&host.handle)),
                 Arc::clone(&shared.selected_note),
             ),
+            inspector: inspector::Inspector::default(),
         };
         app.dock
             .set_zoom(keyboard::Zoom::ALL[usize::from(start_zoom).min(2)]);
@@ -265,6 +267,8 @@ struct EditorApp {
     grip: Grip,
     /// Keyboard, note picker, Audition and the editor's notes (T-046).
     dock: keyboard::Dock,
+    /// The Edit tab's inspector (T-047).
+    inspector: inspector::Inspector,
 }
 
 /// The corner grip (T-045 D1): a drag asks the main thread, through `request`, to have the
@@ -590,17 +594,32 @@ impl EditorApp {
         });
     }
 
-    /// The Edit tab: microtuning (T-049) above the place of T-047's inspector.
+    /// The Edit tab: the inspector (T-047), then microtuning (T-049), which a wide window also
+    /// shows on Play.
     fn edit(&mut self, ui: &mut Ui, palette: Palette) {
+        let class = WidthClass::of(ui.ctx().content_rect().width());
+        // The note list scrolls on its own: about as tall as the rows beside it, less in a low
+        // window.
+        let list_height = (ui.available_height() - 64.0).clamp(120.0, 300.0);
         egui::ScrollArea::vertical().id_salt("edit").show(ui, |ui| {
+            let frame = inspector::Frame {
+                params: &self.params,
+                host: &self.host,
+                state_dirty: &self.state_dirty,
+                palette,
+                class,
+                list_height,
+            };
+            if let Some(note) = self.inspector.show(ui, &frame, self.dock.selected()) {
+                self.dock.choose(note);
+            }
+            ui.separator();
             let cells = self.params.store.cells();
             for (group, controls) in control_sections(cells, &EDIT_GROUPS) {
                 Self::control_section(ui, group, controls, &self.host, palette, &|_| true);
             }
             self.tunings
                 .show(ui, &self.params, &self.host, &self.state_dirty, palette);
-            ui.separator();
-            ui.label("The model inspector is planned for T-047.");
         });
     }
 

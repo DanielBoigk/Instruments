@@ -267,12 +267,15 @@ fn recompute_parameters_have_stable_host_metadata() {
     let (_entry, mut plugin) = load();
     let handle = plugin.plugin_handle();
     let params = handle.get_extension::<PluginParams>().unwrap();
-    assert_eq!(params.count(&handle), 10);
+    assert_eq!(params.count(&handle), 13);
     let mut info = ParamInfoBuffer::new();
     for (index, id, name, min, max, default) in [
         (1, 2, b"String sustain".as_slice(), 0.25, 4.0, 1.0),
         (2, 3, b"A4".as_slice(), 415.0, 466.0, 440.0),
         (8, 9, b"Hardest touch".as_slice(), 64.0, 127.0, 127.0), // T-050
+        (10, 11, b"Brightness".as_slice(), -6.0, 6.0, 0.0),      // T-047 D3
+        (11, 12, b"Release".as_slice(), 0.25, 4.0, 1.0),
+        (12, 13, b"Hammer contact".as_slice(), 0.5, 2.0, 1.0),
     ] {
         let info = params.get_info(&handle, index, &mut info).unwrap();
         assert_eq!(info.id, ClapId::new(id));
@@ -621,6 +624,7 @@ fn mismatched_model_loads_parameters_and_logs_once() {
         theme: instruments_params::Theme::System,
         editor_size: None,
         tuning: None,
+        notes: Vec::new(),
     }
     .to_state()
     .unwrap();
@@ -851,17 +855,25 @@ fn new_parameters_round_trip_through_state_and_preset() {
         theme: instruments_params::Theme::System,
         editor_size: None,
         tuning: None,
+        notes: Vec::new(),
     };
     state
         .load(&handle, &mut snapshot.to_state().unwrap().as_slice())
         .unwrap();
     let mut saved = Vec::new();
     state.save(&handle, &mut saved).unwrap();
-    let (mut round_trip, metadata) =
-        Snapshot::from_preset(include_str!("../presets/default.inpiano")).unwrap();
+    let (mut round_trip, metadata) = Snapshot::from_preset(
+        include_str!("../presets/default.inpiano"),
+        instruments_piano::testing::NOTE_FIELDS,
+    )
+    .unwrap();
     round_trip.params = Snapshot::from_state(&saved, &[]).unwrap().params;
     let preset = round_trip
-        .to_preset(&metadata, instruments_params::ParamTable::new(&[]))
+        .to_preset(
+            &metadata,
+            instruments_params::ParamTable::new(&[]),
+            instruments_piano::testing::NOTE_FIELDS,
+        )
         .unwrap();
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("t018-round-trip-{}.inpiano", std::process::id()));
@@ -907,6 +919,7 @@ fn project_theme_loads_saves_and_survives_preset_loads() {
             theme,
             editor_size: None,
             tuning: None,
+            notes: Vec::new(),
         }
         .to_state()
         .unwrap();
@@ -992,6 +1005,7 @@ fn editor_size_is_resizable_kept_in_the_project_and_not_in_presets() {
             theme: instruments_params::Theme::System,
             editor_size,
             tuning: None,
+            notes: Vec::new(),
         }
         .to_state()
         .unwrap()
@@ -1022,8 +1036,13 @@ fn maestro_velocity_preset_loads_from_file() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../presets/maestro/maestro-velocity.inpiano");
     let text = std::fs::read_to_string(&path).unwrap();
-    let (snapshot, _) = Snapshot::from_preset(&text).unwrap();
-    let (default, _) = Snapshot::from_preset(include_str!("../presets/default.inpiano")).unwrap();
+    let (snapshot, _) =
+        Snapshot::from_preset(&text, instruments_piano::testing::NOTE_FIELDS).unwrap();
+    let (default, _) = Snapshot::from_preset(
+        include_str!("../presets/default.inpiano"),
+        instruments_piano::testing::NOTE_FIELDS,
+    )
+    .unwrap();
     assert_eq!(
         snapshot.model, default.model,
         "the preset names another model"

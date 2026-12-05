@@ -4,7 +4,9 @@ use std::fmt::{self, Write as _};
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
-use crate::{ModelId, ParamTable, Snapshot, Theme, TuningFiles};
+use crate::{
+    ModelId, NoteRecord, ParamTable, Snapshot, TuningFiles, field_key, note_name, parse_note,
+};
 
 const FORMAT: &str = "instruments-piano-preset";
 const VERSION: u32 = 1;
@@ -54,13 +56,44 @@ struct PresetFile {
     tuning: Option<TuningFiles>,
     #[serde(default, skip_serializing_if = "Table::is_empty")]
     params: Table,
+    /// Per-note edits (T-047 D6): `[notes.C4]` (or `[notes."60"]`), keys = field keys.
+    #[serde(default, skip_serializing_if = "Table::is_empty")]
+    notes: Table,
+}
+
+fn number(value: &Value) -> f32 {
+    match value {
+        Value::Float(value) if !value.is_finite() => f32::NAN,
+        Value::Float(value) => value.clamp(-f64::from(f32::MAX), f64::from(f32::MAX)) as f32,
+        Value::Integer(value) => *value as f32,
+        // Like a non-finite number: a known id takes its default, an unknown id is ignored.
+        _ => f32::NAN,
+    }
+}
+
+/// The field id a `[notes]` key names: a field key (`hammer_contact`) or a number.
+fn field_id(key: &str, fields: ParamTable) -> u16 {
+    fields
+        .entries()
+        .iter()
+        .find(|desc| field_key(desc.name) == key)
+        .map(|desc| desc.id)
+        .or_else(|| key.parse::<u32>().ok())
+        .and_then(|id| u16::try_from(id).ok())
+        .unwrap_or(NoteRecord::UNKNOWN_FIELD)
 }
 
 impl Snapshot {
     pub const MAX_PRESET_BYTES: usize = 64 * 1024;
 
-    /// Reads a preset. Non-finite or non-numeric values use the parameter's default on application.
-    pub fn from_preset(text: &str) -> Result<(Self, PresetMetadata), PresetError> {
+    /// Reads a preset. Non-finite or non-numeric values use the parameter's default on
+    /// application. `fields` names the per-note fields of `[notes]`; unknown notes and fields
+    /// come back as [`NoteRecord::UNKNOWN_NOTE`] and [`NoteRecord::UNKNOWN_FIELD`] records, so
+    /// that the plugin can report them.
+    pub fn from_preset(
+        text: &str,
+        fields: ParamTable,
+    ) -> Result<(Self, PresetMetadata), PresetError> {
         if text.len() > Self::MAX_PRESET_BYTES {
             return Err(PresetError::TooLarge);
         }
@@ -76,35 +109,51 @@ impl Snapshot {
             let Ok(id) = key.parse::<u32>() else {
                 continue;
             };
-            let value = match value {
-                Value::Float(value) if !value.is_finite() => f32::NAN,
-                Value::Float(value) => {
-                    value.clamp(-f64::from(f32::MAX), f64::from(f32::MAX)) as f32
-                }
-                Value::Integer(value) => value as f32,
-                // Like a non-finite number: a known id takes its default, an unknown id is ignored.
-                _ => f32::NAN,
-            };
-            params.push((id, value));
+            params.push((id, number(&value)));
         }
         params.sort_by_key(|(id, _)| *id);
+        let mut notes = Vec::new();
+        for (key, value) in &file.notes {
+            let midi = parse_note(key).unwrap_or(NoteRecord::UNKNOWN_NOTE);
+            let Value::Table(table) = value else {
+                notes.push(NoteRecord {
+                    midi,
+                    field: NoteRecord::UNKNOWN_FIELD,
+                    value: f32::NAN,
+                });
+                continue;
+            };
+            for (key, value) in table {
+                notes.push(NoteRecord {
+                    midi,
+                    field: field_id(key, fields),
+                    value: number(value),
+                });
+            }
+        }
+        if notes.len() > crate::state::MAX_NOTE_RECORDS {
+            return Err(PresetError::TooLarge);
+        }
+        notes.sort_by_key(|note| (note.midi, note.field));
         Ok((
             Self {
                 params,
                 model: file.model,
-                theme: Theme::System,
-                editor_size: None,
                 tuning: file.tuning,
+                notes,
+                ..Self::default()
             },
             file.preset,
         ))
     }
 
-    /// Writes a preset with parameter names from the supplied table as comments.
+    /// Writes a preset with parameter names from the supplied table as comments, and the
+    /// per-note edits under `[notes.<name>]` with the field keys of `fields`.
     pub fn to_preset(
         &self,
         metadata: &PresetMetadata,
         table: ParamTable,
+        fields: ParamTable,
     ) -> Result<String, PresetError> {
         let header = PresetFile {
             format: FORMAT.into(),
@@ -113,6 +162,7 @@ impl Snapshot {
             model: self.model.clone(),
             tuning: self.tuning.clone(),
             params: Table::new(),
+            notes: Table::new(),
         };
         let mut text = toml::to_string(&header).map_err(PresetError::Encode)?;
         text.push_str("\n[params]\n");
@@ -122,6 +172,36 @@ impl Snapshot {
             if let Some(index) = table.index(id) {
                 let name = table.entries()[index].name.replace(['\n', '\r'], " ");
                 write!(text, " # {name}").unwrap();
+            }
+            text.push('\n');
+        }
+        let mut notes: Vec<_> = self
+            .notes
+            .iter()
+            .filter(|n| (21..=108).contains(&n.midi))
+            .collect();
+        notes.sort_by_key(|note| (note.midi, note.field));
+        let mut last = None;
+        for note in notes {
+            if last != Some(note.midi) {
+                last = Some(note.midi);
+                let name = note_name(note.midi);
+                if name.contains('#') {
+                    write!(text, "\n[notes.\"{name}\"]\n").unwrap();
+                } else {
+                    write!(text, "\n[notes.{name}]\n").unwrap();
+                }
+            }
+            let desc = fields
+                .index(u32::from(note.field))
+                .map(|i| &fields.entries()[i]);
+            match desc {
+                Some(desc) => write!(text, "{}", field_key(desc.name)).unwrap(),
+                None => write!(text, "\"{}\"", note.field).unwrap(),
+            }
+            write!(text, " = {}", Value::Float(f64::from(note.value))).unwrap();
+            if let Some(desc) = desc {
+                write!(text, " # {} ({})", desc.name, desc.unit).unwrap();
             }
             text.push('\n');
         }

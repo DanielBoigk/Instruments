@@ -29,7 +29,6 @@ The tasks still to do, by category. Read only your category's page (linked in ea
 - **T-024** Multithreading (only if one core is not enough) — after T-011, T-008
 - **T-029** Quality levels and cost settings — after T-008, T-025
 - **T-030** Settings export/import from the GUI — after T-019, T-020
-- **T-047** [[t-047-editor-inspector|Editor inspector]] — after T-044, T-019 (*page written, decisions for review*)
 - **T-051** [[t-051-soft-layers-refit-experiment|Experiment: v1 and v2 as excitation layers]] — after T-035
 
 ## [[backlog-electric-piano|Electric piano]]
@@ -51,5 +50,6 @@ The tasks still to do, by category. Read only your category's page (linked in ea
 ## Left over from done tasks
 
 - Maintainer: play the editor's keyboard in a DAW ([[t-046-keys-from-the-editor|T-046]]): click and glide in Play, Audition and selection in Edit, zoom, the note picker; a host note and a mouse note on one key.
+- Maintainer: edit a note in the inspector in a DAW ([[t-047-editor-inspector|T-047]]): hear *Tune*, *Level*, *Brightness*, *Sustain*, *Release*, *Hammer contact* on one note; the project's dirty mark; save and reopen; a preset with `[notes]`.
 - Maintainer: MAPS checksums ([[t-014-dataset-download-scripts|T-014]]): registered 2026-12-04, waiting for the access mail; then download ENSTDkCl + ENSTDkAm (ISOL) into `data/maps/`, `download.jl record maps`, paste into `data-sources.toml`.
 - Raspberry Pi 5 run of the [[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]] benchmark.

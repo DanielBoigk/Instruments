@@ -18,10 +18,13 @@ fn layout_has_one_control_per_parameter_in_spec_order() {
         ["Microtuning"]
     );
 
+    // T-047 D3: *Voicing* is only in the inspector's Instrument scope (with *Strings*).
+    assert_eq!(inspector::INSTRUMENT_GROUPS, ["Strings", "Voicing"]);
     let mut ids = Vec::new();
     for (group, controls) in sections
         .into_iter()
         .chain(control_sections(cells, &EDIT_GROUPS))
+        .chain(control_sections(cells, &["Voicing"]))
     {
         for control in controls {
             assert_eq!(control.desc().group, group);
@@ -113,6 +116,7 @@ fn editor_accepts_typed_values_and_resets_the_clicked_parameter() {
         tunings: tunings::TuningsPanel::scan(None),
         grip: Grip::new(Arc::default()),
         dock: test_dock(),
+        inspector: inspector::Inspector::default(),
     };
     let params = Arc::clone(&editor.params);
     let ctx = Context::default();
@@ -347,12 +351,14 @@ fn edit_tab_shows_microtuning_and_a_master_greys_the_tuning_controls() {
         tunings: tunings::TuningsPanel::scan(None),
         grip: Grip::new(Arc::default()),
         dock: test_dock(),
+        inspector: inspector::Inspector::default(),
     };
     let ctx = Context::default();
     EditorApp::configure(&ctx);
     let screen = Rect::from_min_size(
         Pos2::ZERO,
-        vec2(size::DEFAULT[0] as f32, size::DEFAULT[1] as f32),
+        // tall: Microtuning sits under the inspector (T-047)
+        vec2(size::DEFAULT[0] as f32, 1000.0),
     );
     let texts = |editor: &mut EditorApp| {
         let mut output = ctx.run_ui(
@@ -482,6 +488,7 @@ fn test_editor(tab: Tab) -> EditorApp {
         tunings: tunings::TuningsPanel::scan(None),
         grip: Grip::new(Arc::default()),
         dock: test_dock(),
+        inspector: inspector::Inspector::default(),
     }
 }
 
@@ -1005,4 +1012,241 @@ fn pedal_slots_stay_put_when_the_sustain_state_changes() {
     }
     assert_eq!(positions[0], positions[1]);
     assert_eq!(positions[1], positions[2]);
+}
+
+// T-047: the inspector.
+
+fn inspector_harness(size: egui::Vec2) -> KeyboardHarness {
+    let mut h = KeyboardHarness::new(Tab::Edit);
+    h.size = size;
+    h.frame(vec![]);
+    h.frame(vec![]);
+    h
+}
+
+fn click(h: &mut KeyboardHarness, pos: egui::Pos2) {
+    h.move_to(pos);
+    h.button(pos, true);
+    h.button(pos, false);
+}
+
+fn key_event(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }
+}
+
+/// Types `text` into the field showing `shown` and ends with `end` (Enter or Escape).
+fn type_into(h: &mut KeyboardHarness, shown: &str, text: &str, end: egui::Key) {
+    let field = button_rect(h, shown).center();
+    click(h, field);
+    h.frame(vec![
+        key_event(egui::Key::A, egui::Modifiers::COMMAND),
+        egui::Event::Text(text.into()),
+    ]);
+    h.frame(vec![key_event(end, egui::Modifiers::NONE)]);
+    h.frame(vec![]);
+}
+
+fn drawn(h: &mut KeyboardHarness) -> Vec<String> {
+    let editor = &mut h.editor;
+    h.time += 0.01;
+    let mut output = h.ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, h.size)),
+            time: Some(h.time),
+            focused: h.focused,
+            ..Default::default()
+        },
+        |ui| editor.draw(ui),
+    );
+    output.textures_delta.clear();
+    output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn edits(h: &KeyboardHarness) -> instruments_dsp::piano::NoteEdits {
+    h.editor.params.recompute.note_edits()
+}
+
+/// D7: the note list, the keyboard and the inspector's target share one selection.
+#[test]
+fn the_note_list_and_the_keyboard_select_the_same_note() {
+    let mut h = inspector_harness(egui::vec2(720.0, 1000.0));
+    let shown = drawn(&mut h);
+    assert!(shown.iter().any(|t| t == "C4 · MIDI 60"), "{shown:?}");
+    // a row of the list: name, number, edits
+    let row = shown
+        .iter()
+        .find(|t| t.starts_with("D4 "))
+        .cloned()
+        .expect("D4 in the list");
+    let pos = button_rect(&mut h, &row).center();
+    click(&mut h, pos);
+    assert_eq!(h.editor.dock.selected(), 62);
+    assert!(drawn(&mut h).iter().any(|t| t == "D4 · MIDI 62"));
+    assert!(
+        h.changes().is_empty(),
+        "selecting from the list plays nothing"
+    );
+    // a click on the keyboard in Edit selects too, and the target follows
+    let key = h.key(64, 0.8);
+    click(&mut h, key);
+    assert_eq!(h.editor.dock.selected(), 64);
+    assert!(drawn(&mut h).iter().any(|t| t == "E4 · MIDI 64"));
+}
+
+/// D9, D2: a typed value commits on Enter and marks the state dirty; Escape restores; text
+/// that is no number stays with a message and changes nothing; the source line follows.
+#[test]
+fn typed_note_values_commit_restore_and_report_invalid_text() {
+    use instruments_dsp::piano::NoteField;
+    let mut h = inspector_harness(egui::vec2(720.0, 1000.0));
+    assert!(drawn(&mut h).iter().any(|t| t == "inherits Gain"));
+    type_into(&mut h, "0.0 dB", "6", egui::Key::Enter);
+    assert_eq!(edits(&h).get(60, NoteField::Level), Some(6.0));
+    assert!(h.editor.state_dirty.load(Ordering::Acquire));
+    let shown = drawn(&mut h);
+    assert!(shown.iter().any(|t| t == "6.0 dB"), "{shown:?}");
+    assert!(shown.iter().any(|t| t == "on top of Gain"));
+    assert!(
+        shown
+            .iter()
+            .any(|t| t.starts_with("C4") && t.contains("1 edit"))
+    );
+
+    type_into(&mut h, "6.0 dB", "-3", egui::Key::Escape);
+    assert_eq!(
+        edits(&h).get(60, NoteField::Level),
+        Some(6.0),
+        "Escape restores"
+    );
+    assert!(drawn(&mut h).iter().any(|t| t == "6.0 dB"));
+
+    type_into(&mut h, "6.0 dB", "loud", egui::Key::Enter);
+    assert_eq!(edits(&h).get(60, NoteField::Level), Some(6.0));
+    let shown = drawn(&mut h);
+    assert!(
+        shown.iter().any(|t| t == "loud"),
+        "the draft stays: {shown:?}"
+    );
+    assert!(shown.iter().any(|t| t.starts_with("Not a number")));
+
+    // a factor shows its effective value with the instrument's (the last "1.00 ×" field is
+    // Hammer contact's)
+    h.editor.params.store.cells()[crate::params::CONTACT].set_from_gui(1.5);
+    type_into(&mut h, "1.00 ×", "0.8", egui::Key::Enter);
+    assert_eq!(edits(&h).get(60, NoteField::Contact), Some(0.8));
+    let shown = drawn(&mut h);
+    assert!(
+        shown
+            .iter()
+            .any(|t| t == "effective 1.20 × with Hammer contact 1.50 ×"),
+        "{shown:?}"
+    );
+    assert!(
+        shown
+            .iter()
+            .any(|t| t == "inherits 1.00 × from String sustain")
+    );
+}
+
+/// D8: per-row reset, *Reset note*, *Reset all notes* after a confirmation, the *Modified*
+/// filter.
+#[test]
+fn resets_and_the_modified_filter() {
+    use instruments_dsp::piano::NoteField;
+    let mut h = inspector_harness(egui::vec2(720.0, 1000.0));
+    type_into(&mut h, "0.0 cents", "5", egui::Key::Enter);
+    type_into(&mut h, "0.0 dB", "-2", egui::Key::Enter);
+    let mut other = edits(&h);
+    other.set(72, NoteField::Release, 2.0);
+    h.editor.params.recompute.set_note_edits(&other);
+    assert_eq!(edits(&h).count(60), 2);
+
+    // Modified: only the edited rows and notes
+    let pos = button_rect(&mut h, "Modified").center();
+    click(&mut h, pos);
+    let shown = drawn(&mut h);
+    assert!(shown.iter().any(|t| t == "Tune") && shown.iter().any(|t| t == "Level"));
+    assert!(!shown.iter().any(|t| t == "Brightness"), "{shown:?}");
+    assert!(shown.iter().any(|t| t.starts_with("C5 ")));
+    assert!(!shown.iter().any(|t| t.starts_with("D4 ")));
+
+    // one row's reset
+    let reset = button_rect(&mut h, "Reset").center();
+    click(&mut h, reset);
+    assert_eq!(edits(&h).count(60), 1);
+    // the note's reset
+    let pos = button_rect(&mut h, "Reset note").center();
+    click(&mut h, pos);
+    assert_eq!(edits(&h).count(60), 0);
+    assert!(drawn(&mut h).iter().any(|t| t == "This note has no edits."));
+    // all notes, after a confirmation
+    let pos = button_rect(&mut h, "Reset all notes").center();
+    click(&mut h, pos);
+    assert_eq!(edits(&h).count(72), 1, "asks first");
+    let pos = button_rect(&mut h, "No").center();
+    click(&mut h, pos);
+    assert_eq!(edits(&h).count(72), 1);
+    let pos = button_rect(&mut h, "Reset all notes").center();
+    click(&mut h, pos);
+    let pos = button_rect(&mut h, "Yes").center();
+    click(&mut h, pos);
+    assert!(edits(&h).is_empty());
+}
+
+/// D7, D3: the list beside the rows when standard or wide, a selector when narrow; the
+/// Instrument scope shows *String sustain* and the *Voicing* parameters once each.
+#[test]
+fn the_inspector_lays_out_per_width_class_and_scope() {
+    for (width, list) in [(480.0, false), (720.0, true), (1100.0, true)] {
+        let mut h = inspector_harness(egui::vec2(width, 1200.0));
+        let shown = drawn(&mut h);
+        let rows = shown.iter().filter(|t| t.starts_with("C4    60")).count();
+        assert_eq!(rows, usize::from(list), "list at {width}: {shown:?}");
+        assert_eq!(shown.iter().any(|t| t == "«"), !list, "selector at {width}");
+        for name in [
+            "Tune",
+            "Level",
+            "Brightness",
+            "Sustain",
+            "Release",
+            "Hammer contact",
+        ] {
+            // the dock's pedal slot is labelled *Sustain* too
+            let dock = usize::from(name == "Sustain");
+            assert_eq!(
+                shown.iter().filter(|t| *t == name).count(),
+                1 + dock,
+                "{name} at {width}"
+            );
+        }
+        if !list {
+            let next = button_rect(&mut h, "»").center();
+            click(&mut h, next);
+            assert_eq!(h.editor.dock.selected(), 61);
+        }
+        let pos = button_rect(&mut h, "Instrument").center();
+        click(&mut h, pos);
+        let shown = drawn(&mut h);
+        for name in ["String sustain", "Brightness", "Release", "Hammer contact"] {
+            assert_eq!(
+                shown.iter().filter(|t| *t == name).count(),
+                1,
+                "{name} at {width}"
+            );
+        }
+        assert!(!shown.iter().any(|t| t == "Tune"));
+    }
 }

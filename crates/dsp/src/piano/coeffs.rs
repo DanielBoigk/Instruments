@@ -1,6 +1,7 @@
 //! The coefficient set for one sample rate: the [`Bank`] with delta-form coefficients and
 //! gains, each key's [`Span`], and the excitation tables in bank order. Built off the audio thread.
 
+use super::edits::{NoteEdits, NoteField};
 use super::model::PianoModel;
 use super::resonator::{Bank, PAD, Span, delta_coeff};
 use super::tuning::{KeyTargets, key_cents, recorded_cents, recorded_hz};
@@ -22,6 +23,12 @@ pub struct Settings {
     pub root: usize,
     /// Follow an MTS-ESP master when one is connected (T-049 D4).
     pub mts: bool,
+    /// dB per octave of partial number added to every key's excitation (T-047 D3, *Voicing*).
+    pub brightness: f32,
+    /// Multiplier on damped decay times (T-047 D3).
+    pub release: f32,
+    /// Multiplier on the hammer contact time (T-047 D3).
+    pub contact: f32,
 }
 
 impl Settings {
@@ -48,6 +55,15 @@ impl Settings {
     pub const ROOT_MAX: usize = 11;
     pub const ROOT_DEFAULT: usize = 0;
     pub const MTS_DEFAULT: bool = true;
+    pub const BRIGHTNESS_MIN: f32 = -6.0;
+    pub const BRIGHTNESS_MAX: f32 = 6.0;
+    pub const BRIGHTNESS_DEFAULT: f32 = 0.0;
+    pub const RELEASE_MIN: f32 = 0.25;
+    pub const RELEASE_MAX: f32 = 4.0;
+    pub const RELEASE_DEFAULT: f32 = 1.0;
+    pub const CONTACT_MIN: f32 = 0.5;
+    pub const CONTACT_MAX: f32 = 2.0;
+    pub const CONTACT_DEFAULT: f32 = 1.0;
 }
 
 impl Default for Settings {
@@ -60,6 +76,9 @@ impl Default for Settings {
             temperament: Self::TEMPERAMENT_DEFAULT,
             root: Self::ROOT_DEFAULT,
             mts: Self::MTS_DEFAULT,
+            brightness: Self::BRIGHTNESS_DEFAULT,
+            release: Self::RELEASE_DEFAULT,
+            contact: Self::CONTACT_DEFAULT,
         }
     }
 }
@@ -82,6 +101,8 @@ pub struct CoeffSet {
     pub gain_abs: Vec<f32>,
     /// Modes retained by the layout but muted by the current tuning.
     pub muted: Vec<bool>,
+    /// Per key, the factor on its hammer contact time (instrument × note, T-047).
+    pub contact: Vec<f64>,
     #[cfg(test)]
     pub settings: Settings,
     #[cfg(test)]
@@ -98,6 +119,7 @@ impl Clone for CoeffSet {
             below_db: self.below_db.clone(),
             gain_abs: self.gain_abs.clone(),
             muted: self.muted.clone(),
+            contact: self.contact.clone(),
             #[cfg(test)]
             settings: self.settings,
             #[cfg(test)]
@@ -114,6 +136,7 @@ impl CoeffSet {
         Self::with_targets(model, fs, settings, None)
     }
 
+    #[cfg(test)]
     /// As [`Self::new`], with each key that has a target in `targets` moved there (T-049): its
     /// first partial to the target, all its other modes by the same ratio. Allocates.
     pub fn with_targets(
@@ -122,6 +145,21 @@ impl CoeffSet {
         settings: &Settings,
         targets: Option<&KeyTargets>,
     ) -> Self {
+        Self::build(model, fs, settings, targets, None)
+    }
+
+    /// As [`Self::with_targets`], with per-note edits on top (T-047 D1, D2): each composes with
+    /// the instrument-wide value of its quantity. With no edits (or only neutral ones) the set
+    /// is bit-identical to one built without. Allocates.
+    pub fn build(
+        model: &PianoModel,
+        fs: f64,
+        settings: &Settings,
+        targets: Option<&KeyTargets>,
+        edits: Option<&NoteEdits>,
+    ) -> Self {
+        let edit =
+            |k: usize, field: NoteField| edits.map_or(field.neutral(), |e| e.key_value(k, field));
         let tuning = f64::from(settings.a4_hz) / f64::from(Settings::A4_DEFAULT);
         let target = key_cents(model, settings);
         let sustain = f64::from(settings.sustain);
@@ -152,6 +190,7 @@ impl CoeffSet {
         let mut below_db = vec![0.0; total];
         let mut gain_abs = vec![0.0; total];
         let mut muted = vec![false; total];
+        let mut contact = Vec::with_capacity(kept.len());
         for (k, ((key, kk), sp)) in model.keys.iter().zip(&kept).zip(&spans).enumerate() {
             let shift = target[k] - recorded_cents(model, k);
             let external = targets.and_then(|t| t.key_hz(k, f64::from(settings.a4_hz)));
@@ -163,6 +202,22 @@ impl CoeffSet {
             } else {
                 (shift / 1200.0).exp2() * tuning
             };
+            let cents = f64::from(edit(k, NoteField::Tune));
+            let tuning = if cents == 0.0 {
+                tuning
+            } else {
+                tuning * (cents / 1200.0).exp2()
+            };
+            let sustain = sustain * f64::from(edit(k, NoteField::Sustain));
+            let release = f64::from(
+                NoteField::Release.compose(settings.release, edit(k, NoteField::Release)),
+            );
+            let level = edit(k, NoteField::Level);
+            let brightness =
+                NoteField::Brightness.compose(settings.brightness, edit(k, NoteField::Brightness));
+            contact.push(f64::from(
+                NoteField::Contact.compose(settings.contact, edit(k, NoteField::Contact)),
+            ));
             let n = key.modes.len();
             for (j, &i) in kk.iter().enumerate() {
                 let b = sp.start + j;
@@ -174,7 +229,12 @@ impl CoeffSet {
                 }
                 let free = m.decay / sustain;
                 let (cr, ci) = delta_coeff(free, freq, fs);
-                let (dr, di) = delta_coeff(m.damped.max(free), freq, fs);
+                let damped = if release == 1.0 {
+                    m.damped
+                } else {
+                    m.damped / release
+                };
+                let (dr, di) = delta_coeff(damped.max(free), freq, fs);
                 bank.cr[b] = cr as f32;
                 bank.ci[b] = ci as f32;
                 bank.dr[b] = dr as f32;
@@ -185,8 +245,15 @@ impl CoeffSet {
                 bank.g1r[b] = r_re;
                 bank.g1n[b] = -r_im;
                 gain_abs[b] = l_re.hypot(l_im).max(r_re.hypot(r_im));
+                // T-047: level and brightness add to every layer; zero adds keep the table exact
+                let voicing = if brightness == 0.0 {
+                    level
+                } else {
+                    let p = key.partial.get(i).map_or(1.0, |&p| f32::from(p));
+                    level + brightness * p.log2()
+                };
                 for v in 0..layers {
-                    excite_db[v * total + b] = key.excite_db[v * n + i];
+                    excite_db[v * total + b] = key.excite_db[v * n + i] + voicing;
                 }
                 let tilt = key
                     .tilt_db_per_velocity
@@ -203,6 +270,7 @@ impl CoeffSet {
             below_db,
             gain_abs,
             muted,
+            contact,
             #[cfg(test)]
             settings: *settings,
             #[cfg(test)]
@@ -210,3 +278,6 @@ impl CoeffSet {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

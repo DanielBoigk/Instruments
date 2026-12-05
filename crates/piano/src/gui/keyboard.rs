@@ -239,50 +239,7 @@ pub(super) fn velocity(depth: f32) -> u8 {
     (SOFTEST + (LOUDEST - SOFTEST) * depth.clamp(0.0, 1.0)).round() as u8
 }
 
-const NAMES: [&str; 12] = [
-    "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B",
-];
-
-/// The ASCII name of MIDI note `note`, e.g. `C#4` for 61.
-pub(super) fn note_name(note: u8) -> String {
-    format!(
-        "{}{}",
-        NAMES[usize::from(note % 12)],
-        i32::from(note / 12) - 1
-    )
-}
-
-/// A piano key typed into the note picker: a name (`C4`, `c#4`, `Db4`) or a MIDI number;
-/// `None` unless it is one of the 88 keys (MIDI 21–108).
-pub(super) fn parse_note(text: &str) -> Option<u8> {
-    let text = text.trim();
-    let note = if let Ok(number) = text.parse::<i32>() {
-        number
-    } else {
-        let mut chars = text.chars();
-        let class = match chars.next()?.to_ascii_uppercase() {
-            'C' => 0,
-            'D' => 2,
-            'E' => 4,
-            'F' => 5,
-            'G' => 7,
-            'A' => 9,
-            'B' => 11,
-            _ => return None,
-        };
-        let rest = chars.as_str();
-        let (shift, octave) = match rest.as_bytes().first()? {
-            b'#' => (1, &rest[1..]),
-            b'b' => (-1, &rest[1..]),
-            _ => (0, rest),
-        };
-        if octave.is_empty() || !octave.chars().all(|c| c.is_ascii_digit() || c == '-') {
-            return None;
-        }
-        (octave.parse::<i32>().ok()? + 1) * 12 + class + shift
-    };
-    (21..=108).contains(&note).then_some(note as u8)
-}
+pub(super) use instruments_params::{note_name, parse_note};
 
 /// Who in the editor holds a key: the pointer on the keyboard, the Audition button, or the
 /// note picker's short strike.
@@ -412,6 +369,13 @@ impl Dock {
             self.zoom = zoom;
             self.follow = true;
         }
+    }
+
+    /// Selects `note` from elsewhere in the editor (the inspector's note list, T-047); a zoomed
+    /// keyboard scrolls to it.
+    pub(super) fn choose(&mut self, note: u8) {
+        self.select(note);
+        self.follow = true;
     }
 
     fn select(&mut self, note: u8) {
