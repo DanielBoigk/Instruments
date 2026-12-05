@@ -3,9 +3,9 @@ title: "T-028 — Raspberry Pi 3: cross-build for aarch64, USB audio and latency
 ---
 # T-028 — Raspberry Pi 3: cross-build for aarch64, USB audio and latency, quality levels, Wi-Fi hotspot, Bluetooth LE MIDI
 
-**Status:** in progress — page written, aarch64 build checked in a cloud session (no Pi at hand) · **Area:** rust, ops, nix · **Depends on:** T-026, T-011
+**Status:** in progress — steps 1–2 done (aarch64 build; benchmark run on the maintainer's Pi 3, tables on the T-011 page) · **Area:** rust, ops, nix · **Depends on:** T-026, T-011
 
-**Read for that:** [[standalone-and-remote-control|Standalone and remote]] (*Raspberry Pi*, *Bluetooth*), [[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]] (the `scenario` benchmark and its pending Pi run), [[piano-14-computational-cost|Piano 14]] (quality levels, projected Pi column), [[problem-log|P-004]], [[toolchain|Toolchain]] (Nix).
+**Read for that:** [[standalone-and-remote-control|Standalone and remote]] (*Raspberry Pi*, *Bluetooth*), [[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]] (the `scenario` benchmark and its measured Pi run, §4), [[piano-14-computational-cost|Piano 14]] (quality levels, measured Pi column), [[problem-log|P-004]], [[toolchain|Toolchain]] (Nix).
 
 **What:** make the instruments run standalone on a Raspberry Pi 3 (aarch64, 4 × Cortex-A53, 1 GB RAM):
 
@@ -29,3 +29,4 @@ title: "T-028 — Raspberry Pi 3: cross-build for aarch64, USB audio and latency
 ## Outcome
 
 - 2026-12-04, cloud session (aarch64 VM, 4 vCPU / 1 GB RAM, no Pi at hand, no Nix in the session): `CARGO_BUILD_JOBS=2 cargo build --release -p modal-bench --bin scenario --bin precision` succeeds in 2 m 40 s and produces **ELF 64-bit ARM aarch64, dynamically linked (glibc)** binaries (`target/release/scenario`, `target/release/precision`) — the Pi 3's architecture and libc, so they run on Raspberry Pi OS as built. The same command with `--target aarch64-unknown-linux-gnu` from any host with `rustup target add aarch64-unknown-linux-gnu` is the cross-build check. A full `cargo build --release --workspace` does **not** fit this 1 GB VM (rustc is OOM-killed on the egui/clack crates with `codegen-units = 1`): cross-building off the Pi is not just reproducible, it is required — the same will hold on the 1 GB Pi 3 itself. The run on the Pi stays with the maintainer (see *What* 2); command: `cargo run --release -p modal-bench --bin scenario` on the Pi, or copy `target/release/scenario` over.
+- 2026-12-05, on the maintainer's Pi 3 Model B Rev 1.2 (idle, Raspberry Pi OS), from the copied binaries: `scenario` (~25 min) and `precision` run clean. Tables and conclusions on the [[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]] page §4: ~2.25 ns per resonator-sample (pulp K=4, NEON; ~33× the desktop AVX-512 core, not the old 5× projection), Ultra peak 1.4 cores — T-024 or a High default (step 4's decision; High peak 65 % of one core), subnormals free on the A53 (no FTZ penalty). **Step 2 done**, P-004 updated. Also on the Pi: `target/release/build` (299 MB of orphaned build-script output without fingerprints or deps, unusable for incremental builds) was deleted to save SD-card space; the benchmark binaries stay.
