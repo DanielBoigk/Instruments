@@ -18,8 +18,10 @@ FLOPS_PER_RES = 10     # complex one-pole: 4 mul + 4 add, plus output accumulati
 NS_PER_RES_SAMPLE = {
     "server AVX-512 (Xeon Emerald Rapids, 2.1 GHz, cloud VM)": 0.11,
     "same CPU, AVX2 path (as a desktop without AVX-512)": 0.14,
-    # Projection, not measured: NEON has 4 f32 lanes (AVX-512: 16); about 5x the AVX-512 time.
-    "Raspberry Pi 5 (Cortex-A76, NEON) - projected": 0.5,
+    # Measured on the Pi 3 Model B (4 x Cortex-A53 @ 1.2 GHz, NEON; T-011, 2026-12-05):
+    # pulp K=4 kernel in the dense passage at Ultra's peak (per-key overhead included;
+    # large synthetic banks reach 2.25, small loads cost up to ~2x more per resonator).
+    "Raspberry Pi 3 Model B (Cortex-A53 @ 1.2 GHz, NEON) - measured": 2.5,
 }
 KEYS = range(21, 109)  # A0..C8
 

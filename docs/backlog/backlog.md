@@ -19,7 +19,7 @@ The tasks still to do, by category. Read only your category's page (linked in ea
 - **T-023** Packaging and releases — after T-009
 - **T-026** Standalone app (`cpal`, `midir`) — after T-025, T-008
 - **T-027** Web remote for the standalone app — after T-026
-- **T-028** Raspberry Pi 5 — after T-026, T-011
+- **T-028** Raspberry Pi 3 — after T-026, T-011
 
 ## [[backlog-piano|Piano]]
 
@@ -52,4 +52,4 @@ The tasks still to do, by category. Read only your category's page (linked in ea
 - Maintainer: play the editor's keyboard in a DAW ([[t-046-keys-from-the-editor|T-046]]): click and glide in Play, Audition and selection in Edit, zoom, the note picker; a host note and a mouse note on one key.
 - Maintainer: edit a note in the inspector in a DAW ([[t-047-editor-inspector|T-047]]): hear *Tune*, *Level*, *Brightness*, *Sustain*, *Release*, *Hammer contact* on one note; the project's dirty mark; save and reopen; a preset with `[notes]`.
 - Maintainer: MAPS checksums ([[t-014-dataset-download-scripts|T-014]]): registered 2026-12-04, waiting for the access mail; then download ENSTDkCl + ENSTDkAm (ISOL) into `data/maps/`, `download.jl record maps`, paste into `data-sources.toml`.
-- Raspberry Pi 5 run of the [[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]] benchmark.
+- Raspberry Pi 3 run of the [[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]] benchmark.
