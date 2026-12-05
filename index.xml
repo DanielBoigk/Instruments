@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<rss version="2.0">
+    <channel>
+      <title>Instruments</title>
+      <link>https://danielboigk.github.io/Instruments</link>
+      <description>Last 10 notes on Instruments</description>
+      <generator>Quartz -- quartz.jzhao.xyz</generator>
+      <item>
+    <title>Backlog — the open tasks, and the flow per task</title>
+    <link>https://danielboigk.github.io/Instruments/backlog/backlog</link>
+    <guid>https://danielboigk.github.io/Instruments/backlog/backlog</guid>
+    <description><![CDATA[ Backlog — the open tasks, and the flow per task The tasks still to do, by category. ]]></description>
+    <pubDate>Sat, 05 Dec 2026 06:40:01 GMT</pubDate>
+  </item><item>
+    <title>Done — finished tasks</title>
+    <link>https://danielboigk.github.io/Instruments/backlog/done</link>
+    <guid>https://danielboigk.github.io/Instruments/backlog/done</guid>
+    <description><![CDATA[ Done — finished tasks History only; nothing here needs reading to start a task. Open tasks: Backlog. ]]></description>
+    <pubDate>Sat, 05 Dec 2026 06:40:01 GMT</pubDate>
+  </item><item>
+    <title>Piano — open tasks</title>
+    <link>https://danielboigk.github.io/Instruments/backlog/piano/backlog-piano</link>
+    <guid>https://danielboigk.github.io/Instruments/backlog/piano/backlog-piano</guid>
+    <description><![CDATA[ Piano — open tasks The physical-model piano. ]]></description>
+    <pubDate>Sat, 05 Dec 2026 06:40:01 GMT</pubDate>
+  </item><item>
+    <title>Piano notes — working hints for piano tasks</title>
+    <link>https://danielboigk.github.io/Instruments/backlog/piano/piano-notes</link>
+    <guid>https://danielboigk.github.io/Instruments/backlog/piano/piano-notes</guid>
+    <description><![CDATA[ Piano notes — working hints for piano tasks Keep current; read only for piano tasks. ]]></description>
+    <pubDate>Sat, 05 Dec 2026 06:40:01 GMT</pubDate>
+  </item><item>
+    <title>T-019 — Plugin state and presets: a sectioned state v4 with the model&#039;s identity, a text preset format, factory and user presets through CLAP preset discovery</title>
+    <link>https://danielboigk.github.io/Instruments/backlog/piano/t-019-state-and-presets</link>
+    <guid>https://danielboigk.github.io/Instruments/backlog/piano/t-019-state-and-presets</guid>
+    <description><![CDATA[ T-019 — Plugin state and presets: a sectioned state v4 with the model’s identity, a text preset format, factory and user presets through CLAP preset discovery Status: done (D1–D5 accepted by the maintainer, 2026-12-03) · Implementation: Codex · Area: rust · Depends on: T-009, T-025 Read for that: T-... ]]></description>
+    <pubDate>Sat, 05 Dec 2026 06:40:01 GMT</pubDate>
+  </item><item>
+    <title>T-047 — Editor inspector: Instrument and Note scopes, per-note edits on top of the fit, note list, kept in state and presets</title>
+    <link>https://danielboigk.github.io/Instruments/backlog/piano/t-047-editor-inspector</link>
+    <guid>https://danielboigk.github.io/Instruments/backlog/piano/t-047-editor-inspector</guid>
+    <description><![CDATA[ T-047 — Editor inspector: Instrument and Note scopes, per-note edits on top of the fit, note list, kept in state and presets Status: done (D1–D9 accepted by the maintainer, 2026-12-04; the maintainer’s check in a DAW pending) · Area: rust · Depends on: T-044, T-019 (and T-045, T-046, done) Read for ... ]]></description>
+    <pubDate>Sat, 05 Dec 2026 06:40:01 GMT</pubDate>
+  </item><item>
+    <title>Spec 003 — The piano&#039;s editor: a Play view for playing and watching, an Edit view for the model</title>
+    <link>https://danielboigk.github.io/Instruments/specifications/spec-003-piano-editor</link>
+    <guid>https://danielboigk.github.io/Instruments/specifications/spec-003-piano-editor</guid>
+    <description><![CDATA[ Spec 003 — The piano’s editor: a Play view for playing and watching, an Edit view for the model Status Written from the maintainer’s UI specification and decisions (2026-12-03). ]]></description>
+    <pubDate>Sat, 05 Dec 2026 06:40:01 GMT</pubDate>
+  </item><item>
+    <title>Status — handover: what was last done and what comes next</title>
+    <link>https://danielboigk.github.io/Instruments/status</link>
+    <guid>https://danielboigk.github.io/Instruments/status</guid>
+    <description><![CDATA[ Status — handover: what was last done and what comes next What this page is for The handover from one session to the next. ]]></description>
+    <pubDate>Sat, 05 Dec 2026 06:40:01 GMT</pubDate>
+  </item><item>
+    <title>T-046 — Keys from the editor: the keyboard plays in Play and selects in Edit, Audition, a note picker, keyboard zoom</title>
+    <link>https://danielboigk.github.io/Instruments/backlog/piano/t-046-keys-from-the-editor</link>
+    <guid>https://danielboigk.github.io/Instruments/backlog/piano/t-046-keys-from-the-editor</guid>
+    <description><![CDATA[ T-046 — Keys from the editor: the keyboard plays in Play and selects in Edit, Audition, a note picker, keyboard zoom Status: done (the maintainer’s check in a DAW pending) · Area: rust · Depends on: T-044, T-043 Read for that: Spec 003 (Keys played from the editor, Window, egui and audio), T-043 (Im... ]]></description>
+    <pubDate>Fri, 04 Dec 2026 12:37:42 GMT</pubDate>
+  </item><item>
+    <title>Testing and evaluation — what CI checks and how we judge the sound</title>
+    <link>https://danielboigk.github.io/Instruments/architecture/testing-and-evaluation</link>
+    <guid>https://danielboigk.github.io/Instruments/architecture/testing-and-evaluation</guid>
+    <description><![CDATA[ Testing and evaluation — what CI checks and how we judge the sound CI (every push and pull request) Runs in nix develop .#pure (Toolchain) with a binary cache (Cachix) so the toolchain isn’t rebuilt each time. ]]></description>
+    <pubDate>Fri, 04 Dec 2026 12:19:14 GMT</pubDate>
+  </item>
+    </channel>
+  </rss>
