@@ -19,7 +19,7 @@ NS_PER_RES_SAMPLE = {
     "server AVX-512 (Xeon Emerald Rapids, 2.1 GHz, cloud VM)": 0.11,
     "same CPU, AVX2 path (as a desktop without AVX-512)": 0.14,
     # Projection, not measured: NEON has 4 f32 lanes (AVX-512: 16); about 5x the AVX-512 time.
-    "Raspberry Pi 5 (Cortex-A76, NEON) - projected": 0.5,
+    "Raspberry Pi 3 (Cortex-A76, NEON) - projected": 0.5,
 }
 KEYS = range(21, 109)  # A0..C8
 

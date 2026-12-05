@@ -3,7 +3,7 @@ title: "T-011 — Spike: can the modal strings run in real time, and with which 
 ---
 # T-011 — Spike: can the modal strings run in real time, and with which precision and SIMD?
 
-**Status:** done (Pi 5 run pending, see below) · **Area:** rust, piano · **Depends on:** T-003
+**Status:** done (Pi 3 run pending, see below) · **Area:** rust, piano · **Depends on:** T-003
 
 **Read for that:** [[piano-13-real-time-implementation|Piano 13]] (key states, complex one-pole, cost estimate, SIMD options), [[problem-log|P-004]].
 
@@ -12,7 +12,7 @@ title: "T-011 — Spike: can the modal strings run in real time, and with which 
 1. **Precision**: the 27.5 Hz / 20 s T60 test in `f32` and `f64`, complex one-pole vs textbook two-pole, at 44.1/48/96 kHz: frequency error (cents) and decay error after 20 s.
 2. **Throughput** with criterion: banks of N complex one-poles (N = 1k … 40k) in SoA layout, for (a) plain loops relying on auto-vectorisation, (b) `wide`, (c) `pulp`; `f32`, and `f64` for the lowest octave only.
 3. **Scenario**: 88 key states with realistic partial counts, 50 active keys with 2 strings × 2 polarisations, 48 kHz, block 64: real-time factor on one core.
-4. **Raspberry Pi 5** (aarch64, NEON; [[standalone-and-remote-control|Standalone and remote]]): the same scenario, on one core and on four; which quality level (partials per string cap) fits with headroom. If no Pi is at hand in the session, cross-build the benchmark and leave the run to the maintainer, noting the command here.
+4. **Raspberry Pi 3** (aarch64, NEON; [[standalone-and-remote-control|Standalone and remote]]): the same scenario, on one core and on four; which quality level (partials per string cap) fits with headroom. If no Pi is at hand in the session, cross-build the benchmark and leave the run to the maintainer, noting the command here.
 
 5. **Calibrate the cost model**: measure the scenario of [[piano-14-computational-cost|Piano 14]] at each quality level; update `tools/piano_cost_model.py` (`FLOPS_PER_RES`, assumptions) and the estimates on Piano 14 with measured numbers.
 
@@ -115,7 +115,7 @@ Decaying states pass through subnormal numbers; without flush-to-zero the CPU ta
 
 **130–220× slower.** Culling at −90 dB removes most partials before they get there, but not all (a long release, sympathetic banks), so the audio thread must set FTZ/DAZ (x86: MXCSR bits 15 and 6; aarch64: FPCR.FZ), per thread, restoring them on return. `modal_bench::ftz` does it with inline `asm!`.
 
-### 4. Raspberry Pi 5 — pending
+### 4. Raspberry Pi 3 — pending
 
 No Pi in the cloud session, and the toolchain has no aarch64 target; the benchmark is target-independent (pulp dispatches to NEON on aarch64, `ftz` has an aarch64 branch) and `cargo check --target aarch64-unknown-linux-gnu -p modal-bench --all-targets` passed in the session (with the target added to the toolchain temporarily; linking needs a cross linker, which is T-028's job). The maintainer runs on the Pi, in the repository, with the flake (it supports `aarch64-linux`):
 

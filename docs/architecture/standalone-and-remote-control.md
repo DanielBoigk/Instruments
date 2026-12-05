@@ -17,7 +17,7 @@ title: "Standalone and remote control — the instrument without a DAW, adjusted
              │  web server (UI files + /ws)
              │  crates/params (same as plugin)
              └─────────────────────┘
-               PC  or  Raspberry Pi 5            phone (optional): Bluetooth LE MIDI → notes, CCs
+               PC  or  Raspberry Pi 3            phone (optional): Bluetooth LE MIDI → notes, CCs
 ```
 
 ## Crates
@@ -38,7 +38,7 @@ JSON over one WebSocket: the server sends the parameter list (from `crates/param
 
 ## Raspberry Pi
 
-- **Hardware:** Raspberry Pi 5 (4 × Cortex-A76) with a USB audio interface or an audio HAT; the built-in audio output is not good enough.
+- **Hardware:** Raspberry Pi 3 (4 × Cortex-A76) with a USB audio interface or an audio HAT; the built-in audio output is not good enough.
 - **Latency:** with a USB interface and small buffers (64–128 frames at 48 kHz) a few milliseconds of output latency are realistic; a real-time kernel (PREEMPT_RT, mainline since Linux 6.12) and CPU governor `performance` help.
 - **CPU:** the physical piano is estimated at ~8 GFLOP/s in dense pedalled music on a desktop core ([[piano-13-real-time-implementation|Piano 13]]); the Pi needs **quality levels** (partials per string capped, sympathetic resonance reduced) and multithreading across keys. Measured in [[t-011-spike-cpu-benchmark-of-the-modal-strings|T-011]] ([[problem-log|P-004]]).
 - **Network:** joins a Wi-Fi network, or runs its own hotspot when there is none.
